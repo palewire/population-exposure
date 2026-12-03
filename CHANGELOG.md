@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Accept Rasterio 1.5 and newer. The old upper limit (below 1.5) was removed,
+  and the lock file now uses the latest release, Rasterio 1.5.2. The lowest
+  supported version is still 1.4.4.
+
 ## [0.1.0rc2] - 2026-09-01
 
 ### Added
