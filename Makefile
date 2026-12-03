@@ -9,13 +9,22 @@ TEST_ARGS ?=
 RUN = $(if $(UV_PYTHON),UV_PYTHON=$(UV_PYTHON)) $(UV) run
 RUN_DOCS = $(RUN) --group docs
 
-.PHONY: all help bootstrap install install-all install-dev install-test install-docs check verify diff-check lint format-check format fix type-check dependency-check workflow-check suppression-check manifest-check test test-serial minimum-dependency-check coverage build package-check package-verify docs docs-check linkcheck build-docs serve-docs hooks clean
+.PHONY: all help bootstrap link-skills install install-all install-dev install-test install-docs check verify diff-check lint format-check format fix type-check dependency-check workflow-check suppression-check manifest-check test test-serial minimum-dependency-check coverage build package-check package-verify docs docs-check linkcheck build-docs serve-docs hooks clean
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z0-9_-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 bootstrap: ## Prepare this checkout and install locked dependencies
 	$(PYTHON) scripts/worktree_bootstrap.py --uv "$(UV)"
+	$(MAKE) link-skills
+
+link-skills: ## Link .claude/skills to .github/skills so Claude Code finds the project skills
+	@if [ -e .claude/skills ] && [ ! -L .claude/skills ]; then \
+		echo ".claude/skills is a real folder, not a link. Move it aside first (keep any skills you wrote there), then run make link-skills again." >&2; \
+		exit 1; \
+	fi
+	mkdir -p .claude
+	ln -sfn ../.github/skills .claude/skills
 
 install: install-all ## Install all development dependencies
 
