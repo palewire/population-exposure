@@ -1,4 +1,4 @@
-"""Small streaming HTTP downloader with safe partial-file resume."""
+"""A small file downloader that saves as it goes and can pick up an interrupted download."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ _USER_AGENT = "population-exposure/0.1"
 
 
 class _Response(Protocol):
-    """The response surface used by the downloader and its tests."""
+    """The parts of a web response that the downloader and its tests use."""
 
     headers: Message
     status: int
@@ -48,7 +48,7 @@ class _Response(Protocol):
 
 
 class _SafeRedirectHandler(HTTPRedirectHandler):
-    """Never forward an authorization header to a different host."""
+    """Never send login details to a different website when a request is redirected."""
 
     def redirect_request(
         self,
@@ -59,7 +59,7 @@ class _SafeRedirectHandler(HTTPRedirectHandler):
         headers: HTTPMessage,
         newurl: str,
     ) -> Request | None:
-        """Return a redirected request with cross-host credentials removed."""
+        """Return the redirected request, with login details removed if the website changed."""
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
         if redirected is None:  # pragma: no cover - downloader uses GET and HEAD
             return None
@@ -73,7 +73,12 @@ _OPENER = build_opener(_SafeRedirectHandler())
 
 @dataclass(frozen=True, slots=True)
 class DownloadResult:
-    """Observed facts for a completed local download."""
+    """What was found about a finished download.
+
+    Attributes:
+        size: The size of the file, in bytes.
+        sha256: The SHA-256 fingerprint of the file.
+    """
 
     size: int
     sha256: str
@@ -88,26 +93,27 @@ def download_file(
     exact_bytes: int | None,
     publisher_checksum: str | None,
 ) -> DownloadResult:
-    """Stream one URL to a partial path and verify its final bytes.
+    """Download one web address to a temporary file, then check the finished file.
 
     Args:
-        url: Address of the file to download.
-        partial_path: Where to write the bytes while the download is in
-            progress. An existing partial file is resumed when the server
-            allows it.
-        headers: Extra request headers, such as authorization, or None.
-        max_bytes: Largest file size, in bytes, the download may reach.
-        exact_bytes: Exact file size, in bytes, the download must have, or None
-            if the size is not known in advance.
-        publisher_checksum: Publisher digest written as ``algorithm:value``
-            that the file must match, or None.
+        url: The web address of the file to download.
+        partial_path: Where to save the file while the download is in
+            progress. If a partly downloaded file is already there, the
+            download picks up where it stopped, when the server allows it.
+        headers: Extra request headers, such as login details, or None.
+        max_bytes: The largest file size, in bytes, that the download may
+            reach.
+        exact_bytes: The exact file size, in bytes, that the download must
+            have, or None if the size is not known in advance.
+        publisher_checksum: A fingerprint from the publisher, written as
+            ``algorithm:value``, that the file must match. Or None.
 
     Returns:
-        The final size and SHA-256 digest of the downloaded file.
+        The final size and SHA-256 fingerprint of the downloaded file.
 
     Raises:
-        ValueError: If the file grows past the size limit, has an unexpected
-            size, fails the publisher checksum, or cannot be downloaded.
+        ValueError: If the file grows past the size limit, has an unexpected size,
+            does not match the publisher fingerprint, or cannot be downloaded.
 
     Examples:
         >>> download_file(
@@ -125,8 +131,8 @@ def download_file(
     if offset > max_bytes:
         partial_path.unlink()
         raise ValueError(
-            f"Partial download exceeds the {max_bytes}-byte safety limit; "
-            "the partial file was removed."
+            f"Partial download exceeds the {max_bytes}-byte safety limit, "
+            "so the partial file was removed."
         )
 
     can_resume = offset > 0 and _server_supports_resume(url, request_headers)
@@ -153,12 +159,12 @@ def download_file(
         if size > exact_bytes:
             partial_path.unlink()
         raise ValueError(
-            f"Download size is {size} bytes; expected exactly {exact_bytes} bytes."
+            f"The download is {size} bytes, but expected exactly {exact_bytes} bytes."
         )
     if completed is not None and size != completed:
         raise ValueError(
-            f"Download ended at {size} bytes; the server advertised {completed} bytes. "
-            "The partial file was retained for resume."
+            f"The download stopped at {size} bytes, but the server said the file is "
+            f"{completed} bytes. The partial file was kept so the download can resume."
         )
 
     digests = _file_digests(
@@ -171,19 +177,36 @@ def download_file(
         if observed != expected:
             partial_path.unlink()
             raise ValueError(
-                f"Publisher {algorithm} checksum verification failed; "
-                "the partial file was removed."
+                f"The publisher {algorithm} checksum verification failed, "
+                "so the partial file was removed."
             )
     return DownloadResult(size=size, sha256=digests["sha256"])
 
 
 def sha256_file(path: Path) -> str:
-    """Return a local file's SHA-256 digest."""
+    """Return the SHA-256 fingerprint of a file on this computer.
+
+    Args:
+        path: The file to read.
+
+    Returns:
+        The fingerprint, as text.
+    """
     return _file_digests(path, include_md5=False)["sha256"]
 
 
 def _server_supports_resume(url: str, headers: dict[str, str]) -> bool:
-    """Return whether a HEAD response explicitly advertises byte ranges."""
+    """Return whether the server says it can send part of a file.
+
+    This asks the server for the file headers only, with a HEAD request.
+
+    Args:
+        url: The web address of the file.
+        headers: Headers to send with the request.
+
+    Returns:
+        True if the server says it accepts byte ranges, otherwise False.
+    """
     request = Request(url, headers=headers, method="HEAD")  # noqa: S310
     try:
         with _open_url(request) as response:
@@ -201,23 +224,25 @@ def _resume_download(
     max_bytes: int,
     exact_bytes: int | None,
 ) -> int | None:
-    """Resume only when the server accepts and correctly describes the range.
+    """Pick up a download where it stopped, only if the server handles it correctly.
 
     Args:
         url: Address of the file to download.
-        partial_path: Partial file whose bytes are kept and extended.
+        partial_path: The partly downloaded file. Its bytes are kept and added to.
         request_headers: Headers to send with the request.
-        offset: Number of bytes already saved in ``partial_path``.
-        max_bytes: Largest file size, in bytes, the download may reach.
-        exact_bytes: Exact file size, in bytes, the download must have, or None.
+        offset: The number of bytes already saved in ``partial_path``.
+        max_bytes: The largest file size, in bytes, that the download may
+            reach.
+        exact_bytes: The exact file size, in bytes, that the download must
+            have, or None.
 
     Returns:
-        The total file size the server advertised, or the advertised size from
-        a fresh download if the server did not honor the resume request.
+        The total file size the server reported. If the server did not allow
+        the resume, the size reported by a fresh download instead.
 
     Raises:
-        ValueError: If the file cannot be downloaded or the server advertises a
-            size outside the allowed limits.
+        ValueError: If the file cannot be downloaded, or the server reports a size
+            outside the allowed limits.
 
     Examples:
         >>> _resume_download(
@@ -253,7 +278,7 @@ def _resume_download(
         response.close()
         partial_path.unlink()
         raise ValueError(
-            "The server advertised a file size outside the allowed verified size."
+            "The server reported a file size outside the allowed verified size."
         )
     with response:
         _write_response(
@@ -274,24 +299,23 @@ def _fresh_download(
     max_bytes: int,
     exact_bytes: int | None,
 ) -> int | None:
-    """Start a fresh download, replacing stale partial bytes only after connect.
+    """Start a new download. Old partial data is replaced only after the server connects.
 
     Args:
         url: Address of the file to download.
-        partial_path: Where to write the downloaded bytes.
+        partial_path: Where to save the downloaded bytes.
         request_headers: Headers to send with the request.
         max_bytes: Largest file size, in bytes, the download may reach.
         exact_bytes: Exact file size, in bytes, the download must have, or None.
 
     Returns:
-        The size the server advertised in its Content-Length header, or None if
-        it sent none.
+        The size the server gave in its Content-Length header, or None if it
+        gave none.
 
     Raises:
         ValueError: If the file cannot be downloaded, the server answers with an
-            unexpected status, or the advertised size is outside the limits.
-            The header check is done by a helper that raises it for an invalid
-            Content-Length.
+            unexpected status, or the size the server gave is outside the
+            limits. A helper also raises it for an invalid Content-Length.
 
     Examples:
         >>> _fresh_download(
@@ -310,7 +334,7 @@ def _fresh_download(
     if response.status != 200:
         response.close()
         raise ValueError(
-            f"Official download returned unexpected HTTP status {response.status}."
+            f"The official download returned unexpected HTTP status {response.status}."
         )
 
     try:
@@ -328,7 +352,7 @@ def _fresh_download(
         if partial_path.exists():
             partial_path.unlink()
         raise ValueError(
-            "The server advertised a file size outside the allowed verified size."
+            "The server reported a file size outside the allowed verified size."
         )
     with response:
         _write_response(
@@ -349,18 +373,20 @@ def _write_response(
     starting_size: int,
     max_bytes: int,
 ) -> None:
-    """Write bounded response chunks and preserve an interrupted partial file.
+    """Save the response to a file in small chunks, and keep the file if the download is interrupted.
 
     Args:
-        response: Open response to read from.
+        response: The open response to read from.
         path: File to write the bytes to.
-        mode: File mode, ``"wb"`` to start over or ``"ab"`` to append.
-        starting_size: Number of bytes already in the file.
-        max_bytes: Largest file size, in bytes, the file may reach.
+        mode: How to open the file: ``"wb"`` to start over or ``"ab"`` to add to
+            it.
+        starting_size: The number of bytes already in the file.
+        max_bytes: The largest file size, in bytes, that the file may reach.
 
     Raises:
         ValueError: If the file grows past the size limit, or if the download is
-            interrupted. An interrupted file is kept so the download can resume.
+            interrupted. An interrupted file is kept so the download can
+            resume.
 
     Examples:
         >>> _write_response(
@@ -380,26 +406,27 @@ def _write_response(
                     output.close()
                     path.unlink()
                     raise ValueError(
-                        f"Download exceeds the {max_bytes}-byte safety limit; "
-                        "the partial file was removed."
+                        f"Download exceeds the {max_bytes}-byte safety limit, "
+                        "so the partial file was removed."
                     )
                 output.write(chunk)
             output.flush()
             os.fsync(output.fileno())
     except (IncompleteRead, OSError) as error:
         raise ValueError(
-            "Download was interrupted; the partial file was retained for resume."
+            "The download was interrupted. The partial file was kept so the download can resume."
         ) from error
 
 
 def _content_length(headers: Message) -> int | None:
-    """Parse a non-negative Content-Length header.
+    """Read the Content-Length header, which gives the file size and cannot be negative.
 
     Args:
-        headers: Response headers.
+        headers: The response headers.
 
     Returns:
-        The advertised length in bytes, or None if there is no such header.
+        The length in bytes that the server gave, or None if there is no such
+        header.
 
     Raises:
         ValueError: If the header is not a whole number or is negative.
@@ -419,21 +446,23 @@ def _content_length(headers: Message) -> int | None:
     try:
         length = int(value)
     except ValueError as error:
-        raise ValueError("Server returned an invalid Content-Length header.") from error
+        raise ValueError(
+            "The server returned an invalid Content-Length header."
+        ) from error
     if length < 0:
-        raise ValueError("Server returned an invalid Content-Length header.")
+        raise ValueError("The server returned an invalid Content-Length header.")
     return length
 
 
 def _file_digests(path: Path, *, include_md5: bool) -> dict[str, str]:
-    """Calculate required local digests in one streaming pass.
+    """Work out the fingerprints of a file, reading it once in small chunks.
 
     Args:
-        path: File to read.
-        include_md5: Whether to also calculate an MD5 digest.
+        path: The file to read.
+        include_md5: Whether to also work out an MD5 fingerprint.
 
     Returns:
-        A dictionary with a ``sha256`` entry and, when requested, an ``md5``
+        A dictionary with a ``sha256`` entry and, if asked for, an ``md5``
         entry.
 
     Examples:
@@ -454,10 +483,10 @@ def _file_digests(path: Path, *, include_md5: bool) -> dict[str, str]:
 
 
 def _open_url(request: Request) -> _Response:  # pragma: no cover - mocked in tests
-    """Open one request through the credential-safe redirect handler.
+    """Send one request, using the redirect handler that protects login details.
 
     Args:
-        request: Request to send.
+        request: The request to send.
 
     Returns:
         The open response.

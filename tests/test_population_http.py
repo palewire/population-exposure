@@ -83,7 +83,7 @@ def test_interrupted_download_resumes_only_after_range_advertisement(
     )
     response_sequence(monkeypatch, [first], requests)
 
-    with pytest.raises(ValueError, match="retained for resume"):
+    with pytest.raises(ValueError, match="kept so the download can resume"):
         _http.download_file(
             "https://example.test/file",
             partial,
@@ -339,7 +339,7 @@ def test_short_body_keeps_partial_for_resume(
         [],
     )
 
-    with pytest.raises(ValueError, match="retained for resume"):
+    with pytest.raises(ValueError, match="kept so the download can resume"):
         _http.download_file(
             "https://example.test/file",
             partial,

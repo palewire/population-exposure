@@ -1,4 +1,4 @@
-"""Exact source and year selection parsing."""
+"""Read a catalog choice such as ``worldpop-global-1km:2020``."""
 
 from __future__ import annotations
 
@@ -12,24 +12,38 @@ _SELECTION_PATTERN = re.compile(
 
 
 def looks_like_selection(value: str) -> bool:
-    """Return whether a string uses the catalog's exact public grammar."""
+    """Return True if the text looks like a catalog choice.
+
+    Args:
+        value: The text to check.
+
+    Returns:
+        True if the text is a known source name or has the form
+        ``source-id:YYYY``. False otherwise.
+
+    Examples:
+        >>> looks_like_selection("worldpop-global-1km:2020")
+        True
+        >>> looks_like_selection("population.tif")
+        False
+    """
     return value in SOURCES or _SELECTION_PATTERN.fullmatch(value) is not None
 
 
 def parse_selection(selection: str) -> tuple[SourceSpec, int]:
-    """Parse and validate one exact ``source:year`` selection.
+    """Read and check one ``source:year`` choice.
 
     Args:
         selection: Text such as ``"worldpop-global-1km:2020"``.
 
     Returns:
-        The matching source description and the requested year.
+        The matching source and the year asked for.
 
     Raises:
         TypeError: If ``selection`` is not text.
-        ValueError: If the text is not an exact ``source-id:YYYY`` choice, uses
-            ``latest``, names an unknown source, or asks for an unsupported
-            year.
+        ValueError: If the text is not exactly in the form ``source-id:YYYY``, uses
+            ``latest``, names a source that does not exist, or asks for a
+            year the source does not have.
 
     Examples:
         >>> source, year = parse_selection("worldpop-global-1km:2020")
@@ -41,7 +55,7 @@ def parse_selection(selection: str) -> tuple[SourceSpec, int]:
         ValueError: Population selections never use 'latest'; choose an explicit year, for example 'worldpop-global-1km:2020'.
     """
     if not isinstance(selection, str):
-        raise TypeError("population selection must be a string.")
+        raise TypeError("The population choice must be text.")
     if selection.endswith(":latest"):
         raise ValueError(
             "Population selections never use 'latest'; choose an explicit year, "
@@ -49,15 +63,15 @@ def parse_selection(selection: str) -> tuple[SourceSpec, int]:
         )
     if selection in SOURCES:
         raise ValueError(
-            f"Population source {selection!r} requires an explicit year, for example "
+            f"Population source {selection!r} needs a year. For example, "
             f"{selection!r} + ':2020'."
         )
 
     match = _SELECTION_PATTERN.fullmatch(selection)
     if match is None:
         raise ValueError(
-            "Population selection must exactly match 'source-id:YYYY'; use "
-            "populations.list() to inspect supported source IDs and years."
+            "A population choice must look exactly like 'source-id:YYYY'. Use "
+            "populations.list() to see the supported source IDs and years."
         )
 
     source_id = match.group("source")
@@ -65,7 +79,7 @@ def parse_selection(selection: str) -> tuple[SourceSpec, int]:
     if source is None:
         available = ", ".join(sorted(SOURCES))
         raise ValueError(
-            f"Unknown population source {source_id!r}; available sources: {available}."
+            f"Unknown population source {source_id!r}. Available sources: {available}."
         )
 
     year = int(match.group("year"))
@@ -75,6 +89,6 @@ def parse_selection(selection: str) -> tuple[SourceSpec, int]:
         else:
             supported = ", ".join(str(value) for value in source.years)
         raise ValueError(
-            f"{source_id!r} does not support {year}; supported years: {supported}."
+            f"{source_id!r} does not support {year}. Supported years: {supported}."
         )
     return source, year

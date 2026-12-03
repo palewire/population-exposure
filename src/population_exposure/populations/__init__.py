@@ -1,4 +1,4 @@
-"""Discover, acquire, and register curated population-count rasters."""
+"""Find, download and register population-count rasters from a chosen list."""
 
 from population_exposure.populations._api import download, info, list, register
 from population_exposure.populations._models import SelectionInfo, SourceInfo

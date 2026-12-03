@@ -136,7 +136,7 @@ def test_features_reaching_outside_raise_by_default(
     assert "'zone-a'" in message
     assert share in message
     assert "leave out everyone" in message
-    assert "Clip or revise the geometry" in message
+    assert "Clip or fix the geometry" in message
     assert "allow_partial_coverage=True" in message
 
 
@@ -468,7 +468,7 @@ def test_existing_coverage_columns_are_rejected(tmp_path: Path) -> None:
         crs="EPSG:3857",
     )
 
-    with pytest.raises(ValueError, match="rename it before"):
+    with pytest.raises(ValueError, match="Rename it before"):
         pe.assign_population(hazard, population, allow_partial_coverage=True)
 
     assert pe.assign_population(hazard, population)["population"].item() == 10.0

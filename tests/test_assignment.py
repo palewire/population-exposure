@@ -201,7 +201,9 @@ def test_null_keys_fail(target: str) -> None:
     selected = hazard if target == "hazard" else population
     selected.loc[selected.index[0], "longitude"] = np.nan
 
-    with pytest.raises(ValueError, match=rf"{target} has null values in key columns"):
+    with pytest.raises(
+        ValueError, match=rf"{target} has missing values in key columns"
+    ):
         assign_population(hazard, population)
 
 
@@ -215,7 +217,7 @@ def test_duplicate_keys_fail(target: str) -> None:
         duplicate.index[0], ["longitude", "latitude"]
     ].to_numpy()
 
-    with pytest.raises(ValueError, match=rf"{target} has duplicate rows"):
+    with pytest.raises(ValueError, match=rf"{target} has repeated rows"):
         assign_population(hazard, population)
 
 
@@ -226,7 +228,7 @@ def test_unmatched_hazard_cells_fail() -> None:
 
     with pytest.raises(
         ValueError,
-        match="2 hazard rows did not match a population cell exactly",
+        match="2 hazard rows had no population row with the same key values",
     ):
         assign_population(hazard, population_frame())
 
@@ -237,7 +239,7 @@ def test_single_unmatched_hazard_cell_uses_singular_message() -> None:
 
     with pytest.raises(
         ValueError,
-        match="1 hazard row did not match a population cell exactly",
+        match="1 hazard row had no population row with the same key values",
     ):
         assign_population(hazard, population_frame())
 
@@ -247,7 +249,7 @@ def test_cell_keys_are_not_rounded() -> None:
     population = population_frame()
     hazard.iloc[0, hazard.columns.get_loc("longitude")] += 1e-12
 
-    with pytest.raises(ValueError, match="did not match"):
+    with pytest.raises(ValueError, match="had no population row"):
         assign_population(hazard, population)
 
 
@@ -256,7 +258,7 @@ def test_population_values_must_be_finite(value: float) -> None:
     population = population_frame()
     population.loc[0, "population"] = value
 
-    with pytest.raises(ValueError, match="Population values must be finite"):
+    with pytest.raises(ValueError, match="Population values must be real numbers"):
         assign_population(hazard_frame(), population)
 
 
@@ -264,7 +266,7 @@ def test_population_values_must_be_non_negative() -> None:
     population = population_frame()
     population.loc[0, "population"] = -0.01
 
-    with pytest.raises(ValueError, match="Population values must be non-negative"):
+    with pytest.raises(ValueError, match="Population values cannot be negative"):
         assign_population(hazard_frame(), population)
 
 
@@ -288,14 +290,17 @@ def test_population_values_must_be_numeric(value: list[object]) -> None:
         ({"cell_columns": ("x", "x")}, "duplicate column names"),
         (
             {"cell_columns": ("population",)},
-            "population_column cannot also be a cell column",
+            "population_column cannot also be one of the cell_columns",
         ),
-        ({"population_column": ""}, "population_column must be a non-empty"),
+        (
+            {"population_column": ""},
+            "population_column must be a column name that is not empty",
+        ),
         ({"allow_overlaps": True}, "allow_overlaps applies only to vector"),
         ({"hazard_band": 1}, "hazard_band applies only to raster"),
         (
             {"conservation_tolerance": -1},
-            "conservation_tolerance must be finite and non-negative",
+            "conservation_tolerance must be a real number of zero or more",
         ),
     ],
 )
@@ -311,17 +316,17 @@ def test_invalid_column_options_fail(
     ("kwargs", "error", "message"),
     [
         ({"allow_overlaps": 1}, TypeError, "allow_overlaps must be a boolean"),
-        ({"hazard_band": True}, TypeError, "hazard_band must be an integer"),
-        ({"hazard_band": "1"}, TypeError, "hazard_band must be an integer"),
+        ({"hazard_band": True}, TypeError, "hazard_band must be a whole band number"),
+        ({"hazard_band": "1"}, TypeError, "hazard_band must be a whole band number"),
         (
             {"conservation_tolerance": np.inf},
             ValueError,
-            "conservation_tolerance must be finite",
+            "conservation_tolerance must be a real number of zero or more",
         ),
         (
             {"conservation_tolerance": True},
             ValueError,
-            "conservation_tolerance must be finite",
+            "conservation_tolerance must be a real number of zero or more",
         ),
     ],
 )
@@ -345,5 +350,8 @@ def test_existing_output_column_fails() -> None:
 def test_public_parameters_require_data_frames() -> None:
     with pytest.raises(TypeError, match="hazard must be a pandas DataFrame"):
         assign_population([], population_frame())  # type: ignore[arg-type]
-    with pytest.raises(TypeError, match="population must be a pandas DataFrame"):
+    with pytest.raises(
+        TypeError,
+        match="For a table hazard, population must also be a pandas DataFrame",
+    ):
         assign_population(hazard_frame(), [])  # type: ignore[arg-type]

@@ -207,14 +207,14 @@ def test_list_and_info_expose_curated_source_facts() -> None:
 @pytest.mark.parametrize(
     ("selection", "message"),
     [
-        ("worldpop-global-1km", "requires an explicit year"),
+        ("worldpop-global-1km", "needs a year"),
         ("worldpop-global-1km:latest", "never use 'latest'"),
-        ("worldpop-global-1km:20", "exactly match"),
-        ("WORLDPOP-GLOBAL-1KM:2020", "exactly match"),
+        ("worldpop-global-1km:20", "must look exactly like"),
+        ("WORLDPOP-GLOBAL-1KM:2020", "must look exactly like"),
         ("unknown-source:2020", "Unknown population source"),
         ("worldpop-global-1km:1999", "does not support 1999"),
         ("ghsl-r2023a-mollweide-1km:2025", "does not support 2025"),
-        ("gpwv4-r11-count:2019", "supported years"),
+        ("gpwv4-r11-count:2019", "Supported years"),
     ],
 )
 def test_selection_must_be_exact(selection: str, message: str) -> None:
@@ -223,7 +223,7 @@ def test_selection_must_be_exact(selection: str, message: str) -> None:
 
 
 def test_selection_must_be_a_string() -> None:
-    with pytest.raises(TypeError, match="must be a string"):
+    with pytest.raises(TypeError, match="must be text"):
         populations.info(2020)  # type: ignore[arg-type]
 
 
@@ -424,7 +424,7 @@ def test_offline_mode_never_downloads_and_environment_is_strict(
 
     monkeypatch.setattr(_api, "download_file", fail_download)
     monkeypatch.setenv("POPULATION_EXPOSURE_OFFLINE", "true")
-    with pytest.raises(ValueError, match="made no network request"):
+    with pytest.raises(ValueError, match="made no internet request"):
         populations.download(
             "worldpop-global-1km:2020",
             cache_dir=tmp_path / "cache",
@@ -602,7 +602,7 @@ def test_landscan_guides_manual_acquisition_and_registration(
 
     with pytest.raises(
         ValueError,
-        match="structurally checked cached file was retained",
+        match="structurally checked cached file was kept",
     ):
         populations.download(
             "landscan-global:2024",
@@ -619,7 +619,7 @@ def test_landscan_guides_manual_acquisition_and_registration(
             "landscan-global-2023.tif",
             {"year": "2023"},
             np.ones((2, 2)),
-            "not requested year",
+            "not the year you asked for",
         ),
         (
             "landscan-global-2024.tif",
@@ -631,7 +631,7 @@ def test_landscan_guides_manual_acquisition_and_registration(
             "landscan-global-2024.tif",
             {},
             np.array([[1.0, -1.0], [2.0, 3.0]]),
-            "non-negative",
+            "cannot be negative",
         ),
     ],
 )
@@ -675,7 +675,7 @@ def test_registration_requires_existing_year_marked_file(
         year=2024,
         include_year=False,
     )
-    with pytest.raises(ValueError, match="must identify the requested year"):
+    with pytest.raises(ValueError, match="must show the year you asked for"):
         populations.register(
             "landscan-global:2024",
             raster,
@@ -1017,7 +1017,7 @@ def test_bad_archive_member_and_invalid_direct_raster_are_cleaned_up(
     corrupt = tmp_path / "corrupt.tif"
     corrupt.write_text("not a GeoTIFF")
     monkeypatch.setattr(_api, "download_file", fake_downloader_from(corrupt, []))
-    with pytest.raises(ValueError, match="not a readable GeoTIFF"):
+    with pytest.raises(ValueError, match="not a GeoTIFF that can be read"):
         populations.download(
             "worldpop-global-1km:2020",
             cache_dir=cache,
@@ -1247,7 +1247,7 @@ def test_chambers_offline_without_shared_source_fails_before_network(
         lambda *args, **kwargs: pytest.fail("network called"),
     )
 
-    with pytest.raises(ValueError, match="made no network request"):
+    with pytest.raises(ValueError, match="made no internet request"):
         populations.download(
             "chambers-hybrid:2020",
             cache_dir=tmp_path / "cache",

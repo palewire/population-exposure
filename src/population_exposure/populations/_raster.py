@@ -1,4 +1,4 @@
-"""Catalog-specific population raster checks and observed metadata."""
+"""Checks that a downloaded population raster matches its catalog source."""
 
 from __future__ import annotations
 
@@ -25,22 +25,24 @@ def validate_catalog_raster(
     *,
     require_year_marker: bool,
 ) -> dict[str, object]:
-    """Validate one catalog raster and return receipt-ready observed facts.
+    """Check one catalog raster and return facts read from it.
 
     Args:
         path: Path to the GeoTIFF to check.
-        source: Catalog source the raster is supposed to come from.
-        year: Year the raster is supposed to describe.
+        source: The catalog source the raster should come from.
+        year: The year the raster should describe.
         require_year_marker: Whether the file must name the year in its tags or
-            its filename.
+            its file name.
 
     Returns:
-        Facts read directly from the raster, ready to store in a receipt.
+        Facts read straight from the raster, ready to store in a
+        receipt (the saved record of what was used).
 
     Raises:
-        ValueError: If the file is not a readable GeoTIFF, or its total falls
-            outside the documented range. Helpers also raise it when the grid,
-            year, or population values do not match the source.
+        ValueError: If the file is not a GeoTIFF that can be read, or its total
+            falls outside the documented range. Helper functions also raise it
+            when the grid, the year or the population values do not match the
+            source.
 
     Examples:
         >>> validate_catalog_raster(
@@ -57,13 +59,13 @@ def validate_catalog_raster(
                 minimum, maximum = source.plausible_total
                 if not minimum <= total <= maximum:
                     raise ValueError(
-                        f"Population total {total:.12g} is outside the documented "
-                        f"catalog safety range {minimum:.12g}-{maximum:.12g}."
+                        f"The population total {total:.12g} is outside the range the "
+                        f"catalog documents as safe: {minimum:.12g} to {maximum:.12g}."
                     )
             return observed_raster_facts(dataset, total=total)
     except RasterioIOError as error:
         raise ValueError(
-            f"Population file is not a readable GeoTIFF: {path}."
+            f"The population file is not a GeoTIFF that can be read: {path}."
         ) from error
 
 
@@ -72,7 +74,18 @@ def observed_raster_facts(
     *,
     total: float,
 ) -> dict[str, object]:
-    """Return stable facts observed directly from an open raster."""
+    """Return facts read straight from an open raster.
+
+    Args:
+        dataset: The open raster.
+        total: The sum of all population values in the raster.
+
+    Returns:
+        A dictionary of facts, such as size, coordinate system and total.
+
+    Examples:
+        >>> observed_raster_facts(dataset, total=10.0)  # doctest: +SKIP
+    """
     units = dataset.units[0] if dataset.units else None
     return {
         "width": dataset.width,
@@ -98,16 +111,17 @@ def _validate_source_structure(
     source: SourceSpec,
     year: int,
 ) -> None:
-    """Require the source's stable published grid properties.
+    """Check that the raster grid matches what the source published.
 
     Args:
         dataset: Open raster to check.
         source: Catalog source describing the expected grid.
-        year: Year used to look up year-specific bounds and nodata values.
+        year: The year, used to look up the edges and no-data values for
+            that year.
 
     Raises:
-        ValueError: If the projection, size, pixel size, orientation, bounds, or
-            nodata value differs from the published source.
+        ValueError: If the coordinate system, size, cell size, direction, edges or
+            no-data value differs from what the source published.
 
     Examples:
         >>> _validate_source_structure(dataset, source, 2020)  # doctest: +SKIP
@@ -116,17 +130,17 @@ def _validate_source_structure(
     if dataset.crs != expected_crs:
         observed = dataset.crs.to_string() if dataset.crs is not None else None
         raise ValueError(
-            f"{source.source_id!r} requires CRS {source.crs}; found {observed!r}."
+            f"{source.source_id!r} requires CRS {source.crs} but this file has {observed!r}."
         )
     if source.expected_width is not None and dataset.width != source.expected_width:
         raise ValueError(
-            f"{source.source_id!r} requires width {source.expected_width}; "
-            f"found {dataset.width}."
+            f"{source.source_id!r} requires width {source.expected_width} but this "
+            f"file has {dataset.width}."
         )
     if source.expected_height is not None and dataset.height != source.expected_height:
         raise ValueError(
-            f"{source.source_id!r} requires height {source.expected_height}; "
-            f"found {dataset.height}."
+            f"{source.source_id!r} requires height {source.expected_height} but this "
+            f"file has {dataset.height}."
         )
     if source.expected_resolution is not None:
         observed_resolution = (
@@ -140,8 +154,8 @@ def _validate_source_structure(
             atol=max(source.expected_resolution) * 1e-8,
         ):
             raise ValueError(
-                f"{source.source_id!r} requires pixel size "
-                f"{source.expected_resolution}; found {observed_resolution}."
+                f"{source.source_id!r} requires cell size "
+                f"{source.expected_resolution} but this file has {observed_resolution}."
             )
         if not np.allclose(
             (dataset.transform.b, dataset.transform.d),
@@ -149,7 +163,9 @@ def _validate_source_structure(
             rtol=0,
             atol=1e-12,
         ):
-            raise ValueError(f"{source.source_id!r} requires a north-up grid.")
+            raise ValueError(
+                f"{source.source_id!r} requires a grid with north at the top."
+            )
     expected_bounds = source.expected_bounds_for(year)
     if expected_bounds is not None:
         observed_bounds = tuple(float(value) for value in dataset.bounds)
@@ -165,8 +181,8 @@ def _validate_source_structure(
             atol=tolerance,
         ):
             raise ValueError(
-                f"{source.source_id!r} requires bounds {expected_bounds}; "
-                f"found {observed_bounds}."
+                f"{source.source_id!r} requires edges {expected_bounds} but this "
+                f"file has {observed_bounds}."
             )
     expected_nodata = source.expected_nodata_for(year)
     if expected_nodata is not None and not _nodata_matches(
@@ -174,8 +190,8 @@ def _validate_source_structure(
         expected_nodata,
     ):
         raise ValueError(
-            f"{source.source_id!r} requires nodata {expected_nodata}; "
-            f"found {dataset.nodata!r}."
+            f"{source.source_id!r} requires no-data value {expected_nodata} but this "
+            f"file has {dataset.nodata!r}."
         )
 
 
@@ -183,7 +199,19 @@ def _nodata_matches(
     observed: float | None,
     expected_values: tuple[float, ...],
 ) -> bool:
-    """Return whether nodata matches one documented source value."""
+    """Return True if the no-data value matches one the source documents.
+
+    Args:
+        observed: The no-data value found in the file, or None.
+        expected_values: The no-data values the source documents.
+
+    Returns:
+        True if the value matches one of the documented values.
+
+    Examples:
+        >>> _nodata_matches(-1.0, (-1.0,))
+        True
+    """
     if observed is None:
         return False
     for expected in expected_values:
@@ -199,16 +227,16 @@ def _validate_registered_year(
     path: Path,
     year: int,
 ) -> None:
-    """Require a requested year in source metadata or the local filename.
+    """Check that the year asked for appears in the file labels or file name.
 
     Args:
-        dataset: Open raster whose tags may declare a year.
-        path: Local path whose filename may contain the year.
-        year: Year the raster must identify.
+        dataset: The open raster. Its labels (tags) may name a year.
+        path: Local path. The file name may contain the year.
+        year: The year the raster must show.
 
     Raises:
-        ValueError: If the tags declare a different year, or if neither the tags
-            nor the filename mention the requested year.
+        ValueError: If the labels name a different year, or if neither the labels
+            nor the file name mention the year asked for.
 
     Examples:
         >>> _validate_registered_year(
@@ -227,12 +255,12 @@ def _validate_registered_year(
     if declared is not None:
         if str(year) not in declared:
             raise ValueError(
-                f"Population raster declares year {declared!r}, not requested year "
-                f"{year}."
+                f"The population raster says its year is {declared!r}, not the year "
+                f"you asked for ({year})."
             )
         return
     if str(year) not in path.name:
         raise ValueError(
-            "Registered population filename or raster metadata must identify the "
-            f"requested year {year}."
+            "The population file name or raster metadata must show the year "
+            f"you asked for ({year})."
         )

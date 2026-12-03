@@ -1,4 +1,8 @@
-"""Population assignment for raster hazards."""
+"""Add population to raster hazards.
+
+A raster is a grid of cells, each holding one number. Here, a hazard raster
+holds hazard values, and a population raster holds counts of people.
+"""
 
 from __future__ import annotations
 
@@ -37,30 +41,48 @@ if TYPE_CHECKING:
 RasterSource: TypeAlias = str | PathLike[str] | DatasetReader
 _DEFAULT_BLOCK_SHAPE = (256, 256)
 
-# A hazard counts as fully inside the population raster when its share of area
-# there is within this much of one. The allowance absorbs floating-point noise,
-# not a real sliver of missing area.
+# A hazard counts as fully inside the population raster when the share of its
+# area inside the raster is within this much of 1. The allowance covers tiny
+# rounding errors in the computer's math. It does not cover a real sliver of
+# missing area.
 COVERAGE_TOLERANCE = 1e-9
 
-# The largest share below one, used to keep an incomplete share from rounding
-# up to a complete-looking 1.0.
+# The largest number just below 1. It stops a share that is not complete from
+# rounding up to a complete-looking 1.0.
 _JUST_BELOW_ONE = float(np.nextafter(1.0, 0.0))
 
-# Aligning two rasters that already share a coordinate system is arithmetic, so
-# only floating-point noise is expected. Warping between coordinate systems
-# carries GDAL's own small allocation difference, measured near 1e-4.
+# Lining up two rasters that already share a coordinate system is plain math, so
+# only tiny rounding errors are expected. Converting between coordinate systems
+# adds a small difference of its own from GDAL, the mapping software. It has
+# been measured at about 1e-4.
 SAME_CRS_CONSERVATION_TOLERANCE = 1e-6
 CROSS_CRS_CONSERVATION_TOLERANCE = 1e-3
 
 
 @dataclass(frozen=True, slots=True)
 class RasterAssignment:
-    """Lazy hazard cells and population represented on the hazard grid.
+    """Hazard cells and estimated population on the same grid.
 
-    Population values are estimated from the selected source and reference year
-    by coverage-weighted sum resampling. The conservation metadata is a
-    numerical alignment check, not source validation or an uncertainty
-    interval.
+    "Lazy" means the cell values are not loaded until you ask for them with
+    ``read`` or ``iter_blocks``.
+
+    Population values are estimated from the chosen source and reference year.
+    Each hazard cell gets the population of the source cells inside it, weighted
+    by how much of each source cell it covers. The "conservation" values in
+    ``attrs`` check that no population was lost or added while moving it onto
+    the hazard grid. They do not check the quality of the source, and they are
+    not a margin of error.
+
+    Attributes:
+        shape: The number of rows and columns in the hazard grid.
+        crs: The coordinate system of the hazard grid.
+        transform: The rule that turns row and column positions into map
+            coordinates.
+        bounds: The outer edges of the hazard grid.
+        hazard_band: The band number of the hazard raster that is used,
+            starting at 1.
+        attrs: Read-only facts about the result, such as population totals and
+            how much of the hazard is covered.
     """
 
     shape: tuple[int, int]
@@ -77,15 +99,15 @@ class RasterAssignment:
         self,
         window: Window | None = None,
     ) -> tuple[np.ma.MaskedArray, np.ma.MaskedArray]:
-        """Read hazard and represented population values for the same cells.
+        """Read hazard values and population values for the same cells.
 
         Args:
             window: The block of cells to read, or None to read the whole grid.
 
         Returns:
             tuple[numpy.ma.MaskedArray, numpy.ma.MaskedArray]: The hazard values
-            and the population values on the same cells. Cells with no data are
-            masked.
+            and the population values on the same cells. Cells with no data
+            are masked, which means they are marked as missing.
 
         Examples:
             >>> assignment.read()  # doctest: +SKIP
@@ -105,7 +127,9 @@ class RasterAssignment:
     def iter_blocks(
         self,
     ) -> Iterator[tuple[Window, np.ma.MaskedArray, np.ma.MaskedArray]]:
-        """Yield hazard and represented population arrays in bounded windows.
+        """Yield hazard and population values one block of cells at a time.
+
+        Reading in blocks keeps memory use small for large grids.
 
         Yields:
             tuple[rasterio.windows.Window, numpy.ma.MaskedArray, numpy.ma.MaskedArray]:
@@ -148,9 +172,11 @@ def assign_raster_population(
     allow_partial_coverage: bool,
     allow_missing_population_data: bool,
 ) -> RasterAssignment:
-    """Validate rasters and return a lazy population-aligned result.
+    """Check the rasters and return a result with population on the hazard grid.
 
-    The checks run through helper functions, so this function can raise
+    The result is "lazy": cell values are not loaded until you ask for them.
+
+    Helper functions run the checks, so this function can raise
     ``population_exposure.CrsMismatchError`` if the coordinate systems differ
     and reprojection was not allowed,
     ``population_exposure.PartialCoverageError`` if the hazard raster reaches
@@ -160,35 +186,39 @@ def assign_raster_population(
     allowed.
 
     Two separate facts are recorded in ``attrs``. Coverage says how much of the
-    hazard grid sits inside the population raster's outer edge, and must be
+    hazard grid sits inside the outer edge of the population raster. It must be
     complete unless partial coverage is allowed. Data support says how much of
-    it has real population values rather than no-data; partial support is
-    allowed and reported, and only a grid with no values at all raises.
+    the hazard grid sits on cells with real population values instead of
+    no-data. A no-data cell means the source has nothing to say about that
+    place. Partial support is allowed and reported. An error is raised only
+    when the grid has no population values at all.
 
     Args:
         hazard: A hazard GeoTIFF path or open Rasterio reader.
         population: A population-count raster path, an open Rasterio reader, or
-            a catalog selection.
-        population_column: Name recorded for the aligned population values.
-        hazard_band: A one-based hazard band number, or None for a one-band
-            hazard raster.
-        conservation_tolerance: The allowed relative difference between the
-            covered and aligned population totals, or None to use the default
-            for the situation.
-        allow_reprojection: True to warp population from another coordinate
-            system onto the hazard coordinate system and grid automatically.
+            a catalog choice.
+        population_column: Name recorded for the population values on the hazard grid.
+        hazard_band: The hazard band number, starting at 1, or None for a
+            hazard raster with one band.
+        conservation_tolerance: How far apart the two population totals may be, as a
+            share of the total. The totals are the population under the hazard
+            footprint, and the population after it is moved onto the hazard
+            grid. None uses the default.
+        allow_reprojection: True to automatically convert the population raster from another
+            coordinate system onto the hazard coordinate system and grid.
         allow_partial_coverage: True to allow a hazard raster that reaches
-            outside the population raster's outer edge.
+            outside the outer edge of the population raster.
         allow_missing_population_data: True to allow a hazard grid the
             population raster has no values for anywhere.
 
     Returns:
         RasterAssignment: A lazy result that reads hazard cells and the
-        population represented by the selected source and reference year.
+        estimated population from the chosen source and reference year.
 
     Raises:
-        ValueError: If a raster cannot be used, or population is not conserved
-            within the allowed difference.
+        ValueError: If a raster cannot be used, or if population was lost or added
+            while moving it onto the hazard grid by more than the allowed
+            difference.
 
     Examples:
         >>> assign_raster_population(  # doctest: +SKIP
@@ -256,8 +286,9 @@ def assign_raster_population(
         expected_total, data_fraction = _population_in_footprint(
             population_reader, population_footprint
         )
-        # Check support before warping, so an unsupported hazard fails without
-        # paying for the alignment pass first.
+        # Check for population values before converting the raster, so a hazard
+        # with none fails fast, without the slow step of moving population onto
+        # the hazard grid first.
         _require_raster_population_data(
             data_fraction,
             allow_missing_population_data=allow_missing_population_data,
@@ -280,16 +311,16 @@ def assign_raster_population(
     allowed_difference = tolerance * scale
     if difference > allowed_difference:
         raise ValueError(
-            "Population was not conserved while aligning to the hazard grid: "
-            f"expected {expected_total:.12g}, got {aligned_total:.12g}, "
-            f"difference {difference:.12g} exceeds {allowed_difference:.12g} "
-            f"(relative difference {relative_difference:.3g}, allowed "
-            f"{tolerance:.3g})."
+            "Population was not conserved while moving it onto the hazard grid. "
+            f"Expected {expected_total:.12g} but got {aligned_total:.12g}. "
+            f"The difference of {difference:.12g} is more than the allowed "
+            f"{allowed_difference:.12g} (difference as a share of the total: "
+            f"{relative_difference:.3g}, allowed: {tolerance:.3g})."
             + (
-                " Warping between coordinate systems has a small difference of "
-                "its own, which grows on coarse population grids. Raise "
-                "conservation_tolerance if this difference is acceptable for "
-                "your analysis."
+                " Converting between coordinate systems adds a small "
+                "difference of its own, and it gets larger on coarse "
+                "population grids. Raise conservation_tolerance if you accept "
+                "this difference for your analysis."
                 if reprojecting
                 else ""
             )
@@ -332,22 +363,24 @@ def resolve_conservation_tolerance(
     *,
     reprojecting: bool,
 ) -> float:
-    """Return the allowed relative difference for a conservation check.
+    """Return how far apart the two population totals may be.
 
-    Same-grid alignment is arithmetic, so it holds to a very small difference.
-    Warping between coordinate systems does not, because GDAL allocates source
-    cells to destination cells approximately. Measured cross-system differences
-    are near ``1e-4`` on ordinary grids, so the default allows ``1e-3``, which
-    still catches the far larger differences a wrong footprint produces.
+    The allowed difference is a share of the total. When both rasters use the
+    same coordinate system, lining them up is plain math, so the difference
+    stays very small. Converting between coordinate systems is less exact,
+    because GDAL, the mapping software, only approximately splits source cells
+    among destination cells. Measured differences between coordinate systems
+    are near ``1e-4`` on ordinary grids. The default allows ``1e-3``, which
+    still catches the much larger differences a wrong footprint causes.
 
     Args:
-        conservation_tolerance: An explicit allowance, or None to choose the
-            default for the situation.
-        reprojecting: True when population is warped from another coordinate
+        conservation_tolerance: The allowed difference you chose, or None to use
+            the default.
+        reprojecting: True when the population is converted from another coordinate
             system.
 
     Returns:
-        float: The relative difference allowed.
+        float: The allowed difference, as a share of the total.
 
     Examples:
         >>> resolve_conservation_tolerance(None, reprojecting=False)
@@ -365,11 +398,12 @@ def resolve_conservation_tolerance(
 
 
 def normalize_raster_source(source: RasterSource, *, parameter: str) -> RasterSource:
-    """Return a checked local raster source without opening it permanently.
+    """Check a raster source and return it without keeping it open.
 
     Args:
         source: A GeoTIFF path or an open Rasterio reader.
-        parameter: The input name used in error messages, such as ``"hazard"``.
+        parameter: The name of the input, used in error messages, such as
+            ``"hazard"``.
 
     Returns:
         RasterSource: The open reader as given, or the path as a ``Path``.
@@ -409,11 +443,12 @@ def open_raster(
     *,
     parameter: str,
 ) -> Generator[DatasetReader]:
-    """Open path inputs while leaving caller-owned readers open.
+    """Open a raster file, but leave a reader you passed in open.
 
     Args:
         source: A GeoTIFF path or an open Rasterio reader.
-        parameter: The input name used in error messages, such as ``"hazard"``.
+        parameter: The name of the input, used in error messages, such as
+            ``"hazard"``.
 
     Yields:
         rasterio.io.DatasetReader: An open reader. Readers passed in stay open
@@ -444,18 +479,19 @@ def open_raster(
 
 
 def validate_population_raster(population: DatasetReader) -> float:
-    """Validate a one-band population-count raster and return its total.
+    """Check a population raster that has one band of counts, and return its total.
 
     Args:
         population: An open population raster.
 
     Returns:
-        float: The sum of all valid population values.
+        float: The sum of all the population values that are not no-data.
 
     Raises:
-        ValueError: If the raster has more than one band, has an unusable
-            no-data value, describes density rather than counts, holds negative
-            or non-finite values, or has no valid cells.
+        ValueError: If the raster has more than one band, has a no-data value that
+            cannot be used, describes density instead of counts, holds
+            negative values or values that are not real numbers, or has no
+            valid cells.
 
     Examples:
         >>> import rasterio
@@ -466,12 +502,14 @@ def validate_population_raster(population: DatasetReader) -> float:
     validate_raster_grid(population, name="population")
     if population.count != 1:
         raise ValueError(
-            "population raster must contain exactly one count band; "
+            "The population raster must have exactly one band of counts; "
             f"found {population.count}."
         )
     nodata = population.nodata
     if nodata is not None and not (np.isfinite(nodata) or np.isnan(nodata)):
-        raise ValueError("population raster nodata must be finite or NaN.")
+        raise ValueError(
+            "The population raster no-data value must be a real number or NaN."
+        )
     _validate_count_metadata(population)
 
     total = 0.0
@@ -480,31 +518,34 @@ def validate_population_raster(population: DatasetReader) -> float:
         values = population.read(1, window=window, masked=True)
         valid = np.asarray(values.compressed(), dtype=float)
         if not np.isfinite(valid).all():
-            raise ValueError("Population raster values must be finite outside nodata.")
+            raise ValueError(
+                "Population raster values must be real numbers, except for no-data."
+            )
         if (valid < 0).any():
-            raise ValueError("Population raster values must be non-negative.")
+            raise ValueError("Population raster values cannot be negative.")
         total += float(valid.sum(dtype=np.float64))
         valid_cells += valid.size
     if valid_cells == 0:
         raise ValueError(
-            "population raster must contain at least one valid count cell."
+            "The population raster must have at least one cell with a valid count."
         )
     return total
 
 
 def validate_raster_grid(dataset: DatasetReader, *, name: str) -> None:
-    """Validate raster georeferencing and dimensions.
+    """Check that a raster knows where it is on the map and has a usable size.
 
     Args:
         dataset: An open raster.
-        name: The input name used in error messages, such as ``"hazard"``.
+        name: The name of the input, used in error messages, such as
+            ``"hazard"``.
 
     Returns:
         None.
 
     Raises:
-        ValueError: If the raster has no coordinate system, no georeferencing
-            transform, or unusable dimensions or bounds.
+        ValueError: If the raster has no coordinate system, no transform that places
+            it on the map, or a size or edges that cannot be used.
 
     Examples:
         >>> import rasterio
@@ -514,32 +555,38 @@ def validate_raster_grid(dataset: DatasetReader, *, name: str) -> None:
     if dataset.crs is None:
         raise ValueError(f"{name} raster must define a CRS.")
     if dataset.width <= 0 or dataset.height <= 0:  # pragma: no cover
-        raise ValueError(f"{name} raster dimensions must be positive.")
+        raise ValueError(
+            f"The {name} raster width and height must be greater than zero."
+        )
     coefficients = np.asarray(tuple(dataset.transform)[:6], dtype=float)
     if (  # pragma: no cover
         not np.isfinite(coefficients).all() or dataset.transform.determinant == 0
     ):
-        raise ValueError(f"{name} raster must define a finite, invertible transform.")
+        raise ValueError(
+            f"The {name} raster must have a transform made of real numbers that can be reversed."
+        )
     if dataset.transform.is_identity:
-        raise ValueError(f"{name} raster must define a georeferencing transform.")
+        raise ValueError(
+            f"The {name} raster must have a georeferencing transform (a rule that places it on the map)."
+        )
     bounds = np.asarray(dataset.bounds, dtype=float)
     if not np.isfinite(bounds).all():  # pragma: no cover
-        raise ValueError(f"{name} raster bounds must be finite.")
+        raise ValueError(f"The {name} raster edges must be real numbers.")
     if dataset.bounds.left >= dataset.bounds.right:  # pragma: no cover
-        raise ValueError(f"{name} raster bounds must have positive width.")
+        raise ValueError(f"The {name} raster must have a width greater than zero.")
     if dataset.bounds.bottom >= dataset.bounds.top:  # pragma: no cover
-        raise ValueError(f"{name} raster bounds must have positive height.")
+        raise ValueError(f"The {name} raster must have a height greater than zero.")
 
 
 def _validate_count_metadata(population: DatasetReader) -> None:
-    """Reject metadata that explicitly describes density rather than counts.
+    """Reject a raster whose labels say it holds density instead of counts.
 
     Args:
         population: An open population raster.
 
     Raises:
-        ValueError: If the raster's labels say it holds density rather than
-            counts.
+        ValueError: If the labels on the raster say it holds density
+            (people per area) instead of counts of people.
 
     Examples:
         >>> import rasterio
@@ -553,7 +600,7 @@ def _validate_count_metadata(population: DatasetReader) -> None:
     semantics = tags.get("population_semantics")
     if semantics is not None and semantics != "count":
         raise ValueError(
-            "population raster metadata must declare population_semantics=count."
+            "The population raster metadata must say population_semantics=count."
         )
     metadata = " ".join(
         value
@@ -576,7 +623,7 @@ def _validate_count_metadata(population: DatasetReader) -> None:
     )
     if any(marker in metadata for marker in density_markers):
         raise ValueError(
-            "population raster metadata describes density; provide population counts."
+            "The population raster metadata describes density. Provide counts of people instead."
         )
 
 
@@ -584,14 +631,14 @@ def _select_hazard_band(
     hazard: DatasetReader,
     requested: int | None,
 ) -> int:
-    """Select one hazard band without guessing for multiband rasters.
+    """Pick one hazard band. Never guess when there are several bands.
 
     Args:
         hazard: An open hazard raster.
-        requested: A one-based band number, or None for a one-band raster.
+        requested: A band number, starting at 1, or None for a raster with one band.
 
     Returns:
-        int: The one-based band number to use.
+        int: The band number to use, starting at 1.
 
     Raises:
         ValueError: If the raster has no bands, has several bands and none was
@@ -604,29 +651,29 @@ def _select_hazard_band(
         1
     """
     if hazard.count < 1:  # pragma: no cover
-        raise ValueError("hazard raster must contain at least one band.")
+        raise ValueError("The hazard raster must have at least one band.")
     if requested is None:
         if hazard.count != 1:
             raise ValueError(
-                "hazard raster has multiple bands; select one with hazard_band."
+                "The hazard raster has more than one band. Pick one with hazard_band."
             )
         return 1
     if requested < 1 or requested > hazard.count:
         raise ValueError(
-            f"hazard_band must be between 1 and {hazard.count}; got {requested}."
+            f"hazard_band must be between 1 and {hazard.count}. Got {requested}."
         )
     return requested
 
 
 def raster_footprint(dataset: DatasetReader) -> Polygon:
-    """Return the exact outer grid footprint, including rotated grids.
+    """Return the outer edge of the raster grid, even if the grid is tilted.
 
     Args:
         dataset: An open raster.
 
     Returns:
-        shapely.geometry.Polygon: The outer edge of the grid, in the raster's
-        own coordinate system.
+        shapely.geometry.Polygon: The outer edge of the grid, in the coordinate
+        system of the raster.
 
     Examples:
         >>> import rasterio
@@ -652,18 +699,19 @@ def _footprint_on_population_grid(
     footprint_crs: CRS,
     reprojecting: bool,
 ) -> BaseGeometry:
-    """Express a hazard raster footprint on the population raster's grid.
+    """Give the footprint of a hazard raster in the coordinate system of the population raster.
 
     Args:
-        footprint: The hazard grid footprint, in the hazard coordinate system.
+        footprint: The outer edge of the hazard grid, in the hazard coordinate
+            system.
         population: The open population raster.
         footprint_crs: The hazard coordinate system.
         reprojecting: True when the coordinate systems differ and the caller
-            allowed automatic reprojection.
+            allowed automatic conversion.
 
     Returns:
         shapely.geometry.base.BaseGeometry: The hazard footprint in the
-        population raster's coordinate system.
+        coordinate system of the population raster.
 
     Examples:
         >>> import rasterio
@@ -693,14 +741,14 @@ def _require_raster_coverage(
     *,
     allow_partial_coverage: bool,
 ) -> float:
-    """Require the hazard grid to sit inside the population raster's outline.
+    """Check that the hazard grid sits inside the outer edge of the population raster.
 
-    Completeness is measured against the population raster's outer edge. No-data
-    cells inside that edge, such as ocean or empty land, still count as covered,
-    so an ordinary coastal hazard grid is not rejected here.
+    Coverage is measured against the outer edge of the population raster.
+    No-data cells inside that edge, such as ocean or empty land, still count as
+    covered. So an ordinary coastal hazard grid is not rejected here.
 
     Args:
-        footprint: Hazard footprint in the population coordinate system.
+        footprint: The hazard footprint, in the population coordinate system.
         population: The open population raster.
         allow_partial_coverage: True when the caller accepted a hazard grid
             that reaches outside the population raster.
@@ -710,9 +758,9 @@ def _require_raster_coverage(
         population raster, from 0 to 1.
 
     Raises:
-        PartialCoverageError: If the footprints share no
-            area, or if the hazard reaches outside the population raster and
-            partial coverage was not allowed.
+        PartialCoverageError: If the two footprints share no area, or if the hazard reaches
+            outside the population raster and partial coverage was not
+            allowed.
 
     Examples:
         >>> import rasterio
@@ -733,28 +781,28 @@ def _require_raster_coverage(
     population_bounds = ", ".join(f"{value:g}" for value in population.bounds)
     if fraction <= 0.0:
         raise PartialCoverageError(
-            "hazard raster lies entirely outside the population raster. "
-            f"Hazard bounds on the population grid: ({hazard_bounds}); "
-            f"population bounds: ({population_bounds}). Use a population raster "
+            "The hazard raster lies entirely outside the population raster. "
+            f"Hazard edges on the population grid: ({hazard_bounds}). "
+            f"Population edges: ({population_bounds}). Use a population raster "
             "that overlaps the hazard raster."
         )
-    # Snap near-complete coverage to exactly one so the reported share and the
-    # matching completeness flag never disagree.
+    # Round coverage that is nearly complete up to exactly 1, so the reported
+    # share and the "complete" flag never disagree.
     if fraction >= 1.0 - COVERAGE_TOLERANCE:
         return 1.0
     if allow_partial_coverage:
         return min(fraction, _JUST_BELOW_ONE)
     raise PartialCoverageError(
-        f"hazard raster reaches outside the population raster: {fraction:.1%} "
-        "of its grid sits inside. Complete coverage is required by default "
-        "because cells beyond the population raster are returned masked, which "
-        "hides them rather than reporting them as unknown. Hazard bounds on the "
-        f"population grid: ({hazard_bounds}); population bounds: "
+        f"The hazard raster reaches outside the population raster. Only "
+        f"{fraction:.1%} of its grid sits inside. By default, coverage must be "
+        "complete, because cells beyond the population raster would come back "
+        "masked (hidden) instead of being reported as unknown. Hazard edges on "
+        f"the population grid: ({hazard_bounds}). Population edges: "
         f"({population_bounds}). Use a population raster that reaches past the "
-        "hazard grid, clip the hazard raster, or opt in with "
-        "pe.assign_population(hazard, population, allow_partial_coverage=True), "
-        "which records 'population_coverage_fraction' and "
-        "'population_coverage_complete' in the result's attrs."
+        "hazard grid, clip the hazard raster, or allow partial coverage with "
+        "pe.assign_population(hazard, population, allow_partial_coverage=True). "
+        "That records 'population_coverage_fraction' and "
+        "'population_coverage_complete' in the attrs of the result."
     )
 
 
@@ -763,20 +811,20 @@ def _require_raster_population_data(
     *,
     allow_missing_population_data: bool,
 ) -> None:
-    """Require the population raster to hold values somewhere on the hazard grid.
+    """Check that the population raster has values somewhere on the hazard grid.
 
     Args:
-        data_fraction: The share of the hazard grid holding real population
+        data_fraction: The share of the hazard grid that has real population
             values.
-        allow_missing_population_data: True when the caller accepted a hazard
-            grid the population raster has nothing to say about.
+        allow_missing_population_data: True when the caller accepts a hazard grid that
+            has no population values.
 
     Returns:
         None.
 
     Raises:
-        MissingPopulationDataError: If no hazard cell has a
-            population value and missing data was not allowed.
+        MissingPopulationDataError: If no hazard cell has a population value and missing data
+            was not allowed.
 
     Examples:
         >>> _require_raster_population_data(
@@ -787,15 +835,15 @@ def _require_raster_population_data(
     if allow_missing_population_data or data_fraction > 0.0:
         return
     raise MissingPopulationDataError(
-        "the population raster has no values anywhere it covers the hazard "
-        "grid; every cell it supplies there is no-data. No-data records that "
-        "the population source has nothing to say about a place, so it is not "
-        "evidence that nobody lives there and is not reported as zero. Use a "
-        "population raster with values there, or opt in with "
+        "The population raster has no values anywhere it covers the hazard "
+        "grid. Every cell it has there is no-data. No-data means the "
+        "population source has nothing to say about that place. It is not "
+        "proof that nobody lives there, so it is not reported as zero. Use a "
+        "population raster that has values there, or allow missing data with "
         "pe.assign_population(hazard, population, "
-        "allow_missing_population_data=True), which records "
+        "allow_missing_population_data=True). That records "
         "'population_data_fraction' and 'population_data_complete' in the "
-        "result's attrs."
+        "attrs of the result."
     )
 
 
@@ -803,26 +851,27 @@ def _population_in_footprint(
     population: DatasetReader,
     footprint: BaseGeometry,
 ) -> tuple[float, float]:
-    """Measure the population and the data support under the hazard footprint.
+    """Measure the population under the hazard footprint, and how much of it has data.
 
-    Support is read from the population raster's own cells, not from the
-    aligned output. Sum resampling marks an output cell valid when any part of
-    it had a value, so the aligned mask would call a half-missing cell complete.
+    The share is worked out from the cells of the population raster itself, not
+    from the grid after population is moved onto the hazard grid. That moving
+    step marks an output cell as valid if any part of it had a value. A cell
+    that is half missing would then look complete.
 
-    The share is valid source-cell area measured in the population raster's own
-    coordinate plane. It is not physical Earth-surface area and not a share of
-    population, so it must never scale or extrapolate a partial total.
+    The share is the area of source cells that have values, measured on the flat
+    map of the population raster. It is not real surface area on the Earth, and
+    it is not a share of the population. Never use it to scale up or guess a
+    partial total.
 
     Args:
         population: The open population raster.
-        footprint: The hazard grid footprint, in the population coordinate
-            system.
+        footprint: The outer edge of the hazard grid, in the population
+            coordinate system.
 
     Returns:
-        tuple[float, float]: The population covered by the footprint, and the
-        share of the footprint's area holding real population values, from 0 to
-        1. No-data cells and area outside the raster both count against the
-        share.
+        tuple[float, float]: The population under the footprint, and the
+        share of the footprint's area that has real population values, from 0
+        to 1. No-data cells and area outside the raster both lower the share.
 
     Examples:
         >>> import rasterio
@@ -844,11 +893,11 @@ def _population_in_footprint(
     if area <= 0:  # pragma: no cover
         return total, 0.0
     supported = valid_cells * cell_area
-    # Judge completeness against one cell, not against the footprint, so a
-    # whole missing cell never rounds away on a very large hazard grid.
+    # Compare against the size of one cell, not against the whole footprint, so
+    # a fully missing cell is never rounded away on a very large hazard grid.
     if area - supported <= COVERAGE_TOLERANCE * cell_area:
         return total, 1.0
-    # Stay strictly below one so the share and the completeness flag agree.
+    # Stay just below 1, so the share and the "complete" flag agree.
     return total, min(float(np.clip(supported / area, 0.0, 1.0)), _JUST_BELOW_ONE)
 
 
@@ -860,12 +909,15 @@ def _aligned_population_reader(
     transform: Affine,
     shape: tuple[int, int],
 ) -> Generator[WarpedVRT]:
-    """Yield a population raster virtually aligned with the hazard grid.
+    """Yield a view of the population raster on the hazard grid.
+
+    The view is virtual. Nothing is copied to disk. Values are worked out as
+    they are read.
 
     Args:
         population: The open population raster.
         crs: The hazard coordinate system.
-        transform: The hazard grid transform.
+        transform: The transform of the hazard grid, which places its cells on the map.
         shape: The hazard grid shape as rows and columns.
 
     Yields:
@@ -907,21 +959,21 @@ def _aligned_population_total(
     shape: tuple[int, int],
     block_shape: tuple[int, int],
 ) -> float:
-    """Sum aligned population in bounded windows.
+    """Add up the population on the hazard grid, one block of cells at a time.
 
     Args:
         population: The open population raster.
         crs: The hazard coordinate system.
-        transform: The hazard grid transform.
+        transform: The transform of the hazard grid, which places its cells on the map.
         shape: The hazard grid shape as rows and columns.
         block_shape: The size of each block of cells read at a time.
 
     Returns:
-        float: The total population on the aligned grid.
+        float: The total population on the hazard grid.
 
     Raises:
-        ValueError: If the aligned population holds non-finite or negative
-            values.
+        ValueError: If the population on the hazard grid has values that are
+            negative or not real numbers.
 
     Examples:
         >>> import rasterio
@@ -947,10 +999,10 @@ def _aligned_population_total(
             valid = np.asarray(values.compressed(), dtype=float)
             if not np.isfinite(valid).all():  # pragma: no cover
                 raise ValueError(
-                    "Aligned population contains non-finite values outside nodata."
+                    "Population on the hazard grid has values that are not real numbers, other than no-data."
                 )
             if (valid < 0).any():  # pragma: no cover
-                raise ValueError("Aligned population contains negative values.")
+                raise ValueError("Population on the hazard grid has negative values.")
             total += float(valid.sum(dtype=np.float64))
     return total
 
@@ -959,10 +1011,10 @@ def _safe_block_shape(
     block_shape: tuple[int, int],
     shape: tuple[int, int],
 ) -> tuple[int, int]:
-    """Cap unusually large source blocks for bounded result reads.
+    """Cap very large blocks of cells, so each read stays small.
 
     Args:
-        block_shape: The source block size as rows and columns.
+        block_shape: The block size of the source, as rows and columns.
         shape: The grid shape as rows and columns.
 
     Returns:
@@ -981,11 +1033,11 @@ def _windows(
     shape: tuple[int, int],
     block_shape: tuple[int, int],
 ) -> Iterator[Window]:
-    """Yield top-to-bottom, left-to-right windows.
+    """Yield blocks of cells from top to bottom and from left to right.
 
     Args:
         shape: The grid shape as rows and columns.
-        block_shape: The size of each window as rows and columns.
+        block_shape: The size of each block, as rows and columns.
 
     Yields:
         rasterio.windows.Window: One block of cells. Blocks at the edges may be

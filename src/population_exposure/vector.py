@@ -1,4 +1,8 @@
-"""Population assignment for vector hazards."""
+"""Add population to vector hazards.
+
+A vector hazard is a set of shapes (polygons) drawn on a map, such as a flood
+zone or a wildfire boundary.
+"""
 
 from __future__ import annotations
 
@@ -49,8 +53,8 @@ DATA_COMPLETE_COLUMN = "population_data_complete"
 _COVERAGE_COLUMNS = (COVERAGE_FRACTION_COLUMN, COVERAGE_COMPLETE_COLUMN)
 _DATA_COLUMNS = (DATA_FRACTION_COLUMN, DATA_COMPLETE_COLUMN)
 
-# The largest share below one, used to keep an incomplete share from rounding
-# up to a complete-looking 1.0.
+# The largest number just below 1. It stops a share that is not complete from
+# rounding up to a complete-looking 1.0.
 _JUST_BELOW_ONE = float(np.nextafter(1.0, 0.0))
 
 _REPORTED_ROWS = 5
@@ -58,7 +62,8 @@ _SURFACE_AREA_CRS = CRS.from_epsg(4326)
 _SURFACE_AREA_TOLERANCE = 1e-7
 _WGS84_GEOD = Geod(ellps="WGS84")
 _MAX_GEODESIC_SEGMENT_DEGREES = 0.1
-# Limit only the temporary vertices created while splitting long geographic edges.
+# A cap on the extra points added while cutting long edges in longitude and
+# latitude into short pieces. These points are used for the calculation only.
 _MAX_ADDED_GEODESIC_VERTICES = 100_000
 _WGS84_ECCENTRICITY = math.sqrt(1 - (_WGS84_GEOD.b / _WGS84_GEOD.a) ** 2)
 _WGS84_HALF_SURFACE_AREA = (
@@ -85,52 +90,58 @@ def assign_vector_population(
     allow_partial_coverage: bool,
     allow_missing_population_data: bool,
 ) -> gpd.GeoDataFrame:
-    """Assign estimated source/year population to polygon features.
+    """Add an estimated population to each polygon feature.
 
-    Each population cell contributes according to the share of its area covered
-    by a feature. The result represents the selected source and reference year;
-    it is not a count of observed people or event-time presence.
+    Each population cell adds to a feature in proportion to how much of the
+    cell the feature covers. The estimate comes from the chosen population
+    source and reference year. It is not a count of people actually seen, or of
+    who was there when the event happened.
 
-    The checks run through helper functions, so this function can raise
+    Helper functions run the checks, so this function can raise
     ``population_exposure.CrsMismatchError`` if the coordinate systems differ
     and reprojection was not allowed,
     ``population_exposure.PartialCoverageError`` if a feature reaches outside
     the population raster and partial coverage was not allowed, and
     ``population_exposure.MissingPopulationDataError`` if the population raster
     has no values under a feature and missing data was not allowed. It can also
-    raise ``RuntimeError`` if partial coverage is requested and a feature's
-    intersection with the population raster has no polygonal area.
+    raise ``RuntimeError`` if partial coverage is requested and the part of a
+    feature that overlaps the population raster has no polygon area.
 
     Two separate facts are reported for every feature. Coverage says how much
-    of the feature sits inside the population raster's outer edge, and must be
-    complete unless partial coverage is allowed. Data support says how much of
-    it has real population values rather than no-data; partial support is
-    allowed and reported, and only a feature with no values at all raises.
+    of the feature sits inside the outer edge of the population raster. It must
+    be complete unless partial coverage is allowed. Data support says how much
+    of the feature sits on cells with real population values instead of
+    no-data. A no-data cell means the source has nothing to say about that
+    place. Partial support is allowed and reported. An error is raised only
+    when a feature has no population values at all.
 
     Args:
         hazard: A GeoDataFrame of polygons, or a path to a vector file.
         population: A population-count raster path, an open Rasterio reader, or
-            a catalog selection.
-        population_column: Name of the population column to append.
-        antimeridian: ``"error"`` to reject wrapped boundaries, or ``"split"``
-            to normalize them for assignment.
-        allow_overlaps: True to allow overlapping polygons.
-        allow_reprojection: True to transform the hazard geometry to the
-            population coordinate system automatically.
+            a catalog choice.
+        population_column: Name of the population column to add.
+        antimeridian: ``"error"`` to reject boundaries that cross the
+            antimeridian (the line where longitude jumps between 180 and -180)
+            without being split, or ``"split"`` to fix them for the
+            calculation.
+        allow_overlaps: True to allow polygons that overlap each other.
+        allow_reprojection: True to automatically convert the hazard shapes to
+            the population coordinate system.
         allow_partial_coverage: True to allow features that reach outside the
-            population raster, and to report each feature's approximate physical
-            surface-area share that was covered. This fraction is not the share
-            of population captured and must not scale a partial total.
-        allow_missing_population_data: True to return ``NaN`` instead of raising
-            for a feature the population raster has no values for.
+            population raster, and to report the approximate share of each feature's
+            real surface area that was covered. This share is not the share of
+            the population that was counted, so do not use it to scale up a
+            partial total.
+        allow_missing_population_data: True to return ``NaN`` instead of raising an error for
+            a feature that has no population values under it.
 
     Returns:
-        geopandas.GeoDataFrame: The hazard features with population appended,
-        plus the two data-support columns, plus the two coverage columns when
+        geopandas.GeoDataFrame: The hazard features with the population column added,
+        plus the two data support columns, plus the two coverage columns when
         partial coverage is allowed.
 
     Raises:
-        ValueError: If the hazard geometry or column names cannot be used.
+        ValueError: If the hazard shapes or the column names cannot be used.
 
     Examples:
         >>> import geopandas as gpd
@@ -181,7 +192,7 @@ def assign_vector_population(
         if (antimeridian == "split" or reprojecting) and not shapely.is_valid(
             np.asarray(geometries, dtype=object)
         ).all():
-            raise ValueError("hazard vector contains invalid geometry.")
+            raise ValueError("The hazard vector contains invalid geometry.")
         if not allow_overlaps:
             _reject_overlaps(geometries)
         population_total = validate_population_raster(population_reader)
@@ -263,17 +274,17 @@ def assign_vector_population(
 
 
 def _load_vector(hazard: gpd.GeoDataFrame | Path) -> gpd.GeoDataFrame:
-    """Load a vector path or copy a caller-owned frame.
+    """Read a vector file, or make a copy of a table passed in by the caller.
 
     Args:
         hazard: A GeoDataFrame to copy, or a path to a vector file.
 
     Returns:
-        geopandas.GeoDataFrame: A copy of the frame, or the features read from
+        geopandas.GeoDataFrame: A copy of the table, or the features read from
         the file.
 
     Raises:
-        ValueError: If the file cannot be read as a vector dataset.
+        ValueError: If the file cannot be read as a vector file.
 
     Examples:
         >>> import geopandas as gpd
@@ -287,7 +298,7 @@ def _load_vector(hazard: gpd.GeoDataFrame | Path) -> gpd.GeoDataFrame:
     try:
         return cast("gpd.GeoDataFrame", gpd.read_file(hazard, engine="pyogrio"))
     except DataSourceError as error:
-        raise ValueError(f"hazard vector could not be read: {hazard}.") from error
+        raise ValueError(f"The hazard vector could not be read: {hazard}.") from error
 
 
 def _validate_vector(
@@ -297,21 +308,21 @@ def _validate_vector(
     antimeridian: AntimeridianMode,
     allow_partial_coverage: bool,
 ) -> None:
-    """Validate polygon geometry and output-column safety.
+    """Check the hazard shapes, and check that the new column names are free.
 
     Args:
         hazard: The loaded hazard features.
-        population_column: Name of the population column to append.
-        antimeridian: How wrapped geographic boundaries should be handled.
+        population_column: Name of the population column to add.
+        antimeridian: How to handle boundaries that cross the antimeridian.
         allow_partial_coverage: True when coverage columns will be added
-            alongside the data-support columns.
+            along with the data support columns.
 
     Returns:
         None.
 
     Raises:
-        ValueError: If an output column name is taken, the coordinate system is
-            missing, or the geometry cannot be used.
+        ValueError: If an output column name is already taken, the coordinate
+            system is missing, or the shapes cannot be used.
 
     Examples:
         >>> import geopandas as gpd
@@ -327,39 +338,39 @@ def _validate_vector(
     reserved = _DATA_COLUMNS + (_COVERAGE_COLUMNS if allow_partial_coverage else ())
     if population_column in reserved:
         raise ValueError(
-            f"population_column cannot be {population_column!r}; assignment "
-            f"adds that column itself. Assignment adds "
+            f"population_column cannot be {population_column!r}, because that "
+            "column is added automatically. These columns are added: "
             f"{', '.join(repr(name) for name in reserved)}."
         )
     if population_column in hazard.columns:
         raise ValueError(
-            f"hazard already has a column named {population_column!r}; "
-            "choose a different population_column."
+            f"hazard already has a column named {population_column!r}. "
+            "Choose a different population_column."
         )
     taken = [name for name in reserved if name in hazard.columns]
     if taken:
         names = ", ".join(repr(name) for name in taken)
         raise ValueError(
-            f"hazard already has a column named {names}; rename it before "
-            "assignment, which adds the "
-            f"{', '.join(repr(name) for name in reserved)} columns."
+            f"hazard already has a column named {names}. Rename it before "
+            "assigning population, which adds these columns: "
+            f"{', '.join(repr(name) for name in reserved)}."
         )
     if hazard.crs is None:
-        raise ValueError("hazard vector must define a CRS.")
+        raise ValueError("The hazard vector must define a CRS (coordinate system).")
     if hazard.empty:
-        raise ValueError("hazard vector must contain at least one polygon feature.")
+        raise ValueError("The hazard vector must have at least one polygon feature.")
     if hazard.geometry.isna().any():
-        raise ValueError("hazard vector contains missing geometry.")
+        raise ValueError("The hazard vector has rows with no geometry.")
     if hazard.geometry.is_empty.any():
-        raise ValueError("hazard vector contains empty geometry.")
+        raise ValueError("The hazard vector has empty geometry.")
     if antimeridian == "error" and not hazard.geometry.is_valid.all():
-        raise ValueError("hazard vector contains invalid geometry.")
+        raise ValueError("The hazard vector contains invalid geometry.")
     non_polygon = ~hazard.geom_type.isin(_POLYGON_TYPES)
     if non_polygon.any():
         found = ", ".join(sorted(hazard.loc[non_polygon].geom_type.unique()))
         raise ValueError(
-            "hazard vector must contain only Polygon or MultiPolygon geometry; "
-            f"found {found}."
+            "The hazard vector must contain only Polygon or MultiPolygon geometry. "
+            f"Found {found}."
         )
 
 
@@ -370,18 +381,19 @@ def _geometries_on_population_grid(
     reprojecting: bool,
     antimeridian: AntimeridianMode,
 ) -> list[BaseGeometry]:
-    """Return hazard geometry expressed in the population coordinate system.
+    """Return the hazard shapes in the coordinate system of the population raster.
 
     Args:
-        hazard: The validated hazard features.
+        hazard: The hazard features, after checking.
         population: The open population raster.
         reprojecting: True when the coordinate systems differ and the caller
-            allowed automatic reprojection.
-        antimeridian: How to handle wrapped geographic polygon boundaries.
+            allowed automatic conversion.
+        antimeridian: How to handle polygon boundaries that cross the
+            antimeridian.
 
     Returns:
-        list[shapely.geometry.base.BaseGeometry]: One geometry per hazard
-        feature, in hazard row order.
+        list[shapely.geometry.base.BaseGeometry]: One shape for each hazard
+        feature, in the same order as the hazard rows.
 
     Examples:
         >>> import geopandas as gpd
@@ -425,18 +437,18 @@ def _coverage_fractions(
 ) -> np.ndarray:
     """Return each feature's share of area inside the population raster.
 
-    The share is measured on the population raster's own grid plane, after any
-    reprojection, so it matches the area the raster can actually supply. It is
-    a share of the raster's support, not a share of the Earth's surface.
+    The share is measured on the flat map of the population raster, after any
+    conversion between coordinate systems. So it matches the area the raster can
+    actually supply. It is not a share of real surface area on the Earth.
 
     Args:
-        geometries: Hazard geometry already expressed in the population
-            coordinate system.
+        geometries: Hazard shapes already in the population coordinate
+            system.
         population: The open population raster.
 
     Returns:
-        numpy.ndarray: One share between 0 and 1 for each feature, in hazard
-        row order.
+        numpy.ndarray: One share between 0 and 1 for each feature, in the
+        same order as the hazard rows.
 
     Examples:
         >>> import rasterio
@@ -465,33 +477,35 @@ def _surface_coverage_fractions(
     *,
     covered: np.ndarray,
 ) -> np.ndarray:
-    """Return each feature's approximate covered share of physical Earth-surface area.
+    """Return the approximate share of each feature's real surface area that is covered.
 
-    The strict coverage rule uses the population grid's own plane. This
-    separate calculation reports a projection-independent physical-area share
-    without changing that rule. A feature the rule counts as fully covered is
-    reported as exactly 1, so the share and the completeness flag agree.
+    The strict coverage rule works on the flat map of the population grid. This
+    separate calculation reports the share of real surface area on the Earth,
+    which does not depend on the map system. It does not change the strict rule.
+    A feature that the rule counts as fully covered is reported as exactly 1, so
+    the share and the "complete" flag agree.
 
-    The area measurement runs through helper functions, so this function can
-    raise ``RuntimeError`` if a feature's intersection with the population
-    raster has no polygonal area. It can also raise ``ValueError`` if a polygon
-    covers half or more of the Earth, which the geodesic area routine cannot
-    measure unambiguously; has a non-positive or non-finite geodesic area; is
-    empty; has a non-finite ring; or needs more than 100,000 added vertices
-    while splitting long geographic edges.
+    Helper functions measure the area, so this function can raise
+    ``RuntimeError`` if the part of a feature that overlaps the population
+    raster has no polygon area. It can also raise ``ValueError`` if a polygon
+    covers half or more of the Earth, which the area measuring routine cannot
+    measure without ambiguity. It raises ``ValueError`` as well if the measured
+    area is zero, negative or not a real number, if the polygon is empty, if an
+    outline has coordinates that are not real numbers, or if more than 100,000
+    extra points are needed to cut long edges into short pieces.
 
     Args:
-        geometries: Hazard geometry in the population raster's coordinate
-            system.
+        geometries: Hazard shapes in the coordinate system of the
+            population raster.
         population: The open population raster.
-        population_crs: The population raster's coordinate system.
-        covered: True for each feature the strict rule counts as fully inside
-            the population raster.
+        population_crs: The coordinate system of the population raster.
+        covered: True for each feature that the strict rule counts as fully
+            inside the population raster.
 
     Returns:
         numpy.ndarray: One share between 0 and 1 for each feature, measured on
-        the WGS84 ellipsoid. It is exactly 1 for a covered feature and strictly
-        less than 1 for any other.
+        the WGS84 ellipsoid (a standard model of the shape of the Earth). It is
+        exactly 1 for a covered feature and less than 1 for any other.
 
     Examples:
         >>> import numpy as np
@@ -521,9 +535,10 @@ def _surface_coverage_fractions(
         dtype=float,
     )
     fractions = np.clip(covered_areas / full_areas, 0.0, 1.0)
-    # The geodesic measurement is approximate, so a barely incomplete feature
-    # can measure a full share. Keep it strictly below one, so a fraction of
-    # exactly 1 always means the strict rule counted the feature as covered.
+    # The measurement on the Earth's surface is approximate, so a feature that is
+    # barely incomplete can measure as fully covered. Keep it just below 1, so a
+    # share of exactly 1 always means the strict rule counted the feature as
+    # covered.
     return np.where(covered, 1.0, np.minimum(fractions, _JUST_BELOW_ONE))
 
 
@@ -531,14 +546,16 @@ def _geographic_geometries(
     geometries: list[BaseGeometry],
     source_crs: object,
 ) -> list[BaseGeometry]:
-    """Return polygon geometries in WGS84 longitude and latitude.
+    """Return polygon shapes in WGS84 longitude and latitude.
+
+    WGS84 is the standard longitude and latitude system used by GPS.
 
     Args:
-        geometries: Polygon or multipolygon geometry in ``source_crs``.
-        source_crs: The coordinate system of the geometries.
+        geometries: Polygon or multipolygon shapes in ``source_crs``.
+        source_crs: The coordinate system of the shapes.
 
     Returns:
-        list[shapely.geometry.base.BaseGeometry]: The input geometry in WGS84
+        list[shapely.geometry.base.BaseGeometry]: The input shapes in WGS84
         longitude and latitude.
 
     Examples:
@@ -557,16 +574,16 @@ def _geographic_geometries(
 
 
 def _polygonal_geometry(geometry: BaseGeometry) -> BaseGeometry:
-    """Return the polygonal parts of an area intersection.
+    """Return the polygon parts of the overlap between two shapes.
 
     Args:
-        geometry: Geometry created by an intersection.
+        geometry: A shape made by overlapping two shapes.
 
     Returns:
         shapely.geometry.base.BaseGeometry: A polygon or multipolygon.
 
     Raises:
-        RuntimeError: If the intersection has no polygonal area.
+        RuntimeError: If the overlap has no polygon area.
 
     Examples:
         >>> from shapely.geometry import box
@@ -576,38 +593,46 @@ def _polygonal_geometry(geometry: BaseGeometry) -> BaseGeometry:
     if isinstance(geometry, (shapely.Polygon, shapely.MultiPolygon)):
         return geometry
     if geometry.is_empty:
-        raise RuntimeError("Population footprint intersection has no area.")
+        raise RuntimeError("The overlap with the population footprint has no area.")
     parts = [
         part
         for part in shapely.get_parts(geometry)
         if isinstance(part, (shapely.Polygon, shapely.MultiPolygon))
     ]
     if not parts:
-        raise RuntimeError("Population footprint intersection has no polygonal area.")
+        raise RuntimeError(
+            "The overlap with the population footprint has no polygon area."
+        )
     polygonal = shapely.union_all(parts)
     if not isinstance(polygonal, (shapely.Polygon, shapely.MultiPolygon)):
-        raise RuntimeError("Population footprint intersection has no polygonal area.")
+        raise RuntimeError(
+            "The overlap with the population footprint has no polygon area."
+        )
     return polygonal
 
 
 def _geodesic_area(geometry: BaseGeometry) -> float:
-    """Return a polygon or multipolygon's physical area on the WGS84 ellipsoid.
+    """Return the real surface area of a polygon or multipolygon on the Earth.
 
-    A helper function raises ``RuntimeError`` if the input geometry has no
-    polygonal area.
+    The area is measured on the WGS84 ellipsoid, a standard model of the shape
+    of the Earth.
+
+    A helper function raises ``RuntimeError`` if the input shape has no polygon
+    area.
 
     Args:
         geometry: Polygon or multipolygon in WGS84 longitude and latitude.
 
     Returns:
-        float: The positive physical area in square meters.
+        float: The area, greater than zero, in square meters.
 
     Raises:
-        ValueError: If a polygon covers half or more of the Earth, which the
-            geodesic area routine cannot measure unambiguously; has a
-            non-positive or non-finite geodesic area; is empty; has a
-            non-finite ring; or needs more than 100,000 added vertices while
-            splitting long geographic edges.
+        ValueError: If a polygon covers half or more of the Earth, which cannot
+            be measured without ambiguity. Also raised if the measured area
+            is zero, negative or not a real number, if the polygon is empty,
+            if an outline has coordinates that are not real numbers, or if
+            more than 100,000 extra points are needed to cut long edges into
+            short pieces.
 
     Examples:
         >>> from shapely.geometry import box
@@ -624,44 +649,45 @@ def _geodesic_area(geometry: BaseGeometry) -> float:
         area, _ = _WGS84_GEOD.geometry_area_perimeter(polygon)
         if not np.isfinite(area):
             raise ValueError(
-                "population coverage cannot be measured because a polygon "
-                "component has a non-finite geodesic area."
+                "Population coverage cannot be measured because a polygon "
+                "part has an area that is not a real number."
             )
         if abs(area) >= _WGS84_HALF_SURFACE_AREA * (1 - _HALF_SURFACE_TOLERANCE):
             raise ValueError(
-                "population coverage cannot be measured for a polygon that "
+                "Population coverage cannot be measured for a polygon that "
                 "covers half or more of the Earth. Split it into smaller "
-                "polygons before assignment."
+                "polygons before assigning population."
             )
         if area <= 0:
             raise ValueError(
-                "population coverage cannot be measured because a polygon "
-                "component has a non-positive geodesic area."
+                "Population coverage cannot be measured because a polygon "
+                "part has an area of zero or less."
             )
         areas.append(area)
     return float(sum(areas))
 
 
 def _densify_geographic_geometry(geometry: BaseGeometry) -> BaseGeometry:
-    """Split geographic-coordinate edges before calculating geodesic area.
+    """Cut edges in longitude and latitude into short pieces before measuring area.
 
-    The input's edges are straight in longitude and latitude, while
-    ``Geod.geometry_area_perimeter`` follows geodesics between consecutive
-    coordinates. Splitting every edge into at most 0.1-degree pieces keeps that
-    difference below 1e-6 relative error for latitude-band areas while
-    limiting a world-spanning rectangular ring to 10,801 vertices.
+    The edges of the input are straight lines on a longitude and latitude map.
+    But ``Geod.geometry_area_perimeter`` follows the shortest path over the
+    Earth's surface between neighboring points. Cutting every edge into pieces
+    of at most 0.1 degree keeps the difference below 1e-6 as a share of the
+    area, for areas shaped like bands of latitude. It also limits an outline
+    shaped like a rectangle around the whole world to 10,801 points.
 
     Args:
         geometry: Polygon or multipolygon in WGS84 longitude and latitude.
 
     Returns:
-        shapely.geometry.base.BaseGeometry: Geometry with geographic edges
-        split into short straight pieces.
+        shapely.geometry.base.BaseGeometry: The shape, with its edges cut
+        into short straight pieces.
 
     Raises:
-        ValueError: If the geometry or a ring is empty, has non-finite
-            coordinates, or would require more than 100,000 added vertices.
-        RuntimeError: If densification does not produce polygonal geometry.
+        ValueError: If the shape or an outline is empty, has coordinates that
+            are not real numbers, or would need more than 100,000 extra points.
+        RuntimeError: If cutting the edges does not produce a polygon shape.
 
     Examples:
         >>> from shapely.geometry import box
@@ -670,7 +696,7 @@ def _densify_geographic_geometry(geometry: BaseGeometry) -> BaseGeometry:
     """
     if geometry.is_empty:
         raise ValueError(
-            "population coverage cannot be measured for an empty WGS84 polygon."
+            "Population coverage cannot be measured for an empty WGS84 polygon."
         )
     polygons = (
         geometry.geoms if isinstance(geometry, shapely.MultiPolygon) else (geometry,)
@@ -682,32 +708,31 @@ def _densify_geographic_geometry(geometry: BaseGeometry) -> BaseGeometry:
     )
     if added_vertices > _MAX_ADDED_GEODESIC_VERTICES:
         raise ValueError(
-            "population coverage cannot be measured because densifying "
-            f"geographic boundaries would add {added_vertices:,} vertices, "
-            "exceeding the allowed budget of "
-            f"{_MAX_ADDED_GEODESIC_VERTICES:,}. Simplify unusually long edges "
-            "or split the work into smaller polygons."
+            "Population coverage cannot be measured, because cutting the long "
+            f"edges into short pieces would add {added_vertices:,} points. "
+            f"The most allowed is {_MAX_ADDED_GEODESIC_VERTICES:,}. Simplify "
+            "unusually long edges, or split the hazard into smaller polygons."
         )
     densified = shapely.segmentize(geometry, _MAX_GEODESIC_SEGMENT_DEGREES)
     if not isinstance(densified, (shapely.Polygon, shapely.MultiPolygon)):
         raise RuntimeError(
-            "Geographic boundary densification did not produce polygonal geometry."
+            "Cutting the boundary into short pieces did not produce a polygon shape."
         )
     return densified
 
 
 def _densified_ring_vertex_count(ring: shapely.LinearRing) -> int:
-    """Return the vertex count after splitting one geographic-coordinate ring.
+    """Return the number of points in one outline after cutting its edges short.
 
-    A helper function raises ``ValueError`` if the ring is empty or has
-    non-finite coordinates.
+    A helper function raises ``ValueError`` if the outline is empty or has
+    coordinates that are not real numbers.
 
     Args:
-        ring: Closed WGS84 longitude-latitude ring.
+        ring: A closed outline in WGS84 longitude and latitude.
 
     Returns:
-        int: The number of vertices Shapely will produce after the 0.1-degree
-            splitting limit.
+        int: The number of points Shapely will produce after cutting edges to
+            at most 0.1 degree.
 
     Examples:
         >>> from shapely.geometry import box
@@ -719,16 +744,17 @@ def _densified_ring_vertex_count(ring: shapely.LinearRing) -> int:
 
 
 def _added_geodesic_ring_vertex_count(ring: shapely.LinearRing) -> int:
-    """Return how many vertices splitting one ring would add.
+    """Return how many points cutting the edges of one outline would add.
 
-    A helper function raises ``ValueError`` if the ring is empty or has
-    non-finite coordinates.
+    A helper function raises ``ValueError`` if the outline is empty or has
+    coordinates that are not real numbers.
 
     Args:
-        ring: Closed WGS84 longitude-latitude ring.
+        ring: A closed outline in WGS84 longitude and latitude.
 
     Returns:
-        int: The number of additional vertices in Shapely's densified ring.
+        int: The number of extra points in the outline after Shapely cuts its
+            edges.
 
     Examples:
         >>> from shapely.geometry import box
@@ -740,16 +766,17 @@ def _added_geodesic_ring_vertex_count(ring: shapely.LinearRing) -> int:
 
 
 def _geodesic_ring_segment_counts(ring: shapely.LinearRing) -> np.ndarray:
-    """Return the pieces needed to split each edge of one ring.
+    """Return how many pieces each edge of one outline needs to be cut into.
 
     Args:
-        ring: Closed WGS84 longitude-latitude ring.
+        ring: A closed outline in WGS84 longitude and latitude.
 
     Returns:
-        numpy.ndarray: The number of 0.1-degree pieces for each edge.
+        numpy.ndarray: The number of pieces of at most 0.1 degree for each edge.
 
     Raises:
-        ValueError: If the ring is empty or has non-finite coordinates.
+        ValueError: If the outline is empty or has coordinates that are not real
+            numbers.
 
     Examples:
         >>> from shapely.geometry import box
@@ -759,12 +786,12 @@ def _geodesic_ring_segment_counts(ring: shapely.LinearRing) -> np.ndarray:
     coordinates = np.asarray(ring.coords, dtype=float)
     if coordinates.ndim != 2 or len(coordinates) < 2:
         raise ValueError(
-            "population coverage cannot be measured for an empty WGS84 ring."
+            "Population coverage cannot be measured for an empty WGS84 outline."
         )
     coordinates = coordinates[:, :2]
     if not np.isfinite(coordinates).all():
         raise ValueError(
-            "population coverage cannot be measured for non-finite WGS84 coordinates."
+            "Population coverage cannot be measured for WGS84 coordinates that are not real numbers."
         )
     differences = np.diff(coordinates, axis=0)
     lengths = np.hypot(differences[:, 0], differences[:, 1])
@@ -779,26 +806,25 @@ def _require_coverage(
     geometries: list[BaseGeometry],
     allow_partial_coverage: bool,
 ) -> None:
-    """Require every feature to sit inside the population raster's footprint.
+    """Check that every feature sits inside the outer edge of the population raster.
 
-    Completeness is measured against the raster's outer footprint. No-data
-    cells inside that footprint, such as ocean or empty land, still count as
-    covered, so ordinary coastal polygons are not rejected.
+    Coverage is measured against the outer edge of the raster. No-data cells
+    inside that edge, such as ocean or empty land, still count as covered. So
+    ordinary coastal polygons are not rejected.
 
     Args:
         coverage: Each feature's share of area inside the raster.
         index: The hazard index, used to name the affected features.
         population: The open population raster.
-        geometries: Hazard geometry in the population coordinate system.
-        allow_partial_coverage: True when the caller accepted partial results.
+        geometries: Hazard shapes in the population coordinate system.
+        allow_partial_coverage: True when the caller accepts partial results.
 
     Returns:
         None.
 
     Raises:
-        PartialCoverageError: If a feature is entirely
-            outside the raster, or if a feature is partly outside it and
-            partial coverage was not allowed.
+        PartialCoverageError: If a feature is entirely outside the raster, or if a feature is
+            partly outside it and partial coverage was not allowed.
 
     Examples:
         >>> import numpy as np
@@ -823,7 +849,7 @@ def _require_coverage(
             f"{count} hazard {noun} {verb} entirely outside the population "
             f"raster: {_describe_rows(index, outside, coverage)}. "
             f"{_wrapping_note(population, geometries, outside)}"
-            "Use a population raster that covers the hazard, or revise the "
+            "Use a population raster that covers the hazard, or fix the "
             "geometry."
         )
     if allow_partial_coverage:
@@ -836,13 +862,13 @@ def _require_coverage(
     verb = "reaches" if count == 1 else "reach"
     raise PartialCoverageError(
         f"{count} hazard {noun} {verb} outside the population raster: "
-        f"{_describe_rows(index, partial, coverage)}. Complete coverage is "
-        "required by default because the returned population would otherwise "
-        "leave out everyone in the part of the feature the raster does not "
-        f"reach. {_wrapping_note(population, geometries, partial)}"
-        "Clip or revise the geometry so it fits inside the raster, or opt in "
-        "with pe.assign_population(hazard, population, "
-        "allow_partial_coverage=True), which returns the partial total plus "
+        f"{_describe_rows(index, partial, coverage)}. By default, coverage "
+        "must be complete, because otherwise the population returned would "
+        "leave out everyone in the part of the feature that the raster does "
+        f"not reach. {_wrapping_note(population, geometries, partial)}"
+        "Clip or fix the geometry so it fits inside the raster, or allow "
+        "partial coverage with pe.assign_population(hazard, population, "
+        "allow_partial_coverage=True). That returns the partial total plus "
         f"the {COVERAGE_FRACTION_COLUMN!r} and {COVERAGE_COMPLETE_COLUMN!r} "
         "columns."
     )
@@ -859,13 +885,14 @@ def _describe_rows(
 
     Args:
         index: The hazard index.
-        selected: A boolean mask of the affected rows.
+        selected: A True or False mask of the affected rows.
         coverage: Each feature's share of area inside the raster.
-        measure: The word used to describe the share, such as ``"covered"``.
+        measure: The word used to describe the share, such as
+            ``"covered"``.
 
     Returns:
-        str: A readable list of row labels and shares, shortened when many rows
-        are affected.
+        str: A readable list of row labels and shares. It is shortened when many
+        rows are affected.
 
     Examples:
         >>> import numpy as np
@@ -893,17 +920,17 @@ def _wrapping_note(
     geometries: list[BaseGeometry],
     selected: np.ndarray,
 ) -> str:
-    """Explain longitude wrapping when geometry sits beyond a lon/lat raster.
+    """Explain longitude wrapping when shapes sit outside a longitude and latitude raster.
 
     Args:
         population: The open population raster.
-        geometries: Hazard geometry in the population coordinate system.
-        selected: A boolean mask of the affected rows.
+        geometries: Hazard shapes in the population coordinate system.
+        selected: A True or False mask of the affected rows.
 
     Returns:
         str: A sentence about longitude wrapping, or an empty string when the
-        population raster does not use longitude and latitude or the affected
-        geometry stays inside its longitude range.
+        population raster does not use longitude and latitude, or when the
+        affected shapes stay inside its range of longitude.
 
     Examples:
         >>> import numpy as np
@@ -922,19 +949,19 @@ def _wrapping_note(
         minimum, _, maximum, _ = geometries[position].bounds
         if minimum < left or maximum > right:
             return (
-                "Some longitudes fall outside the raster's "
-                f"{left:g} to {right:g} range. Longitudes are never wrapped "
-                "automatically, so shift them into that range or split the "
-                "geometry at the antimeridian. "
+                "Some longitudes fall outside the "
+                f"{left:g} to {right:g} range of the raster. Longitudes are never "
+                "wrapped automatically, so shift them into that range or split "
+                "the geometry at the antimeridian. "
             )
     return ""
 
 
 def _reject_overlaps(geometries: list[BaseGeometry]) -> None:
-    """Reject feature pairs whose interiors share positive area.
+    """Reject any two features that overlap and share some area.
 
     Args:
-        geometries: Hazard geometry to check for overlaps.
+        geometries: Hazard shapes to check for overlaps.
 
     Raises:
         ValueError: If any two features overlap.
@@ -967,25 +994,29 @@ def _ordered_totals(
     expected_rows: int,
     spatial_coverage: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Return exactextract totals and valid-cell counts in original feature order.
+    """Return population totals and counts of cells with values, in feature order.
 
-    A feature with no valid cells gets ``NaN`` rather than zero. No-data records
-    that the source has nothing to say about a place, so it cannot stand in for
-    a count of zero people.
+    The numbers come from exactextract, the tool that adds up raster cells under
+    each shape. A feature with no cells that have values gets ``NaN`` instead of
+    zero. No-data means the source has nothing to say about that place, so it
+    cannot stand in for a count of zero people.
 
     Args:
-        summary: ExactExtract output containing one row per hazard feature.
-        expected_rows: Number of requested hazard features.
-        spatial_coverage: Each feature's footprint coverage, already checked to
-            be greater than zero.
+        summary: The exactextract output, with one row for each hazard
+            feature.
+        expected_rows: The number of hazard features asked for.
+        spatial_coverage: The share of each feature inside the raster, already
+            checked to be greater than zero.
 
     Returns:
-        tuple[numpy.ndarray, numpy.ndarray]: One non-negative population total
-        per feature, which is ``NaN`` where no valid cells were found, and the
-        matching valid-cell count, measured in whole and partial cells.
+        tuple[numpy.ndarray, numpy.ndarray]: One population total (zero or more)
+        for each feature, which is ``NaN`` where no cells with values were
+        found, and the matching count of cells with values, counting whole
+        and partial cells.
 
     Raises:
-        RuntimeError: If ExactExtract returns an incomplete or unusable result.
+        RuntimeError: If exactextract returns a result that is incomplete or cannot be
+            used.
 
     Examples:
         >>> import numpy as np
@@ -1005,25 +1036,31 @@ def _ordered_totals(
     """
     required = {_ROW_ID, "sum", "count"}
     if not required.issubset(summary.columns) or len(summary) != expected_rows:
-        raise RuntimeError("Exactextract returned an unexpected vector result.")
+        raise RuntimeError("Exactextract returned a result that does not look right.")
     if (
         spatial_coverage.shape != (expected_rows,)
         or not np.isfinite(spatial_coverage).all()
         or (spatial_coverage <= 0).any()
     ):
-        raise RuntimeError("Vector coverage must be checked before population totals.")
+        raise RuntimeError(
+            "Coverage must be checked before population totals are worked out."
+        )
     ordered = summary.sort_values(_ROW_ID, kind="stable")
     row_ids = ordered[_ROW_ID].to_numpy(dtype=np.int64)
     if not np.array_equal(row_ids, np.arange(expected_rows, dtype=np.int64)):
-        raise RuntimeError("Exactextract did not return every vector feature once.")
+        raise RuntimeError("Exactextract did not return every feature exactly once.")
     valid_cell_count = ordered["count"].to_numpy(dtype=float, na_value=np.nan)
     if not np.isfinite(valid_cell_count).all() or (valid_cell_count < 0).any():
-        raise RuntimeError("Exactextract returned an invalid valid-cell count.")
+        raise RuntimeError(
+            "Exactextract returned a count of cells with values that is not valid."
+        )
     totals = ordered["sum"].to_numpy(dtype=float, na_value=np.nan)
     no_valid_cells = valid_cell_count <= 0
     totals = np.where(no_valid_cells, np.nan, totals)
     if not np.isfinite(totals[~no_valid_cells]).all():
-        raise RuntimeError("Exactextract returned a non-finite population total.")
+        raise RuntimeError(
+            "Exactextract returned a population total that is not a real number."
+        )
     if (totals[~no_valid_cells] < 0).any():
         raise RuntimeError("Exactextract returned a negative population total.")
     return totals, valid_cell_count
@@ -1034,26 +1071,28 @@ def _data_fractions(
     geometries: list[BaseGeometry],
     population: DatasetReader,
 ) -> np.ndarray:
-    """Return each feature's share of area holding real population values.
+    """Return the share of each feature's area that has real population values.
 
-    No-data cells and area outside the raster both count as unsupported. The
-    share is valid source-cell area measured in the population raster's own
-    coordinate plane, so it can be compared directly with the grid-plane
-    coverage the strict default tests. It is not physical Earth-surface area,
-    unlike ``population_coverage_fraction``, and on a longitude-latitude raster
-    the two differ materially away from the equator. It is also not a share of
-    population, so it must never scale or extrapolate a partial total.
+    No-data cells and area outside the raster both count as having no data.
+    The share is the area of source cells that have values, measured on the flat
+    map of the population raster. So it can be compared directly with the
+    coverage that the strict default checks, which is measured the same way. It
+    is not real surface area on the Earth, unlike
+    ``population_coverage_fraction``. On a raster in longitude and latitude, the
+    two differ a lot away from the equator. It is also not a share of the
+    population. Never use it to scale up or guess a partial total.
 
     Args:
-        valid_cells: Each feature's valid-cell count from ExactExtract,
+        valid_cells: The count of cells with values for each feature, from exactextract,
             measured in whole and partial cells.
-        geometries: Hazard geometry already expressed in the population
-            coordinate system.
+        geometries: Hazard shapes already in the population coordinate
+            system.
         population: The open population raster.
 
     Returns:
-        numpy.ndarray: One share between 0 and 1 for each feature, in hazard
-        row order. It is exactly 1 when every part of the feature has values.
+        numpy.ndarray: One share between 0 and 1 for each feature, in the
+        same order as the hazard rows. It is exactly 1 when every part of the
+        feature has values.
 
     Examples:
         >>> import numpy as np
@@ -1073,14 +1112,14 @@ def _data_fractions(
         where=areas > 0,
     )
     fractions = np.clip(fractions, 0.0, 1.0)
-    # Judge completeness against one cell, not against the feature. A share
-    # measured relative to a feature spanning a billion cells would round a
-    # whole missing cell away; a gap this much smaller than a single cell is
-    # floating-point noise at any size. A feature with no valid cells at all is
-    # never complete, however small it is.
+    # Compare against the size of one cell, not against the whole feature. A
+    # share of a feature that spans a billion cells would round away a whole
+    # missing cell. A gap this much smaller than one cell is only a tiny
+    # rounding error in the computer's math, at any size. A feature with no
+    # cells that have values is never complete, however small it is.
     complete = (valid_cells > 0) & (areas - supported <= COVERAGE_TOLERANCE * cell_area)
-    # Report exactly 1 when complete and strictly less than 1 otherwise, so the
-    # share and the completeness flag can never disagree.
+    # Report exactly 1 when complete, and just under 1 otherwise, so the share
+    # and the "complete" flag can never disagree.
     return np.where(complete, 1.0, np.minimum(fractions, _JUST_BELOW_ONE))
 
 
@@ -1090,20 +1129,21 @@ def _require_population_data(
     index: pd.Index,
     allow_missing_population_data: bool,
 ) -> None:
-    """Require the population raster to hold values under every feature.
+    """Check that the population raster has values under every feature.
 
     Args:
-        data: Each feature's share of area holding real population values.
+        data: The share of each feature's area that has real population
+            values.
         index: The hazard index, used to name the affected features.
-        allow_missing_population_data: True when the caller accepted ``NaN``
-            for features the raster has nothing to say about.
+        allow_missing_population_data: True when the caller accepts ``NaN`` for features that
+            have no population values.
 
     Returns:
         None.
 
     Raises:
-        MissingPopulationDataError: If the raster has no
-            values under a feature and missing data was not allowed.
+        MissingPopulationDataError: If the raster has no values under a feature and missing data
+            was not allowed.
 
     Examples:
         >>> import numpy as np
@@ -1126,12 +1166,12 @@ def _require_population_data(
         f"{count} hazard {noun} {verb} no population values anywhere the raster "
         f"covers {'it' if count == 1 else 'them'}: "
         f"{_describe_rows(index, missing, data, measure='has population data for')}. "
-        "Every cell the raster supplies there is no-data. No-data records that "
-        "the population source has nothing to say about a place, so it is not "
-        "evidence that nobody lives there and is not reported as zero. Use a "
-        "population raster with values there, or opt in with "
+        "Every cell the raster has there is no-data. No-data means the "
+        "population source has nothing to say about that place. It is not "
+        "proof that nobody lives there, so it is not reported as zero. Use a "
+        "population raster that has values there, or allow missing data with "
         "pe.assign_population(hazard, population, "
-        "allow_missing_population_data=True), which returns NaN for those "
-        f"features alongside the {DATA_FRACTION_COLUMN!r} and "
+        "allow_missing_population_data=True). That returns NaN for those "
+        f"features, along with the {DATA_FRACTION_COLUMN!r} and "
         f"{DATA_COMPLETE_COLUMN!r} columns."
     )

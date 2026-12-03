@@ -1,4 +1,4 @@
-"""Memory-bounded annual extraction from the Chambers NetCDF source."""
+"""Pull one year of population out of the Chambers NetCDF file without using much memory."""
 
 from __future__ import annotations
 
@@ -28,20 +28,22 @@ _TRANSFORM = from_origin(-180, 90, 0.25, 0.25)
 
 
 def derive_chambers_year(source_path: Path, output_path: Path, year: int) -> None:
-    """Derive one annual total without loading the full source cube.
+    """Work out the population total for one year, without loading the whole file.
+
+    The source file is a large block of numbers. This reads it in small pieces.
 
     Args:
         source_path: Path to the published Chambers NetCDF-4 file.
-        output_path: Destination path for the derived GeoTIFF.
-        year: Annual population total to derive, from 1950 through 2020.
+        output_path: Where to write the new GeoTIFF.
+        year: The year to total, from 1950 through 2020.
 
     Returns:
-        None. The derived single-band GeoTIFF is written to ``output_path``.
+        None. A GeoTIFF with one band is written to ``output_path``.
 
     Raises:
         FileNotFoundError: If ``source_path`` does not exist.
-        ValueError: If the source is not the expected Chambers NetCDF-4 cube.
-            A helper also raises it when the dimensions, coordinates, or values
+        ValueError: If the source is not the expected Chambers NetCDF-4 file. A
+            helper also raises it when the dimensions, coordinates or values
             differ from the published source.
 
     Examples:
@@ -56,24 +58,24 @@ def derive_chambers_year(source_path: Path, output_path: Path, year: int) -> Non
         raise
     except OSError as error:
         raise ValueError(
-            "Chambers source is not the expected NetCDF-4 demographic_totals cube."
+            "The Chambers source is not the expected NetCDF-4 file with a demographic_totals dataset."
         ) from error
 
 
 def _derive_from_file(source: h5py.File, output_path: Path, year: int) -> None:
-    """Sum one published year's demographic bands in bounded grid windows.
+    """Add up the age bands for one year, one small block of the grid at a time.
 
     Args:
-        source: Open HDF5 file containing the published Chambers datasets.
-        output_path: Destination path for the derived GeoTIFF.
-        year: Annual population total to derive.
+        source: The open HDF5 file that holds the published Chambers data.
+        output_path: Where to write the new GeoTIFF.
+        year: The year to total.
 
     Returns:
-        None. The derived GeoTIFF is written to ``output_path``.
+        None. The GeoTIFF is written to ``output_path``.
 
     Raises:
-        ValueError: If the published dimensions, coordinates, or values differ
-            from the documented Chambers source.
+        ValueError: If the dimensions, coordinates or values differ from the
+            documented Chambers source.
 
     Examples:
         >>> with h5py.File("source.nc") as source:  # doctest: +SKIP
@@ -82,13 +84,15 @@ def _derive_from_file(source: h5py.File, output_path: Path, year: int) -> None:
     totals = _dataset(source, _VARIABLE)
     if totals.shape != _SOURCE_SHAPE or totals.dtype != np.dtype(np.float32):
         raise ValueError(
-            "Chambers demographic_totals must be a float32 720 by 1440 by 14 by 71 "
-            "cube."
+            "Chambers demographic_totals must be a float32 dataset with shape "
+            "720 by 1440 by 14 by 71."
         )
     _validate_coordinates(source)
     year_indexes = np.flatnonzero(_dataset_values(source, _YEAR) == year)
     if not year_indexes.size:
-        raise ValueError(f"Chambers source does not contain requested year {year}.")
+        raise ValueError(
+            f"The Chambers source does not contain the requested year {year}."
+        )
     year_index = int(year_indexes[0])
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -127,17 +131,17 @@ def _derive_from_file(source: h5py.File, output_path: Path, year: int) -> None:
 
 
 def _dataset(source: h5py.File, name: str) -> h5py.Dataset:
-    """Return one required dataset from the Chambers source.
+    """Return one dataset that the Chambers file must have.
 
     Args:
-        source: Open HDF5 file containing the published Chambers datasets.
-        name: Name of the required dataset.
+        source: The open HDF5 file that holds the published Chambers data.
+        name: Name of the dataset.
 
     Returns:
         The named HDF5 dataset.
 
     Raises:
-        ValueError: If the named dataset is missing or is a group.
+        ValueError: If the dataset is missing or is a group instead.
 
     Examples:
         >>> with h5py.File("source.nc") as source:  # doctest: +SKIP
@@ -145,19 +149,19 @@ def _dataset(source: h5py.File, name: str) -> h5py.Dataset:
     """
     dataset = source.get(name)
     if not isinstance(dataset, h5py.Dataset):
-        raise ValueError(f"Chambers source is missing the {name!r} dataset.")
+        raise ValueError(f"The Chambers source is missing the {name!r} dataset.")
     return dataset
 
 
 def _dataset_values(source: h5py.File, name: str) -> np.ndarray:
-    """Read one small, required coordinate dataset from the Chambers source.
+    """Read one small coordinate dataset that the Chambers file must have.
 
     Args:
-        source: Open HDF5 file containing the published Chambers datasets.
+        source: The open HDF5 file that holds the published Chambers data.
         name: Name of the coordinate dataset.
 
     Returns:
-        Coordinate values as a NumPy array.
+        The coordinate values, as a NumPy array.
 
     Examples:
         >>> with h5py.File("source.nc") as source:  # doctest: +SKIP
@@ -167,10 +171,10 @@ def _dataset_values(source: h5py.File, name: str) -> np.ndarray:
 
 
 def _validate_coordinates(source: h5py.File) -> None:
-    """Require the documented coordinate axes and requested year.
+    """Check that the coordinate axes match the published source.
 
     Args:
-        source: Open HDF5 file containing the published Chambers datasets.
+        source: The open HDF5 file that holds the published Chambers data.
 
     Returns:
         None.
@@ -192,7 +196,7 @@ def _validate_coordinates(source: h5py.File) -> None:
         values = _dataset_values(source, name)
         if not np.array_equal(values, expected):
             raise ValueError(
-                f"Chambers {name} coordinates differ from the published source."
+                f"The Chambers {name} coordinates differ from the published source."
             )
 
 
@@ -201,15 +205,15 @@ def _window_total(
     window: Window,
     year_index: int,
 ) -> np.ndarray:
-    """Sum one annual source window and shift longitudes to -180 through 180.
+    """Add up one block of cells for one year, and shift longitudes to run from -180 to 180.
 
     Args:
-        source: Four-dimensional Chambers demographic totals dataset.
-        window: Row and column window in the derived GeoTIFF grid.
-        year_index: Zero-based index of the requested year in the source.
+        source: The Chambers demographic totals dataset. It has four dimensions.
+        window: The block of rows and columns in the new GeoTIFF grid.
+        year_index: Position of the requested year in the source, counting from 0.
 
     Returns:
-        A float64 population-total array for ``window``.
+        An array of population totals, as decimal numbers, for ``window``.
 
     Raises:
         ValueError: If a source value is infinite or negative.
@@ -252,7 +256,7 @@ def _window_total(
     finite = values[valid]
     if not np.isfinite(finite).all() or (finite < 0).any():
         raise ValueError(
-            "Chambers demographic_totals contains invalid population values."
+            "Chambers demographic_totals contains invalid population values (infinite or negative)."
         )
     total = np.nansum(values, axis=2, dtype=np.float64)
     total[~valid.any(axis=2)] = np.nan
@@ -260,13 +264,13 @@ def _window_total(
 
 
 def _windows() -> tuple[Window, ...]:
-    """Return bounded output windows that cover the published global grid.
+    """Return small blocks of cells that together cover the whole global grid.
 
     Args:
         None.
 
     Returns:
-        Row-major windows no larger than 256 by 256 cells.
+        Blocks in row order, none larger than 256 by 256 cells.
 
     Examples:
         >>> _windows()[0]
