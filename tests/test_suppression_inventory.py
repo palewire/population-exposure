@@ -127,7 +127,42 @@ def test_only_real_comments_count(tmp_path):
 
 
 def test_hidden_and_build_folders_are_skipped(tmp_path):
-    for folder in (".venv", "build"):
-        (tmp_path / folder).mkdir()
+    for folder in (".venv", "build", "venv", "env", "ENV", "nested/venv"):
+        (tmp_path / folder).mkdir(parents=True)
         (tmp_path / folder / "module.py").write_text(ONE)
     assert inventory.scan(tmp_path) == []
+
+
+def test_environment_with_marker_file_is_skipped(tmp_path):
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools" / "pyvenv.cfg").write_text("home = /usr/bin\n")
+    (tmp_path / "tools" / "module.py").write_text(ONE)
+    assert inventory.scan(tmp_path) == []
+
+
+def test_reason_without_dash_is_still_found(tmp_path):
+    (tmp_path / "module.py").write_text(
+        "a = 1  # type: ignore[assignment] legacy workaround\n"
+        "b = 2  # ty: ignore[invalid-assignment] stub gap\n"
+        "c = 3  # type: ignore legacy\n"
+    )
+    found = inventory.scan(tmp_path)
+    assert [(item.rule, item.reason) for item in found] == [
+        ("assignment", "legacy workaround"),
+        ("invalid-assignment", "stub gap"),
+        ("unscoped", "legacy"),
+    ]
+
+
+def test_ty_ignore_all_is_found(tmp_path):
+    (tmp_path / "module.py").write_text(
+        "# ty: ignore-all\n"
+        "# ty: ignore-all[unresolved-import] - generated\n"
+        "x = 1  # ty: ignore\n"
+    )
+    found = inventory.scan(tmp_path)
+    assert [(item.tool, item.rule, item.reason) for item in found] == [
+        ("ty", "unscoped", ""),
+        ("ty", "unresolved-import", "generated"),
+        ("ty", "unscoped", ""),
+    ]
