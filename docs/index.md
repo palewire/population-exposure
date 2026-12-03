@@ -16,9 +16,11 @@ The built-in registry is a short, hand-picked list of population-count sources.
 Pick one with its exact `source-id:YYYY` name, such as `worldpop-global-1km:2020`.
 Before you download anything, `pe.populations.info()` shows the source's
 license, how to cite it, its known weak spots, and how big the download is. The
-package checks that each downloaded or registered file matches the year, grid,
-and counts the registry lists for it. That check is not a scientific review, and
-it does not prove the file really came from the publisher.
+package runs basic checks on each downloaded or registered file. It checks
+the shape of the grid, that the count values are valid, and that the total is in
+a believable range. Some download paths also skip the check of the year marker
+in the file. These checks are not a scientific review, and they do not prove the
+file really came from the publisher.
 
 | Source | Population, years, and grid | How counts are placed | Choose it for | Access and main limitation |
 | --- | --- | --- | --- | --- |
@@ -32,9 +34,10 @@ Choose first by what the population numbers mean, the year they describe, and
 the scale of your analysis. Then look at how well the source covers your place
 and how much detail it has there. A source's grid size does not tell you how
 precise its census data is or how accurate it is. For GHS-POP, choose the
-five-year period that best matches the baseline you want to study. It estimates
-the residents counted for that period, not the people who were physically there
-during an event.
+reference year that best matches the baseline you want to study. The registry
+offers one every five years. Each is an estimate of residents for that single
+year. It is not an observed count, and it is not an average over five years. It
+does not count the people who were physically there during an event.
 
 The registry does not download LandScan, and it does not get around LandScan's
 license terms. GPW needs an Earthdata token (a login key from NASA's Earthdata
@@ -426,10 +429,10 @@ partial total with either one. People are not spread evenly across a feature.
 Data is usually missing in the places where the source could not model people,
 so the part you could not measure is the part you know least about.
 
-The package decides whether data is complete by comparing the gap to a single
-population cell, not to the whole feature. A gap a billionth the size of one cell
-is rounding noise. A whole missing cell is real, no matter how large the feature
-is.
+The package decides whether data is complete by comparing any gap to one
+population cell, not to the whole feature. A gap of about a billionth of a cell
+or less (`1e-9`) is rounding noise. Anything bigger is real. That includes a
+half-cell gap, and a whole missing cell, no matter how large the feature is.
 
 A coastal polygon that stretches over water is common, so a feature with only
 partial support is allowed. Its total is the sum of the cells that do have
@@ -484,8 +487,10 @@ population totals, the tolerance, and registry facts when they apply.
 The package lines the population up with the hazard's coordinate system and grid
 using coverage-weighted sum resampling. This adds up counts. It does not
 estimate in-between values. The package then compares the total after lining up
-with the population covered by the hazard footprint (the cells the hazard
-touches). It raises an error when the difference is bigger than:
+with the population covered by the hazard footprint. The footprint is the whole
+outer edge of the hazard grid. It includes cells that are no-data, and it
+includes cells a hazard threshold would leave out. It is not just the cells you
+selected. The package raises an error when the difference is bigger than:
 
 ```text
 conservation_tolerance * max(1, covered_population)
@@ -520,7 +525,7 @@ yourself. The error message tells you this.
 | `population_conservation_tolerance` | The difference that was allowed. |
 | `population_coverage_fraction` | The share of the hazard grid that sits inside the population raster's outer edge, from 0 to 1. It is measured on the flat coordinate grid the population raster uses. |
 | `population_coverage_complete` | `True` when the whole hazard grid sits inside that edge. |
-| `population_data_fraction` | The share of the hazard footprint's area that has real population values, from 0 to 1. It is measured by adding up the area of the valid source cells on the flat coordinate grid the population raster uses. It is not physical surface area on Earth, and it is not a share of the population. No-data cells and area past the raster's edge both count against it. Map-shape features report the same measure. It counts as complete when the gap is smaller than one population cell, not smaller than the whole footprint. |
+| `population_data_fraction` | The share of the hazard footprint's area that has real population values, from 0 to 1. It is measured by adding up the area of the valid source cells on the flat coordinate grid the population raster uses. It is not physical surface area on Earth, and it is not a share of the population. No-data cells and area past the raster's edge both count against it. Map-shape features report the same measure. It counts as complete unless the gap is larger than about a billionth (`1e-9`) of one population cell. The test is against one cell, not against the whole footprint. |
 | `population_data_complete` | `True` when the population raster has values under the whole hazard footprint. |
 | `population_reprojected` | `True` when the population was reshaped from a different coordinate system. |
 | `population_partial_coverage_allowed` | `True` when you chose to allow a hazard that reaches past the population raster. |
@@ -555,9 +560,11 @@ data can still look like an ordinary number. `population_data_fraction` tells
 you when that happened. The usual cause is a hazard grid that is coarser than
 the population grid.
 
-Population inputs must be finite, non-negative **counts per cell**. Finite means
-they cannot be infinite or missing. Rasters marked as density (people per area)
-are rejected. The package will not quietly treat them as counts.
+Every valid population value must be a finite, non-negative **count per cell**.
+Finite means not infinite and not `NaN`. Cells you have marked as no-data,
+including with a `NaN` marker, are allowed. The package treats them as missing,
+not as zero. Rasters marked as density (people per area) are rejected. The
+package will not quietly treat them as counts.
 
 When you give the package a file path, it opens and closes the file for each
 step. If you give it an open Rasterio reader, you own that reader and the
