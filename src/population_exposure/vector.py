@@ -30,8 +30,8 @@ from population_exposure.raster import (
     RasterSource,
     normalize_raster_source,
     open_raster,
+    population_total_for_assignment,
     raster_footprint,
-    validate_population_raster,
     validate_raster_grid,
 )
 
@@ -167,6 +167,7 @@ def assign_vector_population(
     )
     from population_exposure.populations._api import (
         metadata_for_reader,
+        receipt_population_total,
         resolve_for_assignment,
     )
 
@@ -195,7 +196,10 @@ def assign_vector_population(
             raise ValueError("The hazard vector contains invalid geometry.")
         if not allow_overlaps:
             _reject_overlaps(geometries)
-        population_total = validate_population_raster(population_reader)
+        population_total = population_total_for_assignment(
+            population_reader,
+            receipt_total=receipt_population_total(resolved_population),
+        )
         population_metadata = metadata_for_reader(
             resolved_population,
             population_reader,
