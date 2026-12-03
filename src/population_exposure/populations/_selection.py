@@ -17,7 +17,29 @@ def looks_like_selection(value: str) -> bool:
 
 
 def parse_selection(selection: str) -> tuple[SourceSpec, int]:
-    """Parse and validate one exact ``source:year`` selection."""
+    """Parse and validate one exact ``source:year`` selection.
+
+    Args:
+        selection: Text such as ``"worldpop-global-1km:2020"``.
+
+    Returns:
+        The matching source description and the requested year.
+
+    Raises:
+        TypeError: If ``selection`` is not text.
+        ValueError: If the text is not an exact ``source-id:YYYY`` choice, uses
+            ``latest``, names an unknown source, or asks for an unsupported
+            year.
+
+    Examples:
+        >>> source, year = parse_selection("worldpop-global-1km:2020")
+        >>> year
+        2020
+        >>> parse_selection("worldpop-global-1km:latest")
+        Traceback (most recent call last):
+            ...
+        ValueError: Population selections never use 'latest'; choose an explicit year, for example 'worldpop-global-1km:2020'.
+    """
     if not isinstance(selection, str):
         raise TypeError("population selection must be a string.")
     if selection.endswith(":latest"):

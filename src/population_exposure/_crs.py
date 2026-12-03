@@ -192,9 +192,13 @@ def transform_geometries(
         the same order as the input.
 
     Raises:
-        CrsMismatchError: If a boundary cannot be represented in the target
-            coordinate system, or if it crosses the antimeridian and would
-            otherwise wrap around the world.
+        ValueError: If ``tolerance`` is not a finite, positive number.
+
+    Note:
+        Coordinate systems that cannot be read, boundaries that cannot be
+        represented in the target coordinate system, and boundaries that cross
+        the antimeridian and would otherwise wrap around the world are reported
+        by helper functions as ``CrsMismatchError``.
 
     Examples:
         >>> from shapely.geometry import box
@@ -235,12 +239,10 @@ def reject_wrapped_geometries(
         geometries: ``Polygon`` or ``MultiPolygon`` hazard geometry.
         hazard_crs: The coordinate system of the hazard geometries.
 
-    Returns:
-        None.
-
-    Raises:
-        ValueError: If a geographic polygon ring has neighboring longitudes
-            more than half a turn apart, or its longitude unit is unavailable.
+    Note:
+        A ``ValueError`` is raised, through a helper, if a geographic polygon
+        ring has neighboring longitudes more than half a turn apart, or if its
+        longitude unit is unavailable.
 
     Examples:
         >>> from shapely.geometry import box
@@ -480,6 +482,9 @@ def _unwrap_polygon(
     Returns:
         shapely.Polygon: Unwrapped polygon, including aligned holes.
 
+    Raises:
+        ValueError: If the unwrapped rings no longer form a valid polygon.
+
     Examples:
         >>> from shapely.geometry import Polygon
         >>> polygon = Polygon([(170, 0), (-170, 0), (-170, 1), (170, 0)])
@@ -610,7 +615,7 @@ def _longitude_half_turn(crs: CRS, *, parameter: str) -> float | None:
     Examples:
         >>> _longitude_half_turn(CRS.from_epsg(4326), parameter="hazard")
         180.0
-        >>> _longitude_half_turn(CRS.from_epsg(4807), parameter="hazard")
+        >>> round(_longitude_half_turn(CRS.from_epsg(4807), parameter="hazard"), 6)
         200.0
     """
     if not crs.is_geographic:
@@ -743,8 +748,9 @@ def _transform_polygon(
     Returns:
         shapely.Polygon: The transformed polygon, holes included.
 
-    Raises:
-        CrsMismatchError: If a boundary cannot be transformed accurately.
+    Note:
+        A boundary that cannot be transformed accurately is reported by the
+        ring helper as ``CrsMismatchError``.
 
     Examples:
         >>> from pyproj import Transformer
@@ -871,7 +877,10 @@ def _transform_points(points: np.ndarray, transformer: Transformer) -> np.ndarra
     """
     x_values, y_values = transformer.transform(points[:, 0], points[:, 1])
     transformed = np.column_stack(
-        [np.asarray(x_values, dtype=float), np.asarray(y_values, dtype=float)]
+        [
+            np.asarray(x_values, dtype=float),
+            np.asarray(y_values, dtype=float),
+        ]
     )
     if not np.isfinite(transformed).all():
         raise CrsMismatchError(
@@ -896,13 +905,10 @@ def _reject_wrapped(
             coordinates are non-geographic.
         error_type: ValueError subclass to raise for a wrapped boundary.
 
-    Returns:
-        None.
-
-    Raises:
-        ValueError: If two neighboring points are more than half a turn apart,
-            which means the boundary wrapped around the world instead of
-            crossing the antimeridian.
+    Note:
+        If two neighboring points are more than half a turn apart, the
+        boundary wrapped around the world instead of crossing the
+        antimeridian, and an error of type ``error_type`` is raised.
 
     Examples:
         >>> _reject_wrapped(

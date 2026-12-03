@@ -88,9 +88,9 @@ def download(url: str, destination: Path, expected_sha256: str) -> None:
         destination: Local path where the source is written.
         expected_sha256: Expected lowercase SHA-256 digest.
 
-    Returns:
-        None. Raises ValueError when the downloaded bytes differ from the
-        recorded source digest.
+    Raises:
+        ValueError: If the URL does not use HTTPS, or if the downloaded bytes
+            differ from the recorded source digest.
 
     Examples:
         >>> download("https://example.test/source", Path("source"), "...")
@@ -166,9 +166,9 @@ def build_fixture(output_directory: Path, sources_directory: Path) -> None:
             receive offline test data.
         sources_directory: Directory holding the verified source downloads.
 
-    Returns:
-        None. Raises ValueError when source layers, dates, CRS, or population
-        catalog identity differ from the recorded source facts.
+    Raises:
+        ValueError: If source layers, dates, coordinate systems, or population
+            catalog identity differ from the recorded source facts.
 
     Examples:
         >>> build_fixture(Path("fixture"), Path("downloads"))
@@ -399,9 +399,10 @@ def main() -> None:
     Args:
         None.
 
-    Returns:
-        None. Writes the fixture to the supplied output directory and prints its
-        location. Raises ValueError when a source changes.
+    Raises:
+        ValueError: If a source file has changed from the recorded facts. The
+            fixture is written to the supplied output directory and its
+            location is printed.
 
     Examples:
         >>> main()

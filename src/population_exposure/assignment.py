@@ -179,17 +179,20 @@ def assign_population(
         type.
 
     Raises:
-        population_exposure.CrsMismatchError: If the coordinate systems
-            differ and reprojection was not allowed.
-        population_exposure.MissingPopulationDataError: If the population
-            raster has no values where the hazard sits and missing data was
-            not allowed.
-        population_exposure.PartialCoverageError: If the hazard reaches
-            outside the population raster and partial coverage was not
-            allowed.
         TypeError: If the hazard and population types cannot be combined.
         ValueError: If an option does not apply to the hazard type, or an input
             cannot be used.
+
+    Note:
+        Three further errors are raised by the spatial helpers this function
+        calls, and are part of its public behavior.
+        ``population_exposure.CrsMismatchError`` is raised if the coordinate
+        systems differ and reprojection was not allowed.
+        ``population_exposure.MissingPopulationDataError`` is raised if the
+        population raster has no values where the hazard sits and missing data
+        was not allowed. ``population_exposure.PartialCoverageError`` is raised
+        if the hazard reaches outside the population raster and partial
+        coverage was not allowed.
 
     Examples:
         >>> import pandas as pd
@@ -325,7 +328,35 @@ def _assign_tabular_population(
     cell_columns: str | Sequence[str],
     population_column: str,
 ) -> pd.DataFrame:
-    """Assign population to tabular hazard rows by exact keys."""
+    """Assign population to tabular hazard rows by exact keys.
+
+    Args:
+        hazard: Table of hazard rows, each with key columns.
+        population: Table of population values with the same key columns.
+        cell_columns: One key column, or a sequence of key columns, shared by
+            both tables.
+        population_column: Name of the population column to read from the
+            population table and append to the hazard table.
+
+    Returns:
+        The hazard rows in their original order with the population column
+        appended.
+
+    Raises:
+        ValueError: If the population column is also a key column, a column is
+            missing, keys are null or duplicated, population values are not
+            finite and non-negative, or a hazard row has no matching
+            population row.
+
+    Examples:
+        >>> import pandas as pd
+        >>> hazard = pd.DataFrame({"cell": ["A"]})
+        >>> population = pd.DataFrame({"cell": ["A"], "population": [10.0]})
+        >>> _assign_tabular_population(
+        ...     hazard, population, cell_columns="cell", population_column="population"
+        ... )["population"].tolist()
+        [10.0]
+    """
     cells = normalize_columns(cell_columns, parameter="cell_columns")
     if population_column in cells:
         raise ValueError("population_column cannot also be a cell column.")
@@ -515,7 +546,22 @@ def _reject_spatial_only_options(
 
 
 def _existing_path(value: str | PathLike[str], *, parameter: str) -> Path:
-    """Return a validated local file path."""
+    """Return a validated local file path.
+
+    Args:
+        value: Path to a file.
+        parameter: Name of the caller's argument, used in error messages.
+
+    Returns:
+        The value as a path object.
+
+    Raises:
+        ValueError: If the path does not exist or is not a file.
+
+    Examples:
+        >>> _existing_path(__file__, parameter="hazard").name
+        'assignment.py'
+    """
     path = Path(value)
     if not path.is_file():
         raise ValueError(f"{parameter} path does not exist or is not a file: {path}.")
@@ -526,7 +572,19 @@ def _require_new_population_column(
     hazard: pd.DataFrame,
     population_column: str,
 ) -> None:
-    """Require assignment to append rather than overwrite a hazard column."""
+    """Require assignment to append rather than overwrite a hazard column.
+
+    Args:
+        hazard: Table of hazard rows.
+        population_column: Name of the column that will be appended.
+
+    Raises:
+        ValueError: If the hazard table already has a column with that name.
+
+    Examples:
+        >>> import pandas as pd
+        >>> _require_new_population_column(pd.DataFrame({"a": [1]}), "population")
+    """
     if population_column in hazard.columns:
         raise ValueError(
             f"hazard already has a column named {population_column!r}; "

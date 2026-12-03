@@ -66,7 +66,25 @@ def source_cache_directory(root: Path, source: SourceSpec) -> Path:
 
 
 def offline_enabled(value: bool | None) -> bool:
-    """Resolve an explicit flag or strict environment setting."""
+    """Resolve an explicit flag or strict environment setting.
+
+    Args:
+        value: True or False to force the setting, or None to read the
+            ``POPULATION_EXPOSURE_OFFLINE`` environment variable.
+
+    Returns:
+        True if offline mode is on, otherwise False.
+
+    Raises:
+        TypeError: If ``value`` is neither a boolean nor None.
+        ValueError: If the environment variable holds an unrecognized word.
+
+    Examples:
+        >>> offline_enabled(True)
+        True
+        >>> offline_enabled(False)
+        False
+    """
     if value is not None:
         if not isinstance(value, bool):
             raise TypeError("offline must be a boolean or None.")
@@ -87,7 +105,24 @@ def verified_receipt(
     *,
     selection: str | None,
 ) -> dict[str, object] | None:
-    """Return receipt data only when it still identifies unchanged local bytes."""
+    """Return receipt data only when it still identifies unchanged local bytes.
+
+    Args:
+        raster: Path to the cached raster file.
+        receipt_path: Path to the JSON receipt stored beside the raster.
+        selection: Selection string the receipt must match, or None to accept
+            any selection.
+
+    Returns:
+        The receipt contents if the raster and receipt both exist and still
+        agree, otherwise None.
+
+    Examples:
+        >>> verified_receipt(
+        ...     Path("missing.tif"), Path("missing.tif.json"), selection=None
+        ... ) is None
+        True
+    """
     if not raster.is_file() or not receipt_path.is_file():
         return None
     try:
@@ -129,7 +164,34 @@ def write_receipt(
     processing_note: str,
     source_file_sha256: str | None = None,
 ) -> dict[str, object]:
-    """Write one standards-compliant receipt beside a validated raster."""
+    """Write one standards-compliant receipt beside a validated raster.
+
+    Args:
+        raster: Path to the validated raster the receipt describes.
+        receipt_path: Where to write the JSON receipt.
+        info: Catalog facts about the selection.
+        sha256: SHA-256 digest of the raster file.
+        observed: Facts read directly from the raster.
+        processing_note: Plain-language note on how the file was obtained.
+        source_file_sha256: Digest of the larger source file the raster was
+            derived from, if any.
+
+    Returns:
+        The receipt data exactly as it was written to disk.
+
+    Raises:
+        TypeError: If the receipt data cannot be turned into a dictionary.
+
+    Examples:
+        >>> write_receipt(
+        ...     Path("a.tif"),
+        ...     Path("a.tif.json"),
+        ...     info=info,
+        ...     sha256="0" * 64,
+        ...     observed={},
+        ...     processing_note="Example.",
+        ... )  # doctest: +SKIP
+    """
     stat = raster.stat()
     data: dict[str, object] = {
         "selection": info.selection,
@@ -173,7 +235,18 @@ def write_receipt(
 
 
 def assignment_metadata(receipt: Mapping[str, object]) -> dict[str, object]:
-    """Return receipt facts intended for assignment result attrs."""
+    """Return receipt facts intended for assignment result attrs.
+
+    Args:
+        receipt: Full receipt data.
+
+    Returns:
+        A new dictionary holding only the receipt keys meant for results.
+
+    Examples:
+        >>> assignment_metadata({"year": 2020, "local_size_bytes": 5})
+        {'year': 2020}
+    """
     keys = (
         "selection",
         "source_id",
@@ -193,7 +266,20 @@ def assignment_metadata(receipt: Mapping[str, object]) -> dict[str, object]:
 
 
 def _json_safe(value: object) -> object:
-    """Convert nested values to strict JSON-compatible values."""
+    """Convert nested values to strict JSON-compatible values.
+
+    Args:
+        value: Any value, possibly a dictionary, list, or tuple holding
+            numbers that JSON cannot store (NaN or infinity).
+
+    Returns:
+        The same structure with non-finite numbers replaced by text, dictionary
+        keys turned into strings, and tuples turned into lists.
+
+    Examples:
+        >>> _json_safe({"a": float("nan"), "b": (1, float("inf"))})
+        {'a': 'NaN', 'b': [1, 'Infinity']}
+    """
     if isinstance(value, float) and not math.isfinite(value):
         if math.isnan(value):
             return "NaN"

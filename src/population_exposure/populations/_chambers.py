@@ -39,10 +39,15 @@ def derive_chambers_year(source_path: Path, output_path: Path, year: int) -> Non
         None. The derived single-band GeoTIFF is written to ``output_path``.
 
     Raises:
+        FileNotFoundError: If ``source_path`` does not exist.
         ValueError: If the source is not the expected Chambers NetCDF-4 cube.
+            A helper also raises it when the dimensions, coordinates, or values
+            differ from the published source.
 
     Examples:
-        >>> derive_chambers_year(Path("source.nc"), Path("chambers-2020.tif"), 2020)
+        >>> derive_chambers_year(
+        ...     Path("source.nc"), Path("chambers-2020.tif"), 2020
+        ... )  # doctest: +SKIP
     """
     try:
         with h5py.File(source_path, "r") as source:
@@ -71,7 +76,7 @@ def _derive_from_file(source: h5py.File, output_path: Path, year: int) -> None:
             from the documented Chambers source.
 
     Examples:
-        >>> with h5py.File("source.nc") as source:
+        >>> with h5py.File("source.nc") as source:  # doctest: +SKIP
         ...     _derive_from_file(source, Path("chambers-2020.tif"), 2020)
     """
     totals = _dataset(source, _VARIABLE)
@@ -135,7 +140,7 @@ def _dataset(source: h5py.File, name: str) -> h5py.Dataset:
         ValueError: If the named dataset is missing or is a group.
 
     Examples:
-        >>> with h5py.File("source.nc") as source:
+        >>> with h5py.File("source.nc") as source:  # doctest: +SKIP
         ...     demographic_totals = _dataset(source, "demographic_totals")
     """
     dataset = source.get(name)
@@ -155,7 +160,7 @@ def _dataset_values(source: h5py.File, name: str) -> np.ndarray:
         Coordinate values as a NumPy array.
 
     Examples:
-        >>> with h5py.File("source.nc") as source:
+        >>> with h5py.File("source.nc") as source:  # doctest: +SKIP
         ...     years = _dataset_values(source, "year")
     """
     return np.asarray(_dataset(source, name))
@@ -174,7 +179,7 @@ def _validate_coordinates(source: h5py.File) -> None:
         ValueError: If a coordinate axis differs from the published source.
 
     Examples:
-        >>> with h5py.File("source.nc") as source:
+        >>> with h5py.File("source.nc") as source:  # doctest: +SKIP
         ...     _validate_coordinates(source)
     """
     expected_axes = {
@@ -210,7 +215,9 @@ def _window_total(
         ValueError: If a source value is infinite or negative.
 
     Examples:
-        >>> totals = _window_total(source, Window(0, 0, 1440, 256), 70)
+        >>> totals = _window_total(
+        ...     source, Window(0, 0, 1440, 256), 70
+        ... )  # doctest: +SKIP
     """
     row_start = int(window.row_off)
     row_stop = row_start + int(window.height)

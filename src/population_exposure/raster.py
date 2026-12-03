@@ -77,7 +77,19 @@ class RasterAssignment:
         self,
         window: Window | None = None,
     ) -> tuple[np.ma.MaskedArray, np.ma.MaskedArray]:
-        """Read hazard and represented population values for the same cells."""
+        """Read hazard and represented population values for the same cells.
+
+        Args:
+            window: The block of cells to read, or None to read the whole grid.
+
+        Returns:
+            tuple[numpy.ma.MaskedArray, numpy.ma.MaskedArray]: The hazard values
+            and the population values on the same cells. Cells with no data are
+            masked.
+
+        Examples:
+            >>> assignment.read()  # doctest: +SKIP
+        """
         with open_raster(self._hazard, parameter="hazard") as hazard:
             hazard_values = hazard.read(self.hazard_band, window=window, masked=True)
         with open_raster(self._population, parameter="population") as population:
@@ -93,7 +105,20 @@ class RasterAssignment:
     def iter_blocks(
         self,
     ) -> Iterator[tuple[Window, np.ma.MaskedArray, np.ma.MaskedArray]]:
-        """Yield hazard and represented population arrays in bounded windows."""
+        """Yield hazard and represented population arrays in bounded windows.
+
+        Yields:
+            tuple[rasterio.windows.Window, numpy.ma.MaskedArray, numpy.ma.MaskedArray]:
+            One block of cells, with its hazard values and population values.
+
+        Examples:
+            >>> for (
+            ...     window,
+            ...     hazard,
+            ...     population,
+            ... ) in assignment.iter_blocks():  # doctest: +SKIP
+            ...     print(window)
+        """
         with (
             open_raster(self._hazard, parameter="hazard") as hazard,
             open_raster(self._population, parameter="population") as population,
@@ -125,6 +150,15 @@ def assign_raster_population(
 ) -> RasterAssignment:
     """Validate rasters and return a lazy population-aligned result.
 
+    The checks run through helper functions, so this function can raise
+    ``population_exposure.CrsMismatchError`` if the coordinate systems differ
+    and reprojection was not allowed,
+    ``population_exposure.PartialCoverageError`` if the hazard raster reaches
+    outside the population raster and partial coverage was not allowed, and
+    ``population_exposure.MissingPopulationDataError`` if the population raster
+    has no values anywhere it covers the hazard grid and missing data was not
+    allowed.
+
     Two separate facts are recorded in ``attrs``. Coverage says how much of the
     hazard grid sits inside the population raster's outer edge, and must be
     complete unless partial coverage is allowed. Data support says how much of
@@ -153,14 +187,6 @@ def assign_raster_population(
         population represented by the selected source and reference year.
 
     Raises:
-        population_exposure.CrsMismatchError: If the coordinate systems
-            differ and reprojection was not allowed.
-        population_exposure.MissingPopulationDataError: If the population
-            raster has no values anywhere it covers the hazard grid and
-            missing data was not allowed.
-        population_exposure.PartialCoverageError: If the hazard raster reaches
-            outside the population raster and partial coverage was not
-            allowed.
         ValueError: If a raster cannot be used, or population is not conserved
             within the allowed difference.
 
@@ -339,7 +365,26 @@ def resolve_conservation_tolerance(
 
 
 def normalize_raster_source(source: RasterSource, *, parameter: str) -> RasterSource:
-    """Return a checked local raster source without opening it permanently."""
+    """Return a checked local raster source without opening it permanently.
+
+    Args:
+        source: A GeoTIFF path or an open Rasterio reader.
+        parameter: The input name used in error messages, such as ``"hazard"``.
+
+    Returns:
+        RasterSource: The open reader as given, or the path as a ``Path``.
+
+    Raises:
+        TypeError: If the source is neither a path nor an open reader.
+        ValueError: If the reader is closed, or the path is missing or is not a
+            GeoTIFF.
+
+    Examples:
+        >>> normalize_raster_source("missing.tif", parameter="hazard")
+        Traceback (most recent call last):
+        ...
+        ValueError: hazard raster path does not exist or is not a file: missing.tif.
+    """
     if isinstance(source, DatasetReader):
         if source.closed:
             raise ValueError(f"{parameter} raster reader is closed.")
@@ -364,7 +409,26 @@ def open_raster(
     *,
     parameter: str,
 ) -> Iterator[DatasetReader]:
-    """Open path inputs while leaving caller-owned readers open."""
+    """Open path inputs while leaving caller-owned readers open.
+
+    Args:
+        source: A GeoTIFF path or an open Rasterio reader.
+        parameter: The input name used in error messages, such as ``"hazard"``.
+
+    Yields:
+        rasterio.io.DatasetReader: An open reader. Readers passed in stay open
+        afterward; readers opened from a path are closed.
+
+    Raises:
+        ValueError: If the reader is closed, or the path cannot be opened.
+
+    Examples:
+        >>> with open_raster(
+        ...     "hazard.tif", parameter="hazard"
+        ... ) as reader:  # doctest: +SKIP
+        ...     reader.count
+        1
+    """
     if isinstance(source, DatasetReader):
         if source.closed:
             raise ValueError(f"{parameter} raster reader is closed.")
@@ -380,7 +444,25 @@ def open_raster(
 
 
 def validate_population_raster(population: DatasetReader) -> float:
-    """Validate a one-band population-count raster and return its total."""
+    """Validate a one-band population-count raster and return its total.
+
+    Args:
+        population: An open population raster.
+
+    Returns:
+        float: The sum of all valid population values.
+
+    Raises:
+        ValueError: If the raster has more than one band, has an unusable
+            no-data value, describes density rather than counts, holds negative
+            or non-finite values, or has no valid cells.
+
+    Examples:
+        >>> import rasterio
+        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+        ...     validate_population_raster(raster)
+        10.0
+    """
     validate_raster_grid(population, name="population")
     if population.count != 1:
         raise ValueError(
@@ -450,7 +532,20 @@ def validate_raster_grid(dataset: DatasetReader, *, name: str) -> None:
 
 
 def _validate_count_metadata(population: DatasetReader) -> None:
-    """Reject metadata that explicitly describes density rather than counts."""
+    """Reject metadata that explicitly describes density rather than counts.
+
+    Args:
+        population: An open population raster.
+
+    Raises:
+        ValueError: If the raster's labels say it holds density rather than
+            counts.
+
+    Examples:
+        >>> import rasterio
+        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+        ...     _validate_count_metadata(raster)
+    """
     tags = {
         str(key).lower(): str(value).lower()
         for key, value in population.tags(1).items()
@@ -489,7 +584,25 @@ def _select_hazard_band(
     hazard: DatasetReader,
     requested: int | None,
 ) -> int:
-    """Select one hazard band without guessing for multiband rasters."""
+    """Select one hazard band without guessing for multiband rasters.
+
+    Args:
+        hazard: An open hazard raster.
+        requested: A one-based band number, or None for a one-band raster.
+
+    Returns:
+        int: The one-based band number to use.
+
+    Raises:
+        ValueError: If the raster has no bands, has several bands and none was
+            requested, or the requested band does not exist.
+
+    Examples:
+        >>> import rasterio
+        >>> with rasterio.open("hazard.tif") as raster:  # doctest: +SKIP
+        ...     _select_hazard_band(raster, None)
+        1
+    """
     if hazard.count < 1:  # pragma: no cover
         raise ValueError("hazard raster must contain at least one band.")
     if requested is None:
@@ -597,7 +710,7 @@ def _require_raster_coverage(
         population raster, from 0 to 1.
 
     Raises:
-        population_exposure.PartialCoverageError: If the footprints share no
+        PartialCoverageError: If the footprints share no
             area, or if the hazard reaches outside the population raster and
             partial coverage was not allowed.
 
@@ -662,7 +775,7 @@ def _require_raster_population_data(
         None.
 
     Raises:
-        population_exposure.MissingPopulationDataError: If no hazard cell has a
+        MissingPopulationDataError: If no hazard cell has a
             population value and missing data was not allowed.
 
     Examples:
@@ -747,7 +860,30 @@ def _aligned_population_reader(
     transform: Affine,
     shape: tuple[int, int],
 ) -> Iterator[WarpedVRT]:
-    """Yield a population raster virtually aligned with the hazard grid."""
+    """Yield a population raster virtually aligned with the hazard grid.
+
+    Args:
+        population: The open population raster.
+        crs: The hazard coordinate system.
+        transform: The hazard grid transform.
+        shape: The hazard grid shape as rows and columns.
+
+    Yields:
+        rasterio.vrt.WarpedVRT: A reader that shows the population on the
+        hazard grid.
+
+    Examples:
+        >>> import rasterio
+        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+        ...     with _aligned_population_reader(
+        ...         raster,
+        ...         crs=raster.crs,
+        ...         transform=raster.transform,
+        ...         shape=raster.shape,
+        ...     ) as aligned:
+        ...         aligned.shape
+        (10, 10)
+    """
     with WarpedVRT(
         population,
         crs=crs,
@@ -771,7 +907,34 @@ def _aligned_population_total(
     shape: tuple[int, int],
     block_shape: tuple[int, int],
 ) -> float:
-    """Sum aligned population in bounded windows."""
+    """Sum aligned population in bounded windows.
+
+    Args:
+        population: The open population raster.
+        crs: The hazard coordinate system.
+        transform: The hazard grid transform.
+        shape: The hazard grid shape as rows and columns.
+        block_shape: The size of each block of cells read at a time.
+
+    Returns:
+        float: The total population on the aligned grid.
+
+    Raises:
+        ValueError: If the aligned population holds non-finite or negative
+            values.
+
+    Examples:
+        >>> import rasterio
+        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+        ...     _aligned_population_total(
+        ...         raster,
+        ...         crs=raster.crs,
+        ...         transform=raster.transform,
+        ...         shape=raster.shape,
+        ...         block_shape=(256, 256),
+        ...     )
+        10.0
+    """
     total = 0.0
     with _aligned_population_reader(
         population,
@@ -796,7 +959,19 @@ def _safe_block_shape(
     block_shape: tuple[int, int],
     shape: tuple[int, int],
 ) -> tuple[int, int]:
-    """Cap unusually large source blocks for bounded result reads."""
+    """Cap unusually large source blocks for bounded result reads.
+
+    Args:
+        block_shape: The source block size as rows and columns.
+        shape: The grid shape as rows and columns.
+
+    Returns:
+        tuple[int, int]: The block size, no larger than 256 by 256 or the grid.
+
+    Examples:
+        >>> _safe_block_shape((1024, 1024), (500, 100))
+        (256, 100)
+    """
     rows = min(block_shape[0], _DEFAULT_BLOCK_SHAPE[0], shape[0])
     columns = min(block_shape[1], _DEFAULT_BLOCK_SHAPE[1], shape[1])
     return rows, columns
@@ -806,7 +981,20 @@ def _windows(
     shape: tuple[int, int],
     block_shape: tuple[int, int],
 ) -> Iterator[Window]:
-    """Yield top-to-bottom, left-to-right windows."""
+    """Yield top-to-bottom, left-to-right windows.
+
+    Args:
+        shape: The grid shape as rows and columns.
+        block_shape: The size of each window as rows and columns.
+
+    Yields:
+        rasterio.windows.Window: One block of cells. Blocks at the edges may be
+        smaller.
+
+    Examples:
+        >>> len(list(_windows((5, 5), (3, 3))))
+        4
+    """
     height, width = shape
     block_height, block_width = block_shape
     for row in range(0, height, block_height):

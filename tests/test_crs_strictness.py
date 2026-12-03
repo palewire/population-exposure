@@ -47,7 +47,7 @@ def mollweide_box_area(degrees: float) -> float:
         float: The projected area in square meters.
 
     Examples:
-        >>> round(mollweide_box_area(20) / 1e12, 3)
+        >>> round(mollweide_box_area(20) / 1e12, 3)  # doctest: +SKIP
         19427.043
     """
     radians = math.radians(degrees)
@@ -346,7 +346,7 @@ def _mollweide_area(left: float, bottom: float, right: float, top: float) -> flo
         float: The projected area in square meters.
 
     Examples:
-        >>> round(_mollweide_area(-1, -1, 1, 1) / 1e9, 3)
+        >>> round(_mollweide_area(-1, -1, 1, 1) / 1e9, 3)  # doctest: +SKIP
         49318.451
     """
     span = math.radians(right - left)

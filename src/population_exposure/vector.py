@@ -91,6 +91,16 @@ def assign_vector_population(
     by a feature. The result represents the selected source and reference year;
     it is not a count of observed people or event-time presence.
 
+    The checks run through helper functions, so this function can raise
+    ``population_exposure.CrsMismatchError`` if the coordinate systems differ
+    and reprojection was not allowed,
+    ``population_exposure.PartialCoverageError`` if a feature reaches outside
+    the population raster and partial coverage was not allowed, and
+    ``population_exposure.MissingPopulationDataError`` if the population raster
+    has no values under a feature and missing data was not allowed. It can also
+    raise ``RuntimeError`` if partial coverage is requested and a feature's
+    intersection with the population raster has no polygonal area.
+
     Two separate facts are reported for every feature. Coverage says how much
     of the feature sits inside the population raster's outer edge, and must be
     complete unless partial coverage is allowed. Data support says how much of
@@ -120,15 +130,6 @@ def assign_vector_population(
         partial coverage is allowed.
 
     Raises:
-        population_exposure.CrsMismatchError: If the coordinate systems
-            differ and reprojection was not allowed.
-        population_exposure.MissingPopulationDataError: If the population
-            raster has no values under a feature and missing data was not
-            allowed.
-        population_exposure.PartialCoverageError: If a feature reaches outside
-            the population raster and partial coverage was not allowed.
-        RuntimeError: If partial coverage is requested and a feature's
-            intersection with the population raster has no polygonal area.
         ValueError: If the hazard geometry or column names cannot be used.
 
     Examples:
@@ -262,7 +263,25 @@ def assign_vector_population(
 
 
 def _load_vector(hazard: gpd.GeoDataFrame | Path) -> gpd.GeoDataFrame:
-    """Load a vector path or copy a caller-owned frame."""
+    """Load a vector path or copy a caller-owned frame.
+
+    Args:
+        hazard: A GeoDataFrame to copy, or a path to a vector file.
+
+    Returns:
+        geopandas.GeoDataFrame: A copy of the frame, or the features read from
+        the file.
+
+    Raises:
+        ValueError: If the file cannot be read as a vector dataset.
+
+    Examples:
+        >>> import geopandas as gpd
+        >>> from shapely.geometry import box
+        >>> frame = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:3857")
+        >>> _load_vector(frame).equals(frame)
+        True
+    """
     if isinstance(hazard, gpd.GeoDataFrame):
         return cast("gpd.GeoDataFrame", hazard.copy(deep=True))
     try:
@@ -453,6 +472,14 @@ def _surface_coverage_fractions(
     without changing that rule. A feature the rule counts as fully covered is
     reported as exactly 1, so the share and the completeness flag agree.
 
+    The area measurement runs through helper functions, so this function can
+    raise ``RuntimeError`` if a feature's intersection with the population
+    raster has no polygonal area. It can also raise ``ValueError`` if a polygon
+    covers half or more of the Earth, which the geodesic area routine cannot
+    measure unambiguously; has a non-positive or non-finite geodesic area; is
+    empty; has a non-finite ring; or needs more than 100,000 added vertices
+    while splitting long geographic edges.
+
     Args:
         geometries: Hazard geometry in the population raster's coordinate
             system.
@@ -465,15 +492,6 @@ def _surface_coverage_fractions(
         numpy.ndarray: One share between 0 and 1 for each feature, measured on
         the WGS84 ellipsoid. It is exactly 1 for a covered feature and strictly
         less than 1 for any other.
-
-    Raises:
-        RuntimeError: If a feature's intersection with the population raster
-            has no polygonal area.
-        ValueError: If a polygon covers half or more of the Earth, which the
-            geodesic area routine cannot measure unambiguously; has a
-            non-positive or non-finite geodesic area; is empty; has a
-            non-finite ring; or needs more than 100,000 added vertices while
-            splitting long geographic edges.
 
     Examples:
         >>> import numpy as np
@@ -575,6 +593,9 @@ def _polygonal_geometry(geometry: BaseGeometry) -> BaseGeometry:
 def _geodesic_area(geometry: BaseGeometry) -> float:
     """Return a polygon or multipolygon's physical area on the WGS84 ellipsoid.
 
+    A helper function raises ``RuntimeError`` if the input geometry has no
+    polygonal area.
+
     Args:
         geometry: Polygon or multipolygon in WGS84 longitude and latitude.
 
@@ -582,7 +603,6 @@ def _geodesic_area(geometry: BaseGeometry) -> float:
         float: The positive physical area in square meters.
 
     Raises:
-        RuntimeError: If the input geometry has no polygonal area.
         ValueError: If a polygon covers half or more of the Earth, which the
             geodesic area routine cannot measure unambiguously; has a
             non-positive or non-finite geodesic area; is empty; has a
@@ -679,15 +699,15 @@ def _densify_geographic_geometry(geometry: BaseGeometry) -> BaseGeometry:
 def _densified_ring_vertex_count(ring: shapely.LinearRing) -> int:
     """Return the vertex count after splitting one geographic-coordinate ring.
 
+    A helper function raises ``ValueError`` if the ring is empty or has
+    non-finite coordinates.
+
     Args:
         ring: Closed WGS84 longitude-latitude ring.
 
     Returns:
         int: The number of vertices Shapely will produce after the 0.1-degree
             splitting limit.
-
-    Raises:
-        ValueError: If the ring is empty or has non-finite coordinates.
 
     Examples:
         >>> from shapely.geometry import box
@@ -701,14 +721,14 @@ def _densified_ring_vertex_count(ring: shapely.LinearRing) -> int:
 def _added_geodesic_ring_vertex_count(ring: shapely.LinearRing) -> int:
     """Return how many vertices splitting one ring would add.
 
+    A helper function raises ``ValueError`` if the ring is empty or has
+    non-finite coordinates.
+
     Args:
         ring: Closed WGS84 longitude-latitude ring.
 
     Returns:
         int: The number of additional vertices in Shapely's densified ring.
-
-    Raises:
-        ValueError: If the ring is empty or has non-finite coordinates.
 
     Examples:
         >>> from shapely.geometry import box
@@ -733,8 +753,8 @@ def _geodesic_ring_segment_counts(ring: shapely.LinearRing) -> np.ndarray:
 
     Examples:
         >>> from shapely.geometry import box
-        >>> _geodesic_ring_segment_counts(box(0, 0, 1, 1).exterior).sum()
-        np.float64(40.0)
+        >>> float(_geodesic_ring_segment_counts(box(0, 0, 1, 1).exterior).sum())
+        40.0
     """
     coordinates = np.asarray(ring.coords, dtype=float)
     if coordinates.ndim != 2 or len(coordinates) < 2:
@@ -776,7 +796,7 @@ def _require_coverage(
         None.
 
     Raises:
-        population_exposure.PartialCoverageError: If a feature is entirely
+        PartialCoverageError: If a feature is entirely
             outside the raster, or if a feature is partly outside it and
             partial coverage was not allowed.
 
@@ -911,7 +931,22 @@ def _wrapping_note(
 
 
 def _reject_overlaps(geometries: list[BaseGeometry]) -> None:
-    """Reject feature pairs whose interiors share positive area."""
+    """Reject feature pairs whose interiors share positive area.
+
+    Args:
+        geometries: Hazard geometry to check for overlaps.
+
+    Raises:
+        ValueError: If any two features overlap.
+
+    Examples:
+        >>> from shapely.geometry import box
+        >>> _reject_overlaps([box(0, 0, 1, 1), box(1, 0, 2, 1)])
+        >>> _reject_overlaps([box(0, 0, 2, 2), box(1, 1, 3, 3)])
+        Traceback (most recent call last):
+        ...
+        ValueError: hazard vector contains overlapping polygons at row positions 0 and 1; pass allow_overlaps=True to calculate independent, non-additive feature totals.
+    """
     values = np.asarray(geometries, dtype=object)
     pairs = shapely.STRtree(values).query(values, predicate="intersects")
     for left, right in zip(pairs[0], pairs[1], strict=True):
@@ -1067,7 +1102,7 @@ def _require_population_data(
         None.
 
     Raises:
-        population_exposure.MissingPopulationDataError: If the raster has no
+        MissingPopulationDataError: If the raster has no
             values under a feature and missing data was not allowed.
 
     Examples:

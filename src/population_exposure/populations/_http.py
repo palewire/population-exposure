@@ -88,7 +88,37 @@ def download_file(
     exact_bytes: int | None,
     publisher_checksum: str | None,
 ) -> DownloadResult:
-    """Stream one URL to a partial path and verify its final bytes."""
+    """Stream one URL to a partial path and verify its final bytes.
+
+    Args:
+        url: Address of the file to download.
+        partial_path: Where to write the bytes while the download is in
+            progress. An existing partial file is resumed when the server
+            allows it.
+        headers: Extra request headers, such as authorization, or None.
+        max_bytes: Largest file size, in bytes, the download may reach.
+        exact_bytes: Exact file size, in bytes, the download must have, or None
+            if the size is not known in advance.
+        publisher_checksum: Publisher digest written as ``algorithm:value``
+            that the file must match, or None.
+
+    Returns:
+        The final size and SHA-256 digest of the downloaded file.
+
+    Raises:
+        ValueError: If the file grows past the size limit, has an unexpected
+            size, fails the publisher checksum, or cannot be downloaded.
+
+    Examples:
+        >>> download_file(
+        ...     "https://example.com/data.tif",
+        ...     Path("data.tif.partial"),
+        ...     headers=None,
+        ...     max_bytes=1_000_000,
+        ...     exact_bytes=None,
+        ...     publisher_checksum=None,
+        ... )  # doctest: +SKIP
+    """
     partial_path.parent.mkdir(parents=True, exist_ok=True)
     request_headers = {"User-Agent": _USER_AGENT, **(headers or {})}
     offset = partial_path.stat().st_size if partial_path.is_file() else 0
@@ -171,7 +201,34 @@ def _resume_download(
     max_bytes: int,
     exact_bytes: int | None,
 ) -> int | None:
-    """Resume only when the server accepts and correctly describes the range."""
+    """Resume only when the server accepts and correctly describes the range.
+
+    Args:
+        url: Address of the file to download.
+        partial_path: Partial file whose bytes are kept and extended.
+        request_headers: Headers to send with the request.
+        offset: Number of bytes already saved in ``partial_path``.
+        max_bytes: Largest file size, in bytes, the download may reach.
+        exact_bytes: Exact file size, in bytes, the download must have, or None.
+
+    Returns:
+        The total file size the server advertised, or the advertised size from
+        a fresh download if the server did not honor the resume request.
+
+    Raises:
+        ValueError: If the file cannot be downloaded or the server advertises a
+            size outside the allowed limits.
+
+    Examples:
+        >>> _resume_download(
+        ...     "https://example.com/data.tif",
+        ...     Path("data.tif.partial"),
+        ...     request_headers={},
+        ...     offset=10,
+        ...     max_bytes=1_000_000,
+        ...     exact_bytes=None,
+        ... )  # doctest: +SKIP
+    """
     headers = {**request_headers, "Range": f"bytes={offset}-"}
     request = Request(url, headers=headers, method="GET")  # noqa: S310
     try:
@@ -217,7 +274,34 @@ def _fresh_download(
     max_bytes: int,
     exact_bytes: int | None,
 ) -> int | None:
-    """Start a fresh download, replacing stale partial bytes only after connect."""
+    """Start a fresh download, replacing stale partial bytes only after connect.
+
+    Args:
+        url: Address of the file to download.
+        partial_path: Where to write the downloaded bytes.
+        request_headers: Headers to send with the request.
+        max_bytes: Largest file size, in bytes, the download may reach.
+        exact_bytes: Exact file size, in bytes, the download must have, or None.
+
+    Returns:
+        The size the server advertised in its Content-Length header, or None if
+        it sent none.
+
+    Raises:
+        ValueError: If the file cannot be downloaded, the server answers with an
+            unexpected status, or the advertised size is outside the limits.
+            The header check is done by a helper that raises it for an invalid
+            Content-Length.
+
+    Examples:
+        >>> _fresh_download(
+        ...     "https://example.com/data.tif",
+        ...     Path("data.tif.partial"),
+        ...     request_headers={},
+        ...     max_bytes=1_000_000,
+        ...     exact_bytes=None,
+        ... )  # doctest: +SKIP
+    """
     request = Request(url, headers=request_headers, method="GET")  # noqa: S310
     try:
         response = _open_url(request)
@@ -265,7 +349,28 @@ def _write_response(
     starting_size: int,
     max_bytes: int,
 ) -> None:
-    """Write bounded response chunks and preserve an interrupted partial file."""
+    """Write bounded response chunks and preserve an interrupted partial file.
+
+    Args:
+        response: Open response to read from.
+        path: File to write the bytes to.
+        mode: File mode, ``"wb"`` to start over or ``"ab"`` to append.
+        starting_size: Number of bytes already in the file.
+        max_bytes: Largest file size, in bytes, the file may reach.
+
+    Raises:
+        ValueError: If the file grows past the size limit, or if the download is
+            interrupted. An interrupted file is kept so the download can resume.
+
+    Examples:
+        >>> _write_response(
+        ...     response,
+        ...     Path("data.tif.partial"),
+        ...     mode="wb",
+        ...     starting_size=0,
+        ...     max_bytes=1_000_000,
+        ... )  # doctest: +SKIP
+    """
     size = starting_size
     try:
         with path.open(mode) as output:
@@ -288,7 +393,26 @@ def _write_response(
 
 
 def _content_length(headers: Message) -> int | None:
-    """Parse a non-negative Content-Length header."""
+    """Parse a non-negative Content-Length header.
+
+    Args:
+        headers: Response headers.
+
+    Returns:
+        The advertised length in bytes, or None if there is no such header.
+
+    Raises:
+        ValueError: If the header is not a whole number or is negative.
+
+    Examples:
+        >>> from email.message import Message
+        >>> message = Message()
+        >>> _content_length(message) is None
+        True
+        >>> message["Content-Length"] = "12"
+        >>> _content_length(message)
+        12
+    """
     value = headers.get("Content-Length")
     if value is None:
         return None
@@ -302,7 +426,20 @@ def _content_length(headers: Message) -> int | None:
 
 
 def _file_digests(path: Path, *, include_md5: bool) -> dict[str, str]:
-    """Calculate required local digests in one streaming pass."""
+    """Calculate required local digests in one streaming pass.
+
+    Args:
+        path: File to read.
+        include_md5: Whether to also calculate an MD5 digest.
+
+    Returns:
+        A dictionary with a ``sha256`` entry and, when requested, an ``md5``
+        entry.
+
+    Examples:
+        >>> _file_digests(Path("data.tif"), include_md5=False)  # doctest: +SKIP
+        {'sha256': '...'}
+    """
     sha256 = hashlib.sha256()
     md5 = hashlib.md5(usedforsecurity=False) if include_md5 else None
     with path.open("rb") as source:
@@ -317,5 +454,15 @@ def _file_digests(path: Path, *, include_md5: bool) -> dict[str, str]:
 
 
 def _open_url(request: Request) -> _Response:  # pragma: no cover - mocked in tests
-    """Open one request through the credential-safe redirect handler."""
+    """Open one request through the credential-safe redirect handler.
+
+    Args:
+        request: Request to send.
+
+    Returns:
+        The open response.
+
+    Examples:
+        >>> _open_url(Request("https://example.com"))  # doctest: +SKIP
+    """
     return cast("_Response", _OPENER.open(request, timeout=60))

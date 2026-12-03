@@ -28,7 +28,9 @@ def _population_frame(path: Path, decimal_places: int) -> pd.DataFrame:
         DataFrame containing exact raster-center keys and population values.
 
     Examples:
-        >>> _population_frame(Path("population.tif"), 12).columns.tolist()
+        >>> _population_frame(
+        ...     Path("population.tif"), 12
+        ... ).columns.tolist()  # doctest: +SKIP
         ['longitude', 'latitude', 'population']
     """
     with rasterio.open(path) as source:
