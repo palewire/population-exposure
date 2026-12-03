@@ -1,4 +1,4 @@
-"""Input validation helpers."""
+"""Checks on the tables and column names that users pass in."""
 
 from __future__ import annotations
 
@@ -19,19 +19,19 @@ def normalize_columns(
     parameter: str,
     allow_empty: bool = False,
 ) -> tuple[str, ...]:
-    """Return a validated tuple of column names.
+    """Check column names and return them as a tuple.
 
     Args:
         value: One column name or a sequence of column names.
-        parameter: Name of the caller's argument, used in error messages.
-        allow_empty: Whether an empty sequence of names is acceptable.
+        parameter: Name of the argument being checked, used in error messages.
+        allow_empty: Whether an empty list of names is allowed.
 
     Returns:
         The column names as a tuple.
 
     Raises:
         ValueError: If no names are given (and that is not allowed), if any
-            name is empty or not text, or if a name appears twice.
+            name is empty or is not text, or if a name appears twice.
 
     Examples:
         >>> normalize_columns("id", parameter="key")
@@ -55,7 +55,7 @@ def require_columns(
     *,
     frame_name: str,
 ) -> None:
-    """Require a frame to contain every named column.
+    """Check that a table has every column in a list.
 
     Args:
         frame: The table to check.
@@ -81,11 +81,13 @@ def require_complete_keys(
     *,
     frame_name: str,
 ) -> None:
-    """Reject null values in join or grouping keys.
+    """Reject missing values in key columns.
+
+    Key columns are the columns used to match rows between two tables.
 
     Args:
         frame: The table to check.
-        columns: Key columns that must have no missing values.
+        columns: Key columns that must not have missing values.
         frame_name: Name of the table, used in error messages.
 
     Raises:
@@ -97,7 +99,9 @@ def require_complete_keys(
     """
     if frame.loc[:, list(columns)].isna().any(axis=None):
         formatted = ", ".join(repr(column) for column in columns)
-        raise ValueError(f"{frame_name} has null values in key columns: {formatted}.")
+        raise ValueError(
+            f"{frame_name} has missing values in key columns: {formatted}."
+        )
 
 
 def require_unique_keys(
@@ -106,15 +110,16 @@ def require_unique_keys(
     *,
     frame_name: str,
 ) -> None:
-    """Reject duplicate key combinations.
+    """Reject rows that repeat the same key values.
 
     Args:
         frame: The table to check.
-        columns: Key columns whose combined values must be unique.
+        columns: Key columns. Their values taken together must be different in every
+            row.
         frame_name: Name of the table, used in error messages.
 
     Raises:
-        ValueError: If two rows share the same key values.
+        ValueError: If two rows have the same key values.
 
     Examples:
         >>> import pandas as pd
@@ -123,7 +128,7 @@ def require_unique_keys(
     if frame.duplicated(subset=list(columns), keep=False).any():
         formatted = ", ".join(repr(column) for column in columns)
         raise ValueError(
-            f"{frame_name} has duplicate rows for key columns: {formatted}."
+            f"{frame_name} has repeated rows for key columns: {formatted}."
         )
 
 
@@ -133,7 +138,7 @@ def numeric_values(
     *,
     frame_name: str,
 ) -> np.ndarray:
-    """Return a numeric column as float values.
+    """Return a column of numbers as decimal numbers.
 
     Args:
         frame: The table holding the column.
@@ -141,12 +146,12 @@ def numeric_values(
         frame_name: Name of the table, used in error messages.
 
     Returns:
-        The column values as an array of floats. An empty column gives an
+        The column values as an array of decimal numbers. An empty column gives an
         empty array.
 
     Raises:
-        ValueError: If the column is not numeric (true/false columns do not
-            count as numeric).
+        ValueError: If the column does not hold numbers. A True/False column does
+            not count as numbers.
 
     Examples:
         >>> import pandas as pd

@@ -1,4 +1,7 @@
-"""Population assignment dispatch for tabular and spatial hazard data."""
+"""Add population to table, vector and raster hazards.
+
+The main function here looks at the type of hazard and sends it to the right code.
+"""
 
 from __future__ import annotations
 
@@ -114,85 +117,104 @@ def assign_population(
     hazard_band: int | None = None,
     conservation_tolerance: float | None = None,
 ) -> pd.DataFrame | gpd.GeoDataFrame | RasterAssignment:
-    """Return hazards with an estimated population represented by a source/year.
+    """Add an estimated population to each hazard and return the result.
 
-    Spatial hazard and population inputs must share one coordinate system, and
-    spatial hazards must sit inside the population raster. Table assignment
-    uses exact keys and has no coordinate system. Each spatial rule can be
-    relaxed with an explicit opt-in.
+    The estimate comes from one population source and one reference year.
 
-    The result is not a count of observed people, exact households, or
-    event-time presence. Vector allocation uses the covered share of each
-    population cell; raster allocation uses coverage-weighted sum resampling;
-    table allocation uses an exact key join. A finer output grid does not add
-    demographic detail.
+    Vector files, vector tables and raster files are all "spatial" hazards.
+    A raster is a grid of cells, each holding one number. A coordinate
+    reference system (CRS) is the map system that gives coordinates their
+    meaning. Spatial hazards and population data must use the same CRS, and a
+    spatial hazard must sit entirely inside the population raster. Table
+    hazards match on exact key values and have no CRS. You can relax each
+    spatial rule by turning on its ``allow_`` option.
 
-    Two separate facts are reported about spatial hazards. Coverage says how
-    much of the hazard sits inside the population raster's outer edge, and is
-    required to be complete by default. Data support says how much of it has
-    real population values rather than no-data. Partial data support is allowed
-    and reported, because coastlines are made of it; only a hazard with no
-    values at all raises, and that too can be allowed explicitly.
+    The result is an estimate. It is not a count of people actually seen, an
+    exact count of households, or a count of who was there when the event
+    happened. The method depends on the hazard type:
+
+    * Vector hazards add up the share of each population cell that the hazard
+      covers.
+    * Raster hazards add up the population of all the source cells that fall
+      inside each output cell, weighted by how much of each source cell the
+      output cell covers.
+    * Table hazards look up each row by its exact key values.
+
+    A finer output grid does not add any detail about where people live.
+
+    For spatial hazards, the result reports two separate facts. Coverage
+    tells you how much of the hazard sits inside the outer edge of the
+    population raster. By default, coverage must be complete. Data support
+    tells you how much of the hazard sits on cells that have real population
+    values rather than no-data. A no-data cell means the source has nothing
+    to say about that place. Partial data support is allowed and reported,
+    because coastlines always have some. An error is raised only when a hazard
+    has no population values at all, and you can allow that too.
 
     Args:
-        hazard: A pandas table, GeoDataFrame, vector file path, GeoTIFF path,
-            or open Rasterio reader.
-        population: A pandas table for table hazards. For maps and rasters, a
-            population-count GeoTIFF path, an open Rasterio reader, or a
-            catalog selection such as ``"worldpop-global-1km:2020"``.
-        cell_columns: One key column, or a sequence of key columns, used only
-            for table assignment.
-        population_column: Name of the population column to append.
-        antimeridian: For geographic vector hazards, ``"error"`` keeps the safe
-            default and rejects unsplit seam crossings. ``"split"`` interprets
-            those edges as the shorter route and normalizes temporary assignment
-            geometry. Returned geometry is unchanged.
-        allow_overlaps: True to allow overlapping vector polygons. It applies
-            only to vector hazards.
-        allow_reprojection: True to transform vector geometry to the population
-            coordinate system, or to warp a population raster to the hazard
-            coordinate system and grid. It applies only to vector and raster
-            hazards.
-        allow_partial_coverage: True to allow a hazard that reaches outside the
-            population raster, and to report how much of it was covered. The
-            share is not the share of population captured and must not scale a
-            partial total. Vector features report an approximate physical
-            surface-area share; raster hazards report a footprint-area share on
-            the population grid. It applies to vector and raster hazards.
-        allow_missing_population_data: True to allow a hazard the population
-            raster holds no values for anywhere. Vector features get ``NaN``
-            rather than a number, because no-data is not a count of zero
-            people. Partly missing data needs no opt-in; it is always allowed
+        hazard: A pandas table, a GeoDataFrame, a path to a vector file, a
+            path to a GeoTIFF, or an open Rasterio reader.
+        population: For a table hazard, a pandas table. For a vector or
+            raster hazard, a path to a population-count GeoTIFF, an open
+            Rasterio reader, or a catalog choice such as
+            ``"worldpop-global-1km:2020"``.
+        cell_columns: One key column, or a list of key columns, used only for
+            table hazards.
+        population_column: Name of the population column to add.
+        antimeridian: For vector hazards in longitude and latitude, the
+            antimeridian is the line where longitude jumps between 180 and
+            -180. ``"error"`` is the safe default and rejects shapes that
+            cross it without being split. ``"split"`` treats such an edge as
+            taking the shorter way around the globe, and fixes the shapes
+            for the calculation only. The geometry you get back is not
+            changed.
+        allow_overlaps: True to allow vector polygons that overlap each other.
+            It applies only to vector hazards.
+        allow_reprojection: True to convert vector shapes into the CRS of the
+            population raster. For raster hazards, True converts the
+            population raster into the CRS and grid of the hazard. It applies
+            only to vector and raster hazards.
+        allow_partial_coverage: True to allow a hazard that reaches outside
+            the population raster, and to report how much of it was covered.
+            This share is not the share of the population that was counted,
+            so do not use it to scale up a partial total. For vector
+            features, it is an approximate share of the physical surface
+            area. For raster hazards, it is the share of the footprint area
+            on the population grid. It applies to vector and raster hazards.
+        allow_missing_population_data: True to allow a hazard that has no
+            population values anywhere under it. Vector features then get
+            ``NaN`` instead of a number, because no-data does not mean zero
+            people. Partly missing data needs no option. It is always allowed
             and always reported. It applies to vector and raster hazards.
-        hazard_band: A one-based band number for multiband hazard rasters.
-        conservation_tolerance: The allowed relative difference between the
-            population covered by the hazard footprint and the population
-            aligned to the hazard grid. It measures the arithmetic of
-            regridding only; it is not a completeness or uncertainty measure.
-            It applies only to raster hazards and defaults to ``1e-6``, or
-            ``1e-3`` when reprojection is used.
+        hazard_band: The band number to use, starting at 1, for a hazard
+            raster with more than one band.
+        conservation_tolerance: How far apart two totals may be, as a share
+            of the total. The two totals are the population under the hazard
+            footprint, and the population after it is lined up with the
+            hazard grid. This only checks the math of moving population onto
+            a new grid. It does not measure how complete or how uncertain the
+            data is. It applies only to raster hazards. The default is
+            ``1e-6``, or ``1e-3`` when reprojection is used.
 
     Returns:
         pandas.DataFrame | geopandas.GeoDataFrame | RasterAssignment: The
-        hazard input with the estimated population represented by the
-        selected source and reference year assigned, matching the input
-        type.
+        hazard with the estimated population added, in the same type as the
+        hazard you passed in.
 
     Raises:
-        TypeError: If the hazard and population types cannot be combined.
-        ValueError: If an option does not apply to the hazard type, or an input
-            cannot be used.
+        TypeError: If the hazard and population types do not go together.
+        ValueError: If an option does not apply to this type of hazard, or if
+            an input cannot be used.
 
     Note:
-        Three further errors are raised by the spatial helpers this function
-        calls, and are part of its public behavior.
-        ``population_exposure.CrsMismatchError`` is raised if the coordinate
-        systems differ and reprojection was not allowed.
+        The spatial code this function calls can raise three more errors.
+        ``population_exposure.CrsMismatchError`` is raised if the CRS values
+        differ and reprojection was not allowed.
         ``population_exposure.MissingPopulationDataError`` is raised if the
-        population raster has no values where the hazard sits and missing data
-        was not allowed. ``population_exposure.PartialCoverageError`` is raised
-        if the hazard reaches outside the population raster and partial
-        coverage was not allowed.
+        population raster has no values where the hazard sits and missing
+        data was not allowed. ``population_exposure.PartialCoverageError`` is
+        raised if the hazard reaches outside the population raster and
+        partial coverage was not allowed.
 
     Examples:
         >>> import pandas as pd
@@ -217,7 +239,7 @@ def assign_population(
 
     if isinstance(hazard, gpd.GeoDataFrame):
         if isinstance(population, pd.DataFrame):
-            raise TypeError("Vector hazards require a population raster.")
+            raise TypeError("Vector hazards require a population raster, not a table.")
         if hazard_band is not None:
             raise ValueError("hazard_band applies only to raster hazards.")
         return assign_vector_population(
@@ -233,7 +255,7 @@ def assign_population(
 
     if isinstance(hazard, DatasetReader):
         if isinstance(population, pd.DataFrame):
-            raise TypeError("Raster hazards require a population raster.")
+            raise TypeError("Raster hazards require a population raster, not a table.")
         _reject_vector_only_options(
             antimeridian=antimeridian,
             allow_overlaps=allow_overlaps,
@@ -254,7 +276,9 @@ def assign_population(
         suffix = path.suffix.lower()
         if suffix in _VECTOR_SUFFIXES:
             if isinstance(population, pd.DataFrame):
-                raise TypeError("Vector hazards require a population raster.")
+                raise TypeError(
+                    "Vector hazards require a population raster, not a table."
+                )
             if hazard_band is not None:
                 raise ValueError("hazard_band applies only to raster hazards.")
             return assign_vector_population(
@@ -269,7 +293,9 @@ def assign_population(
             )
         if suffix in _RASTER_SUFFIXES:
             if isinstance(population, pd.DataFrame):
-                raise TypeError("Raster hazards require a population raster.")
+                raise TypeError(
+                    "Raster hazards require a population raster, not a table."
+                )
             _reject_vector_only_options(
                 antimeridian=antimeridian,
                 allow_overlaps=allow_overlaps,
@@ -286,13 +312,13 @@ def assign_population(
             )
         supported = ", ".join(sorted(_VECTOR_SUFFIXES | _RASTER_SUFFIXES))
         raise ValueError(
-            f"hazard path must use a supported extension ({supported}); got {suffix!r}."
+            f"The hazard file must end in one of these: {supported}. Got {suffix!r}."
         )
 
     if isinstance(hazard, pd.DataFrame):
         if not isinstance(population, pd.DataFrame):
             raise TypeError(
-                "population must be a pandas DataFrame for tabular hazards."
+                "For a table hazard, population must also be a pandas DataFrame."
             )
         _reject_vector_only_options(
             antimeridian=antimeridian,
@@ -316,8 +342,8 @@ def assign_population(
         )
 
     raise TypeError(
-        "hazard must be a pandas DataFrame, GeoDataFrame, supported vector path, "
-        "GeoTIFF path, or open Rasterio DatasetReader."
+        "hazard must be a pandas DataFrame, a GeoDataFrame, a path to a vector "
+        "file, a path to a GeoTIFF, or an open Rasterio DatasetReader."
     )
 
 
@@ -328,24 +354,24 @@ def _assign_tabular_population(
     cell_columns: str | Sequence[str],
     population_column: str,
 ) -> pd.DataFrame:
-    """Assign population to tabular hazard rows by exact keys.
+    """Add population to table hazard rows by matching exact key values.
 
     Args:
-        hazard: Table of hazard rows, each with key columns.
-        population: Table of population values with the same key columns.
+        hazard: Table of hazard rows. Each row has key values.
+        population: Table of population values. It has the same key columns.
         cell_columns: One key column, or a sequence of key columns, shared by
             both tables.
         population_column: Name of the population column to read from the
-            population table and append to the hazard table.
+            population table and add to the hazard table.
 
     Returns:
-        The hazard rows in their original order with the population column
-        appended.
+        The hazard rows, in their original order, with the population column
+        added.
 
     Raises:
         ValueError: If the population column is also a key column, a column is
-            missing, keys are null or duplicated, population values are not
-            finite and non-negative, or a hazard row has no matching
+            missing, a key is empty or repeated, a population value is not a
+            normal number of zero or more, or a hazard row has no matching
             population row.
 
     Examples:
@@ -359,7 +385,7 @@ def _assign_tabular_population(
     """
     cells = normalize_columns(cell_columns, parameter="cell_columns")
     if population_column in cells:
-        raise ValueError("population_column cannot also be a cell column.")
+        raise ValueError("population_column cannot also be one of the cell_columns.")
 
     require_columns(hazard, cells, frame_name="hazard")
     require_columns(population, (*cells, population_column), frame_name="population")
@@ -376,9 +402,9 @@ def _assign_tabular_population(
         frame_name="population",
     )
     if not np.isfinite(population_values).all():
-        raise ValueError("Population values must be finite.")
+        raise ValueError("Population values must be real numbers, not infinity or NaN.")
     if (population_values < 0).any():
-        raise ValueError("Population values must be non-negative.")
+        raise ValueError("Population values cannot be negative.")
 
     cell_aliases = tuple(f"__cell_{index}" for index in range(len(cells)))
     hazard_keys = hazard.loc[:, list(cells)].rename(
@@ -404,7 +430,7 @@ def _assign_tabular_population(
         count = int(unmatched.sum())
         noun = "row" if count == 1 else "rows"
         raise ValueError(
-            f"{count} hazard {noun} did not match a population cell exactly."
+            f"{count} hazard {noun} had no population row with the same key values."
         )
 
     result = hazard.copy(deep=False)
@@ -423,27 +449,27 @@ def _validate_common_options(
     hazard_band: int | None,
     conservation_tolerance: float | None,
 ) -> None:
-    """Validate options shared by all input types.
+    """Check the options that apply to every type of hazard.
 
     Args:
-        population_column: Name of the population column to append.
-        antimeridian: How vector antimeridian crossings should be handled.
+        population_column: Name of the population column to add.
+        antimeridian: How to handle vector shapes that cross the antimeridian.
         allow_overlaps: True to allow overlapping vector polygons.
-        allow_reprojection: True to allow automatic reprojection.
-        allow_partial_coverage: True to allow partly covered hazards.
+        allow_reprojection: True to allow converting to a different CRS.
+        allow_partial_coverage: True to allow hazards that are only partly covered.
         allow_missing_population_data: True to allow hazards the population
             raster has no values for.
         hazard_band: A one-based band number, or None.
-        conservation_tolerance: An explicit allowed relative difference, or
-            None to use the default for the situation.
+        conservation_tolerance: The allowed difference as a share of the
+            total, or None to use the default.
 
     Returns:
         None.
 
     Raises:
-        TypeError: If a flag is not a boolean, or a band number is not an
-            integer.
-        ValueError: If the column name or tolerance cannot be used.
+        TypeError: If a flag is not True or False, or a band number is not a
+            whole number.
+        ValueError: If the column name or the tolerance cannot be used.
 
     Examples:
         >>> _validate_common_options(
@@ -458,7 +484,7 @@ def _validate_common_options(
         ... )
     """
     if not isinstance(population_column, str) or not population_column:
-        raise ValueError("population_column must be a non-empty column name.")
+        raise ValueError("population_column must be a column name that is not empty.")
     if not isinstance(antimeridian, str) or antimeridian not in {"error", "split"}:
         raise ValueError("antimeridian must be 'error' or 'split'.")
     for name, value in (
@@ -468,18 +494,20 @@ def _validate_common_options(
         ("allow_missing_population_data", allow_missing_population_data),
     ):
         if not isinstance(value, bool):
-            raise TypeError(f"{name} must be a boolean.")
+            raise TypeError(f"{name} must be a boolean (True or False).")
     if hazard_band is not None and (
         isinstance(hazard_band, bool) or not isinstance(hazard_band, int)
     ):
-        raise TypeError("hazard_band must be an integer band number or None.")
+        raise TypeError("hazard_band must be a whole band number or None.")
     if conservation_tolerance is not None and (
         isinstance(conservation_tolerance, bool)
         or not isinstance(conservation_tolerance, (int, float))
         or not np.isfinite(conservation_tolerance)
         or conservation_tolerance < 0
     ):
-        raise ValueError("conservation_tolerance must be finite and non-negative.")
+        raise ValueError(
+            "conservation_tolerance must be a real number of zero or more."
+        )
 
 
 def _reject_vector_only_options(
@@ -487,17 +515,17 @@ def _reject_vector_only_options(
     antimeridian: Literal["error", "split"],
     allow_overlaps: bool,
 ) -> None:
-    """Reject vector-only options passed with another hazard type.
+    """Reject options that only work with vector hazards.
 
     Args:
-        antimeridian: How vector antimeridian crossings should be handled.
+        antimeridian: How to handle vector shapes that cross the antimeridian.
         allow_overlaps: True to allow overlapping vector polygons.
 
     Returns:
         None.
 
     Raises:
-        ValueError: If the option is turned on.
+        ValueError: If either option is turned on.
 
     Examples:
         >>> _reject_vector_only_options(
@@ -516,10 +544,10 @@ def _reject_spatial_only_options(
     allow_partial_coverage: bool,
     allow_missing_population_data: bool,
 ) -> None:
-    """Reject raster-backed options passed with a table hazard.
+    """Reject options that do not work with table hazards.
 
     Args:
-        allow_partial_coverage: True to allow partly covered hazards.
+        allow_partial_coverage: True to allow hazards that are only partly covered.
         allow_missing_population_data: True to allow hazards the population
             raster has no values for.
 
@@ -546,14 +574,14 @@ def _reject_spatial_only_options(
 
 
 def _existing_path(value: str | PathLike[str], *, parameter: str) -> Path:
-    """Return a validated local file path.
+    """Check that a path points to an existing file and return it.
 
     Args:
         value: Path to a file.
         parameter: Name of the caller's argument, used in error messages.
 
     Returns:
-        The value as a path object.
+        The same path, as a path object.
 
     Raises:
         ValueError: If the path does not exist or is not a file.
@@ -564,7 +592,9 @@ def _existing_path(value: str | PathLike[str], *, parameter: str) -> Path:
     """
     path = Path(value)
     if not path.is_file():
-        raise ValueError(f"{parameter} path does not exist or is not a file: {path}.")
+        raise ValueError(
+            f"The {parameter} path does not exist or is not a file: {path}."
+        )
     return path
 
 
@@ -572,14 +602,14 @@ def _require_new_population_column(
     hazard: pd.DataFrame,
     population_column: str,
 ) -> None:
-    """Require assignment to append rather than overwrite a hazard column.
+    """Make sure the new population column will not overwrite a hazard column.
 
     Args:
         hazard: Table of hazard rows.
-        population_column: Name of the column that will be appended.
+        population_column: Name of the column that will be added.
 
     Raises:
-        ValueError: If the hazard table already has a column with that name.
+        ValueError: If the hazard table already has a column with this name.
 
     Examples:
         >>> import pandas as pd
@@ -587,6 +617,6 @@ def _require_new_population_column(
     """
     if population_column in hazard.columns:
         raise ValueError(
-            f"hazard already has a column named {population_column!r}; "
-            "choose a different population_column."
+            f"hazard already has a column named {population_column!r}. "
+            "Choose a different population_column."
         )

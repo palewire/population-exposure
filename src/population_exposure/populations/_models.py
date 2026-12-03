@@ -1,4 +1,4 @@
-"""Typed catalog records exposed by :mod:`population_exposure.populations`."""
+"""Plain records that describe the population sources in the catalog."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ PopulationMeaning = Literal["residential", "ambient"]
 
 @dataclass(frozen=True, slots=True)
 class SourceInfo:
-    """Stable facts about one built-in population source."""
+    """Facts about one built-in population source that do not change."""
 
     source_id: str
     release: str
@@ -34,7 +34,7 @@ class SourceInfo:
 
 @dataclass(frozen=True, slots=True)
 class SelectionInfo:
-    """Resolved facts for one explicit source and year selection."""
+    """Facts about one choice of source and year, such as ``worldpop-global-1km:2020``."""
 
     selection: str
     source_id: str

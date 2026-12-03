@@ -1,4 +1,4 @@
-"""Errors raised when hazard and population inputs cannot be combined safely."""
+"""Errors raised when hazard and population inputs cannot be safely combined."""
 
 from __future__ import annotations
 
@@ -6,9 +6,10 @@ from __future__ import annotations
 class CrsMismatchError(ValueError):
     """Raised when hazard and population coordinate systems do not match.
 
-    The package requires matching coordinate systems by default. This error
-    subclasses ``ValueError``, so existing handlers that catch ``ValueError``
-    still work.
+    A coordinate system (also called a CRS) is the map system that gives
+    coordinates their meaning. By default, the hazard and the population must
+    use the same one. This error is a kind of ``ValueError``, so code that
+    catches ``ValueError`` also catches it.
 
     Examples:
         >>> import population_exposure as pe
@@ -20,10 +21,10 @@ class CrsMismatchError(ValueError):
 class PartialCoverageError(ValueError):
     """Raised when a hazard lies outside the population raster's outline.
 
-    The package requires vector features and hazard rasters to sit entirely
-    inside the population raster's outer edge. This is about where the grid
-    reaches, not about whether it holds values there. This error subclasses
-    ``ValueError``, so existing handlers that catch ``ValueError`` still work.
+    By default, vector features and hazard rasters must sit entirely inside the
+    outer edge of the population raster. This is about where the population
+    raster reaches, not about whether it has values there. This error is a kind
+    of ``ValueError``, so code that catches ``ValueError`` also catches it.
 
     Examples:
         >>> import population_exposure as pe
@@ -33,12 +34,12 @@ class PartialCoverageError(ValueError):
 
 
 class MissingPopulationDataError(ValueError):
-    """Raised when the population raster holds no values where a hazard sits.
+    """Raised when the population raster has no values where a hazard sits.
 
-    A no-data cell records that the source has nothing to say about a place.
-    It is not a count of zero people, so the package refuses to report one.
-    This error subclasses ``ValueError``, so existing handlers that catch
-    ``ValueError`` still work.
+    A no-data cell means the source has nothing to say about a place. It does
+    not mean zero people live there, so the package will not report a count of
+    zero. This error is a kind of ``ValueError``, so code that catches
+    ``ValueError`` also catches it.
 
     Examples:
         >>> import population_exposure as pe

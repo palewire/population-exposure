@@ -195,7 +195,7 @@ def test_vector_crs_mismatch_raises_and_explains_both_choices(
     message = str(caught.value)
     assert "hazard uses EPSG:3857" in message
     assert "population uses EPSG:4326" in message
-    assert "required by default" in message
+    assert "By default" in message
     assert 'hazard.to_crs("EPSG:4326")' in message
     assert "allow_reprojection=True" in message
 
@@ -217,7 +217,7 @@ def test_raster_crs_mismatch_raises_and_explains_both_choices(
     message = str(caught.value)
     assert "hazard uses EPSG:3857" in message
     assert "population uses EPSG:4326" in message
-    assert "required by default" in message
+    assert "By default" in message
     assert "rasterio.warp.reproject or gdalwarp" in message
     assert "allow_reprojection=True" in message
 
@@ -457,7 +457,7 @@ def test_conservation_failure_names_the_relative_difference(
         size=40,
     )
 
-    with pytest.raises(ValueError, match="relative difference") as caught:
+    with pytest.raises(ValueError, match="difference as a share") as caught:
         pe.assign_population(
             hazard,
             population,

@@ -155,7 +155,7 @@ class TestVectorSupport:
         message = str(caught.value)
         assert "no population values anywhere the raster covers it" in message
         assert "'zone-0' has population data for 0.0%" in message
-        assert "not evidence that nobody lives there" in message
+        assert "not proof that nobody lives there" in message
         assert "allow_missing_population_data=True" in message
 
     def test_no_population_data_returns_missing_when_allowed(
@@ -261,7 +261,7 @@ class TestVectorSupport:
 
         message = str(caught.value)
         assert "no population values anywhere the raster covers it" in message
-        assert "Every cell the raster supplies there is no-data" in message
+        assert "Every cell the raster has there is no-data" in message
 
     def test_a_missing_cell_is_never_rounded_away_on_a_large_feature(
         self,
@@ -341,7 +341,7 @@ class TestVectorSupport:
         """Otherwise the reported share would quietly replace the total."""
         population = write_population(tmp_path / "population.tif", MIXED)
 
-        with pytest.raises(ValueError, match="adds that column itself"):
+        with pytest.raises(ValueError, match="added automatically"):
             pe.assign_population(
                 polygons(box(0, 0, 1, 1)),
                 population,
@@ -437,7 +437,7 @@ class TestRasterSupport:
 
         message = str(caught.value)
         assert "no values anywhere it covers the hazard grid" in message
-        assert "not evidence that nobody lives there" in message
+        assert "not proof that nobody lives there" in message
         assert "allow_missing_population_data=True" in message
 
     def test_no_population_data_is_reported_when_allowed(self, tmp_path: Path) -> None:
@@ -477,7 +477,7 @@ class TestRasterSupport:
 
         message = str(caught.value)
         assert "no values anywhere it covers the hazard grid" in message
-        assert "every cell it supplies there is no-data" in message
+        assert "Every cell it has there is no-data" in message
 
     def test_a_half_missing_cell_is_not_reported_as_complete(
         self,

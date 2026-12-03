@@ -212,7 +212,9 @@ def test_same_crs_unsplit_antimeridian_polygon_is_rejected(tmp_path: Path) -> No
     assert not isinstance(caught.value, pe.CrsMismatchError)
     message = str(caught.value)
     assert "antimeridian" in message
-    assert "Split the geometry at the antimeridian before assignment" in message
+    assert (
+        "Split the geometry at the antimeridian before assigning population" in message
+    )
 
 
 @pytest.mark.parametrize(
@@ -691,7 +693,7 @@ def test_overlapping_polygons_fail_by_default_and_can_be_allowed(
 @pytest.mark.parametrize(
     ("geometry", "message"),
     [
-        (None, "missing geometry"),
+        (None, "no geometry"),
         (Polygon(), "empty geometry"),
         (Polygon([(0, 0), (2, 2), (0, 2), (2, 0), (0, 0)]), "invalid geometry"),
         (LineString([(0, 0), (1, 1)]), "only Polygon or MultiPolygon"),
@@ -742,8 +744,8 @@ def test_existing_population_column_fails(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("values", "message"),
     [
-        (np.array([[1.0, np.inf], [3.0, 4.0]]), "must be finite"),
-        (np.array([[1.0, -0.1], [3.0, 4.0]]), "must be non-negative"),
+        (np.array([[1.0, np.inf], [3.0, 4.0]]), "must be real numbers"),
+        (np.array([[1.0, -0.1], [3.0, 4.0]]), "cannot be negative"),
     ],
 )
 def test_invalid_population_values_fail(
@@ -813,7 +815,7 @@ def test_unreadable_vector_fails_clearly(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("summary", "message"),
     [
-        (pd.DataFrame({"sum": [1.0]}), "unexpected vector result"),
+        (pd.DataFrame({"sum": [1.0]}), "result that does not look right"),
         (
             pd.DataFrame(
                 {
@@ -822,7 +824,7 @@ def test_unreadable_vector_fails_clearly(tmp_path: Path) -> None:
                     "count": [1.0, 1.0],
                 }
             ),
-            "unexpected vector result",
+            "result that does not look right",
         ),
         (
             pd.DataFrame(
@@ -842,7 +844,7 @@ def test_unreadable_vector_fails_clearly(tmp_path: Path) -> None:
                     "count": [np.inf],
                 }
             ),
-            "invalid valid-cell count",
+            "count of cells with values that is not valid",
         ),
         (
             pd.DataFrame(
@@ -852,7 +854,7 @@ def test_unreadable_vector_fails_clearly(tmp_path: Path) -> None:
                     "count": [1.0],
                 }
             ),
-            "non-finite population",
+            "population total that is not a real number",
         ),
         (
             pd.DataFrame(
@@ -905,7 +907,7 @@ def test_geodesic_area_rejects_a_half_earth_polygon() -> None:
 def test_geodesic_area_rejects_nonpositive_area() -> None:
     geometry = Polygon([(0, 0), (1, 0), (2, 0), (0, 0)])
 
-    with pytest.raises(ValueError, match="non-positive geodesic area"):
+    with pytest.raises(ValueError, match="area of zero or less"):
         _geodesic_area(geometry)
 
 
@@ -913,7 +915,7 @@ def test_geodesic_area_rejects_nonpositive_area() -> None:
     ("geometry", "message"),
     [
         (GeometryCollection(), "no area"),
-        (GeometryCollection([LineString([(0, 0), (1, 1)])]), "no polygonal area"),
+        (GeometryCollection([LineString([(0, 0), (1, 1)])]), "no polygon area"),
     ],
 )
 def test_geodesic_area_rejects_no_polygonal_area(geometry, message) -> None:
@@ -965,7 +967,7 @@ def test_geodesic_area_densification_counts_added_vertices_with_duplicate_edges(
         lambda *_args, **_kwargs: pytest.fail("segmentize must not run"),
     )
 
-    with pytest.raises(ValueError, match=r"would add 32 vertices"):
+    with pytest.raises(ValueError, match=r"would add 32 points"):
         _densify_geographic_geometry(geometry)
 
 
@@ -1007,7 +1009,7 @@ def test_geodesic_area_densification_rejects_excess_added_vertices_before_segmen
 
     with pytest.raises(
         ValueError,
-        match=r"would add 2 vertices, exceeding the allowed budget of 1",
+        match=r"would add 2 points. The most allowed is 1",
     ):
         _densify_geographic_geometry(geometry)
 
@@ -1024,7 +1026,7 @@ def test_geodesic_area_densification_shares_budget_across_multipolygon(
         lambda *_args, **_kwargs: pytest.fail("segmentize must not run"),
     )
 
-    with pytest.raises(ValueError, match=r"would add 4 vertices"):
+    with pytest.raises(ValueError, match=r"would add 4 points"):
         _densify_geographic_geometry(geometry)
 
 
@@ -1040,7 +1042,7 @@ def test_geodesic_area_densification_counts_holes_in_shared_budget(monkeypatch) 
         lambda *_args, **_kwargs: pytest.fail("segmentize must not run"),
     )
 
-    with pytest.raises(ValueError, match=r"would add 12 vertices"):
+    with pytest.raises(ValueError, match=r"would add 12 points"):
         _densify_geographic_geometry(geometry)
 
 
@@ -1052,7 +1054,7 @@ def test_geodesic_area_densification_counts_holes_in_shared_budget(monkeypatch) 
     ],
 )
 def test_geodesic_area_densification_rejects_invalid_ring(ring) -> None:
-    with pytest.raises(ValueError, match=r"empty|non-finite"):
+    with pytest.raises(ValueError, match=r"empty|not real numbers"):
         _densified_ring_vertex_count(ring)
 
 
@@ -1065,5 +1067,5 @@ def test_geodesic_area_densification_rejects_nonpolygonal_segmentize_output(
         lambda *_args, **_kwargs: LineString([(0, 0), (0.1, 0.1)]),
     )
 
-    with pytest.raises(RuntimeError, match="did not produce polygonal"):
+    with pytest.raises(RuntimeError, match="did not produce a polygon shape"):
         _densify_geographic_geometry(box(0, 0, 0.1, 0.1))

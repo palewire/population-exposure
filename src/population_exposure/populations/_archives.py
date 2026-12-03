@@ -1,4 +1,4 @@
-"""Safe, limited extraction helpers for catalog source archives."""
+"""Tools for safely unpacking the ZIP files that population sources come in."""
 
 from __future__ import annotations
 
@@ -8,24 +8,25 @@ from pathlib import Path, PurePosixPath
 
 
 def _matches_requested_prefix(member: str, prefix: str) -> bool:
-    """Return whether one normalized member belongs to a requested prefix."""
+    """Return whether a file name inside the ZIP starts with a requested prefix."""
     return member == prefix or member.startswith((f"{prefix}.", f"{prefix}/"))
 
 
 def extract_members(
     archive: Path, destination: Path, prefixes: tuple[str, ...]
 ) -> None:
-    """Extract selected archive members while rejecting unsafe paths.
+    """Unpack only the chosen files from a ZIP file, and refuse unsafe paths.
 
     Args:
-        archive: ZIP archive containing source files.
-        destination: Directory receiving the extracted members.
-        prefixes: Member path prefixes to retain, without file extensions.
+        archive: The ZIP file that holds the source files.
+        destination: The folder to unpack the files into.
+        prefixes: The start of the names of the files to keep, without file
+            endings such as ``.tif``.
 
     Raises:
-        ValueError: If no requested members exist, or if any requested member
-            has an absolute path, climbs to a parent folder, or has a drive
-            prefix.
+        ValueError: If none of the requested files are in the ZIP file, or if a
+            requested file has a full path from the root, climbs up to a parent
+            folder, or has a drive letter in its path.
 
     Examples:
         >>> extract_members(
@@ -42,7 +43,9 @@ def extract_members(
             )
         ]
         if not members:
-            raise ValueError(f"Archive does not contain requested members: {archive}.")
+            raise ValueError(
+                f"The ZIP file does not contain requested members (files): {archive}."
+            )
         for member in members:
             member_path = PurePosixPath(member.replace("\\", "/"))
             if (
@@ -50,7 +53,7 @@ def extract_members(
                 or ".." in member_path.parts
                 or any(":" in part for part in member_path.parts)
             ):
-                raise ValueError(f"Archive member has an unsafe path: {member}.")
+                raise ValueError(f"A file in the ZIP has an unsafe path: {member}.")
             target = destination.joinpath(*member_path.parts)
             target.parent.mkdir(parents=True, exist_ok=True)
             with (

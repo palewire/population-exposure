@@ -69,7 +69,7 @@ def test_coordinate_systems_without_a_code_use_their_name() -> None:
                     unit_conversion_factor=float("nan"),
                 )
             ],
-            "positive finite angular unit conversion",
+            "unit conversion that is a real number above zero",
         ),
     ],
     ids=["missing-longitude-axis", "invalid-angular-unit"],
@@ -97,7 +97,9 @@ def test_geographic_wrap_check_rejects_unusable_axis_metadata(
 
 
 def test_tolerance_must_be_positive() -> None:
-    with pytest.raises(ValueError, match="tolerance must be finite and positive"):
+    with pytest.raises(
+        ValueError, match="tolerance must be a real number greater than zero"
+    ):
         transform_geometries(
             [box(0, 0, 1, 1)],
             source_crs="EPSG:4326",

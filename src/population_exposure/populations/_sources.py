@@ -1,4 +1,7 @@
-"""The small, explicit built-in population source catalog."""
+"""The built-in catalog of population sources.
+
+Each source is listed by hand, with the facts needed to download it and check it.
+"""
 
 from __future__ import annotations
 
@@ -21,7 +24,11 @@ Delivery = Literal["geotiff", "zip", "chambers", "manual"]
 
 @dataclass(frozen=True, slots=True)
 class SourceSpec:
-    """Public source facts plus the checks needed to acquire one file."""
+    """Facts about one population source, plus what is needed to get and check one file.
+
+    The facts are shown to users. The rest is used to download a file and to
+    check that it is the right one.
+    """
 
     source_id: str
     release: str
@@ -65,7 +72,15 @@ class SourceSpec:
     )
 
     def source_info(self) -> SourceInfo:
-        """Return the public source record."""
+        """Return the public facts about this source.
+
+        Returns:
+            A ``SourceInfo`` record.
+
+        Examples:
+            >>> WORLDPOP.source_info().source_id
+            'worldpop-global-1km'
+        """
         return SourceInfo(
             source_id=self.source_id,
             release=self.release,
@@ -87,7 +102,18 @@ class SourceSpec:
         )
 
     def selection_info(self, year: int) -> SelectionInfo:
-        """Return the public record for one explicit year."""
+        """Return the public facts about this source for one year.
+
+        Args:
+            year: The year to describe.
+
+        Returns:
+            A ``SelectionInfo`` record.
+
+        Examples:
+            >>> WORLDPOP.selection_info(2020).selection
+            'worldpop-global-1km:2020'
+        """
         doi = self.doi_by_year.get(year, self.doi)
         return SelectionInfo(
             selection=f"{self.source_id}:{year}",
@@ -117,7 +143,18 @@ class SourceSpec:
         )
 
     def archive_member(self, year: int) -> str | None:
-        """Return the expected GeoTIFF member name for an archive."""
+        """Return the name of the GeoTIFF expected inside the downloaded ZIP file.
+
+        Args:
+            year: The year being downloaded.
+
+        Returns:
+            The file name, or None if the source is not a ZIP file.
+
+        Examples:
+            >>> WORLDPOP.archive_member(2020) is None
+            True
+        """
         if self.archive_member_template is None:
             return None
         return self.archive_member_template.format(year=year)
@@ -126,13 +163,36 @@ class SourceSpec:
         self,
         year: int,
     ) -> tuple[float, float, float, float] | None:
-        """Return documented raster bounds for a selected year."""
+        """Return the raster edges the source documents for one year.
+
+        Args:
+            year: The year to look up.
+
+        Returns:
+            The left, bottom, right and top edges, or None if none are
+            documented.
+
+        Examples:
+            >>> GPW.expected_bounds_for(2020)
+            (-180.0, -90.0, 180.0, 90.0)
+        """
         if year in self.expected_bounds_by_year:
             return self.expected_bounds_by_year[year]
         return self.expected_bounds
 
     def expected_nodata_for(self, year: int) -> tuple[float, ...] | None:
-        """Return documented raster nodata values for a selected year."""
+        """Return the no-data values the source documents for one year.
+
+        Args:
+            year: The year to look up.
+
+        Returns:
+            The documented no-data values, or None if none are documented.
+
+        Examples:
+            >>> LANDSCAN.expected_nodata_for(2020) is None
+            True
+        """
         if year in self.expected_nodata_by_year:
             return self.expected_nodata_by_year[year]
         return self.expected_nodata

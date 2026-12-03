@@ -76,10 +76,10 @@ def tiny_source(**changes):
         (tiny_source(crs="EPSG:3857"), "requires CRS"),
         (tiny_source(expected_width=3), "requires width"),
         (tiny_source(expected_height=3), "requires height"),
-        (tiny_source(expected_resolution=(0.5, 1.0)), "requires pixel size"),
-        (tiny_source(expected_bounds=(1.0, 0.0, 3.0, 2.0)), "requires bounds"),
-        (tiny_source(expected_nodata=(-200.0,)), "requires nodata"),
-        (tiny_source(plausible_total=(20.0, 30.0)), "safety range"),
+        (tiny_source(expected_resolution=(0.5, 1.0)), "requires cell size"),
+        (tiny_source(expected_bounds=(1.0, 0.0, 3.0, 2.0)), "requires edges"),
+        (tiny_source(expected_nodata=(-200.0,)), "requires no-data value"),
+        (tiny_source(plausible_total=(20.0, 30.0)), "catalog documents as safe"),
     ],
 )
 def test_source_structure_mismatches_fail(
@@ -107,7 +107,7 @@ def test_rotated_source_grid_fails(tmp_path: Path) -> None:
         transform=Affine(1, 0.1, 0, 0, -1, 2),
     )
 
-    with pytest.raises(ValueError, match="north-up grid"):
+    with pytest.raises(ValueError, match="north at the top"):
         _raster.validate_catalog_raster(
             path,
             tiny_source(expected_bounds=None),
@@ -144,7 +144,7 @@ def test_optional_source_checks_can_be_unspecified(tmp_path: Path) -> None:
 def test_bad_geotiff_and_year_markers_fail_clearly(tmp_path: Path) -> None:
     corrupt = tmp_path / "population-2020.tif"
     corrupt.write_text("not a raster")
-    with pytest.raises(ValueError, match="not a readable GeoTIFF"):
+    with pytest.raises(ValueError, match="not a GeoTIFF that can be read"):
         _raster.validate_catalog_raster(
             corrupt,
             tiny_source(),
@@ -153,7 +153,7 @@ def test_bad_geotiff_and_year_markers_fail_clearly(tmp_path: Path) -> None:
         )
 
     wrong = write_raster(tmp_path / "population.tif", year=2019)
-    with pytest.raises(ValueError, match="not requested year"):
+    with pytest.raises(ValueError, match="not the year you asked for"):
         _raster.validate_catalog_raster(
             wrong,
             tiny_source(),
@@ -162,7 +162,7 @@ def test_bad_geotiff_and_year_markers_fail_clearly(tmp_path: Path) -> None:
         )
 
     unmarked = write_raster(tmp_path / "population.tif", year=None)
-    with pytest.raises(ValueError, match="must identify"):
+    with pytest.raises(ValueError, match="must show the year"):
         _raster.validate_catalog_raster(
             unmarked,
             tiny_source(),

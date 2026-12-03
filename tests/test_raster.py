@@ -179,8 +179,8 @@ def test_fully_outside_raster_raises_coverage_error(tmp_path: Path) -> None:
 
     message = str(caught.value)
     assert "entirely outside" in message
-    assert "Hazard bounds" in message
-    assert "population bounds" in message
+    assert "Hazard edges" in message
+    assert "Population edges" in message
 
 
 def test_hazard_over_only_nodata_is_not_reported_as_zero(tmp_path: Path) -> None:
@@ -272,7 +272,7 @@ def test_multiband_hazard_requires_explicit_band(tmp_path: Path) -> None:
         nodata=-32768,
     )
 
-    with pytest.raises(ValueError, match="multiple bands"):
+    with pytest.raises(ValueError, match="more than one band"):
         assign_population(hazard, population)
 
     result = assign_population(hazard, population, hazard_band=2)
@@ -326,7 +326,7 @@ def test_population_missing_crs_and_invalid_nodata_fail(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="population raster must define a CRS"):
         assign_population(hazard, missing_crs)
-    with pytest.raises(ValueError, match="nodata must be finite or NaN"):
+    with pytest.raises(ValueError, match="no-data value must be a real number or NaN"):
         assign_population(hazard, invalid_nodata)
 
 
@@ -337,16 +337,16 @@ def test_population_must_have_one_band(tmp_path: Path) -> None:
         np.ones((2, 2, 2)),
     )
 
-    with pytest.raises(ValueError, match="exactly one count band"):
+    with pytest.raises(ValueError, match="exactly one band of counts"):
         assign_population(hazard, population)
 
 
 @pytest.mark.parametrize(
     ("values", "message"),
     [
-        (np.array([[1.0, np.inf], [3.0, 4.0]]), "must be finite"),
-        (np.array([[1.0, -0.1], [3.0, 4.0]]), "must be non-negative"),
-        (np.full((2, 2), -9999.0), "at least one valid count cell"),
+        (np.array([[1.0, np.inf], [3.0, 4.0]]), "must be real numbers"),
+        (np.array([[1.0, -0.1], [3.0, 4.0]]), "cannot be negative"),
+        (np.full((2, 2), -9999.0), "at least one cell with a valid count"),
     ],
 )
 def test_invalid_population_cells_fail(
@@ -440,7 +440,7 @@ def test_missing_and_unsupported_paths_fail(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="does not exist"):
         assign_population(tmp_path / "missing.tif", population)
-    with pytest.raises(ValueError, match="supported extension"):
+    with pytest.raises(ValueError, match="must end in one of these"):
         assign_population(unsupported, population)
 
 
@@ -484,7 +484,7 @@ def test_bad_population_sources_fail(tmp_path: Path) -> None:
         assign_population(hazard, tmp_path / "missing.tif")
     with pytest.raises(ValueError, match="must be a GeoTIFF"):
         assign_population(hazard, unsupported)
-    with pytest.raises(TypeError, match="GeoTIFF path or open Rasterio"):
+    with pytest.raises(TypeError, match="catalog choice, or an open Rasterio"):
         assign_population(hazard, object())  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="could not be opened"):
         assign_population(corrupt, hazard)

@@ -1,9 +1,10 @@
-"""Coordinate-system checks and boundary transformation shared by hazard types.
+"""Coordinate system checks and shape conversion for all hazard types.
 
-Hazard and population inputs must use the same coordinate system by default.
-This module holds the one place where that rule is checked, where the error
-that explains it is written, and where geometry is transformed accurately when
-a caller explicitly opts in to automatic reprojection.
+A coordinate system (also called a CRS) is the map system that gives
+coordinates their meaning. By default, hazard and population data must use the
+same one. This module checks that rule, writes the error that explains it, and
+carefully converts shapes to another coordinate system when the caller allows
+it.
 """
 
 from __future__ import annotations
@@ -31,37 +32,37 @@ _CELL_FRACTION = 0.1
 
 _MANUAL_GUIDANCE: dict[HazardKind, str] = {
     "vector": (
-        "Transform the hazard yourself with "
-        'hazard.to_crs("{population}") before assignment'
+        "Convert the hazard yourself with "
+        'hazard.to_crs("{population}") before assigning population'
     ),
     "raster": (
-        "Warp one raster to the other's coordinate system yourself with "
-        "rasterio.warp.reproject or gdalwarp before assignment"
+        "Convert one raster to the other's coordinate system yourself with "
+        "rasterio.warp.reproject or gdalwarp before assigning population"
     ),
 }
 _AUTOMATIC_GUIDANCE: dict[HazardKind, str] = {
     "vector": (
-        "which adds enough points along every boundary to keep curves accurate "
-        "when the projection changes"
+        "which adds enough points along every boundary to keep curves smooth "
+        "when the map system changes"
     ),
     "raster": (
-        "which warps population onto the hazard grid with count-preserving sum "
-        "resampling and reports the resulting difference"
+        "which moves the population onto the hazard grid by adding up source "
+        "cells, so the total stays the same, and reports any small difference"
     ),
 }
 
 
 def as_crs(value: object, *, parameter: str) -> CRS:
-    """Return a comparable coordinate system for a hazard or population input.
+    """Turn an input into a coordinate system object that can be compared.
 
     Args:
-        value: A coordinate system from GeoPandas, Rasterio, PROJ, or any
-            string PROJ accepts, such as ``"EPSG:4326"``.
-        parameter: The input name used in the error message, such as
-            ``"hazard"``.
+        value: A coordinate system from GeoPandas, Rasterio or PROJ, or
+            any text that PROJ accepts, such as ``"EPSG:4326"``.
+        parameter: The name of the input, used in the error message, such
+            as ``"hazard"``.
 
     Returns:
-        pyproj.CRS: The same coordinate system in one comparable form.
+        pyproj.CRS: The same coordinate system, in a form that can be compared.
 
     Raises:
         ValueError: If the value is missing or cannot be read as a coordinate
@@ -86,23 +87,23 @@ def require_matching_crs(
     hazard_kind: HazardKind,
     allow_reprojection: bool,
 ) -> bool:
-    """Check the coordinate systems of a hazard and a population raster.
+    """Check that the hazard and population use the same coordinate system.
 
     Args:
-        hazard_crs: The hazard coordinate system.
-        population_crs: The population raster coordinate system.
-        hazard_kind: Either ``"vector"`` or ``"raster"``. It selects the manual
-            guidance included in the error message.
-        allow_reprojection: True when the caller explicitly asked for automatic
-            reprojection.
+        hazard_crs: The coordinate system of the hazard.
+        population_crs: The coordinate system of the population raster.
+        hazard_kind: Either ``"vector"`` or ``"raster"``. It picks which
+            do-it-yourself advice goes in the error message.
+        allow_reprojection: True when the caller asked for automatic
+            conversion (reprojection).
 
     Returns:
-        bool: True when the inputs must be reprojected, False when they already
-        share one coordinate system.
+        bool: True when the inputs must be converted (reprojected), False when
+        they already share one coordinate system.
 
     Raises:
         CrsMismatchError: If the coordinate systems differ and the caller did
-            not ask for automatic reprojection.
+            not ask for automatic conversion.
 
     Examples:
         >>> require_matching_crs(
@@ -124,31 +125,31 @@ def require_matching_crs(
     manual = _MANUAL_GUIDANCE[hazard_kind].format(population=population_name)
     automatic = _AUTOMATIC_GUIDANCE[hazard_kind]
     raise CrsMismatchError(
-        "hazard and population coordinate systems do not match: hazard uses "
-        f"{hazard_name} and population uses {population_name}. Matching "
-        "coordinate systems are required by default because reprojection moves "
-        "boundaries and can shift population into or out of the result. "
-        f"{manual}, or opt in to automatic reprojection with "
+        "The hazard and population coordinate systems do not match. The hazard "
+        f"uses {hazard_name} and the population uses {population_name}. By "
+        "default they must match, because converting moves boundaries a "
+        "little, and that can move population into or out of the result. "
+        f"{manual}. Or allow automatic conversion with "
         "pe.assign_population(hazard, population, allow_reprojection=True), "
         f"{automatic}."
     )
 
 
 def boundary_tolerance(population: DatasetReader) -> float:
-    """Return how far a transformed boundary may stray from the true curve.
+    """Return how far a converted boundary may stray from the true curve.
 
-    The allowance is a tenth of the shorter side of one population cell, so
-    accuracy is measured against the grid the population is read from rather
-    than a fixed number of points.
+    The allowance is one tenth of the shorter side of one population cell. This
+    ties the accuracy to the size of the population grid cells, instead of to a
+    fixed number of points.
 
     Args:
         population: An open population raster.
 
     Returns:
-        float: The allowed distance, in the population raster's own units.
+        float: The allowed distance, in the units the population raster uses.
 
     Raises:
-        ValueError: If the population raster cell size is not usable.
+        ValueError: If the population raster cell size cannot be used.
 
     Examples:
         >>> import rasterio
@@ -161,7 +162,9 @@ def boundary_tolerance(population: DatasetReader) -> float:
     row = math.hypot(transform.b, transform.e)
     smaller = min(column, row)
     if not math.isfinite(smaller) or smaller <= 0:  # pragma: no cover
-        raise ValueError("population raster must define a positive cell size.")
+        raise ValueError(
+            "The population raster must have a cell size greater than zero."
+        )
     return _CELL_FRACTION * smaller
 
 
@@ -172,33 +175,34 @@ def transform_geometries(
     target_crs: object,
     tolerance: float,
 ) -> list[BaseGeometry]:
-    """Transform polygons to another coordinate system without losing curves.
+    """Convert polygons to another coordinate system and keep their curves.
 
     A straight line in one coordinate system is usually a curve in another.
-    Transforming only the original corners would cut those curves off. This
-    function adds points along every boundary until the transformed edge sits
-    within ``tolerance`` of the true curve, then transforms the result.
+    Converting only the original corners would cut those curves off. This
+    function adds points along every boundary until the converted edge is
+    within ``tolerance`` of the true curve, then converts the result.
 
     Args:
-        geometries: ``Polygon`` or ``MultiPolygon`` geometry in the source
+        geometries: ``Polygon`` or ``MultiPolygon`` shapes in the source
             coordinate system.
-        source_crs: The coordinate system the geometry is written in.
-        target_crs: The coordinate system to transform into.
-        tolerance: The allowed distance between the transformed boundary and
-            the true curve, in target coordinate system units.
+        source_crs: The coordinate system the shapes are written in.
+        target_crs: The coordinate system to convert into.
+        tolerance: The allowed distance between the converted boundary and
+            the true curve, in the units of the target coordinate system.
 
     Returns:
-        list[shapely.geometry.base.BaseGeometry]: The transformed geometry, in
+        list[shapely.geometry.base.BaseGeometry]: The converted shapes, in
         the same order as the input.
 
     Raises:
-        ValueError: If ``tolerance`` is not a finite, positive number.
+        ValueError: If ``tolerance`` is not a real number greater than zero.
 
     Note:
-        Coordinate systems that cannot be read, boundaries that cannot be
-        represented in the target coordinate system, and boundaries that cross
-        the antimeridian and would otherwise wrap around the world are reported
-        by helper functions as ``CrsMismatchError``.
+        Helper functions raise ``CrsMismatchError`` when a coordinate system
+        cannot be read, when a boundary cannot be shown in the target coordinate
+        system, or when a boundary crosses the antimeridian and would wrap
+        around the world. The antimeridian is the line where longitude jumps
+        between 180 and -180.
 
     Examples:
         >>> from shapely.geometry import box
@@ -212,7 +216,7 @@ def transform_geometries(
         'Polygon'
     """
     if not math.isfinite(tolerance) or tolerance <= 0:
-        raise ValueError("tolerance must be finite and positive.")
+        raise ValueError("tolerance must be a real number greater than zero.")
     source = as_crs(source_crs, parameter="source")
     target = as_crs(target_crs, parameter="target")
     transformer = Transformer.from_crs(source, target, always_xy=True)
@@ -233,16 +237,17 @@ def reject_wrapped_geometries(
     *,
     hazard_crs: object,
 ) -> None:
-    """Reject polygon rings with an unsplit antimeridian edge.
+    """Reject polygon outlines that cross the antimeridian without being split.
 
     Args:
-        geometries: ``Polygon`` or ``MultiPolygon`` hazard geometry.
-        hazard_crs: The coordinate system of the hazard geometries.
+        geometries: ``Polygon`` or ``MultiPolygon`` hazard shapes.
+        hazard_crs: The coordinate system of the hazard shapes.
 
     Note:
-        A ``ValueError`` is raised, through a helper, if a geographic polygon
-        ring has neighboring longitudes more than half a turn apart, or if its
-        longitude unit is unavailable.
+        A helper raises ``ValueError`` if a polygon outline in longitude and
+        latitude has two neighboring points more than 180 degrees of longitude
+        apart (half a full circle), or if the unit of longitude is not
+        available.
 
     Examples:
         >>> from shapely.geometry import box
@@ -279,22 +284,24 @@ def split_wrapped_geometries(
     hazard_crs: object,
     target_longitude_bounds: tuple[float, float] | None,
 ) -> list[BaseGeometry]:
-    """Normalize wrapped polygon boundaries into one longitude domain.
+    """Split polygons that cross the antimeridian so each piece stays in one range of longitude.
 
     Args:
-        geometries: ``Polygon`` or ``MultiPolygon`` hazard geometry.
-        hazard_crs: Geographic coordinate system of the hazard geometries.
-        target_longitude_bounds: Left and right bounds of a population raster in
-            the same coordinate system, or None to use a longitude window
-            centered on zero.
+        geometries: ``Polygon`` or ``MultiPolygon`` hazard shapes.
+        hazard_crs: The longitude and latitude coordinate system of the hazard
+            shapes.
+        target_longitude_bounds: The left and right edges of the population
+            raster in the same coordinate system, or None to use a range of
+            longitude centered on zero.
 
     Returns:
-        list[shapely.geometry.base.BaseGeometry]: Assignment geometry in input
-        order. Geometry without a wrapped edge is returned unchanged.
+        list[shapely.geometry.base.BaseGeometry]: Shapes to use for the calculation, in
+        input order. A shape with no edge across the antimeridian is returned
+        unchanged.
 
     Raises:
-        ValueError: If the CRS is not geographic or normalization cannot
-            preserve valid polygonal area.
+        ValueError: If the coordinate system is not in longitude and latitude, or if
+            splitting cannot keep the same valid polygon area.
 
     Examples:
         >>> from shapely.geometry import Polygon
@@ -311,7 +318,7 @@ def split_wrapped_geometries(
     half_turn = _longitude_half_turn(crs, parameter="hazard")
     if half_turn is None:
         raise ValueError(
-            'antimeridian="split" requires vector hazards in a geographic CRS.'
+            'antimeridian="split" requires vector hazards in a geographic CRS (longitude and latitude).'
         )
     period = 2.0 * half_turn
     domain_center = _longitude_domain_center(
@@ -336,17 +343,17 @@ def _longitude_domain_center(
     *,
     half_turn: float,
 ) -> float:
-    """Return the center of the longitude window used for assignment.
+    """Return the center of the range of longitude used for the calculation.
 
     Args:
-        bounds: Population raster longitude bounds, or None.
-        half_turn: Half a turn in source coordinate units.
+        bounds: Longitude edges of the population raster, or None.
+        half_turn: Half a full circle, in the units of the source coordinates.
 
     Returns:
-        float: Center of a one-turn longitude window.
+        float: Center of a range of longitude one full circle wide.
 
     Raises:
-        ValueError: If explicit bounds are not finite and increasing.
+        ValueError: If the edges are not real numbers in increasing order.
 
     Examples:
         >>> _longitude_domain_center((-180.0, 180.0), half_turn=180.0)
@@ -356,10 +363,10 @@ def _longitude_domain_center(
         return 0.0
     left, right = bounds
     if not math.isfinite(left) or not math.isfinite(right) or right <= left:
-        raise ValueError("population raster longitude bounds must be finite.")
+        raise ValueError("The population raster longitude edges must be real numbers.")
     if right - left > 2.0 * half_turn * (1.0 + 1e-12):
         raise ValueError(
-            "population raster longitude span cannot exceed one full turn."
+            "The population raster cannot be wider than one full circle of longitude."
         )
     return 0.5 * (left + right)
 
@@ -371,19 +378,19 @@ def _split_wrapped_geometry(
     period: float,
     domain_center: float,
 ) -> BaseGeometry:
-    """Normalize one wrapped polygon or multipolygon.
+    """Split one polygon or multipolygon that crosses the antimeridian.
 
     Args:
-        geometry: Polygonal geometry in a geographic coordinate system.
-        half_turn: Half a turn in longitude coordinate units.
-        period: One full turn in longitude coordinate units.
-        domain_center: Center of the target longitude window.
+        geometry: A polygon shape in longitude and latitude.
+        half_turn: Half a full circle, in longitude units.
+        period: One full circle, in longitude units.
+        domain_center: Center of the target range of longitude.
 
     Returns:
-        shapely.geometry.base.BaseGeometry: Polygonal assignment geometry.
+        shapely.geometry.base.BaseGeometry: The polygon shape to use for the calculation.
 
     Raises:
-        ValueError: If normalization produces invalid or changed area.
+        ValueError: If splitting produces an invalid shape or changes the area.
 
     Examples:
         >>> from shapely.geometry import box
@@ -403,14 +410,16 @@ def _split_wrapped_geometry(
         else [geometry]
     )
     if any(polygon.is_empty for polygon in polygons):
-        raise ValueError("hazard vector contains empty polygon parts.")
+        raise ValueError("The hazard vector contains empty polygon parts.")
     unwrapped = [
         _unwrap_polygon(polygon, period=period)
         for polygon in polygons
         if isinstance(polygon, shapely.Polygon)
     ]
     if len(unwrapped) != len(polygons):  # pragma: no cover
-        raise ValueError("antimeridian normalization requires polygon geometry.")
+        raise ValueError(
+            "Splitting at the antimeridian only works with polygon shapes."
+        )
     source_area = math.fsum(polygon.area for polygon in unwrapped)
     parts = [
         part
@@ -429,8 +438,8 @@ def _split_wrapped_geometry(
         or not math.isclose(result.area, source_area, rel_tol=1e-10, abs_tol=1e-12)
     ):
         raise ValueError(
-            "antimeridian normalization could not preserve valid polygon area; "
-            "split or repair the geometry before assignment."
+            "Splitting at the antimeridian could not keep a valid polygon with the "
+            "same area. Split or repair the geometry before assigning population."
         )
     return result
 
@@ -440,14 +449,14 @@ def _geometry_has_wrapped_edge(
     *,
     half_turn: float,
 ) -> bool:
-    """Return whether any polygon ring jumps more than half a turn.
+    """Return whether any polygon outline jumps more than half a full circle.
 
     Args:
-        geometry: Polygon or multipolygon geometry.
-        half_turn: Half a turn in longitude coordinate units.
+        geometry: A polygon or multipolygon shape.
+        half_turn: Half a full circle, in longitude units.
 
     Returns:
-        bool: True when any neighboring longitude pair crosses the seam.
+        bool: True when any two neighboring points cross the antimeridian.
 
     Examples:
         >>> from shapely.geometry import box
@@ -473,17 +482,17 @@ def _unwrap_polygon(
     *,
     period: float,
 ) -> shapely.Polygon:
-    """Return a polygon whose neighboring longitudes take the shorter route.
+    """Return a polygon whose edges take the shorter way around the globe.
 
     Args:
-        polygon: Polygon with one or more wrapped rings.
-        period: One full turn in longitude coordinate units.
+        polygon: A polygon with one or more outlines that cross the antimeridian.
+        period: One full circle, in longitude units.
 
     Returns:
-        shapely.Polygon: Unwrapped polygon, including aligned holes.
+        shapely.Polygon: The fixed polygon, with its holes moved to match.
 
     Raises:
-        ValueError: If the unwrapped rings no longer form a valid polygon.
+        ValueError: If the fixed outlines no longer make a valid polygon.
 
     Examples:
         >>> from shapely.geometry import Polygon
@@ -504,21 +513,21 @@ def _unwrap_polygon(
     result = shapely.Polygon(shell, holes)
     if not result.is_valid:
         raise ValueError(
-            "antimeridian normalization could not preserve polygon rings; "
-            "split or repair the geometry before assignment."
+            "Splitting at the antimeridian could not keep the polygon outlines "
+            "valid. Split or repair the geometry before assigning population."
         )
     return result
 
 
 def _unwrap_ring(points: np.ndarray, *, period: float) -> np.ndarray:
-    """Return a ring with each longitude nearest to its predecessor.
+    """Return an outline where each point is moved to sit near the one before it.
 
     Args:
-        points: Closed ring coordinates.
-        period: One full turn in longitude coordinate units.
+        points: Coordinates of a closed outline.
+        period: One full circle, in longitude units.
 
     Returns:
-        numpy.ndarray: A copy of the coordinates with unwrapped longitudes.
+        numpy.ndarray: A copy of the coordinates with the longitudes fixed.
 
     Examples:
         >>> ring = np.array([[170.0, 0.0], [-170.0, 0.0], [170.0, 0.0]])
@@ -538,15 +547,15 @@ def _pieces_in_longitude_domain(
     period: float,
     domain_center: float,
 ) -> list[shapely.Polygon]:
-    """Split and shift a polygon into one longitude window.
+    """Cut a polygon into pieces and shift each piece into one range of longitude.
 
     Args:
-        polygon: Unwrapped polygon.
-        period: One full turn in longitude coordinate units.
-        domain_center: Center of the target longitude window.
+        polygon: A polygon that has already had its edges fixed.
+        period: One full circle, in longitude units.
+        domain_center: Center of the target range of longitude.
 
     Returns:
-        list[shapely.Polygon]: Polygon pieces shifted into the target window.
+        list[shapely.Polygon]: Polygon pieces shifted into the target range of longitude.
 
     Examples:
         >>> from shapely.geometry import box
@@ -573,13 +582,13 @@ def _pieces_in_longitude_domain(
 
 
 def _polygonal_parts(geometry: BaseGeometry) -> list[shapely.Polygon]:
-    """Return all positive-area polygon parts from a geometry.
+    """Return every part of a shape that is a polygon with an area above zero.
 
     Args:
-        geometry: Geometry produced by clipping a polygon.
+        geometry: A shape produced by cutting a polygon.
 
     Returns:
-        list[shapely.Polygon]: Polygon components, excluding lines and points.
+        list[shapely.Polygon]: The polygon parts. Lines and points are left out.
 
     Examples:
         >>> from shapely.geometry import box
@@ -598,19 +607,19 @@ def _polygonal_parts(geometry: BaseGeometry) -> list[shapely.Polygon]:
 
 
 def _longitude_half_turn(crs: CRS, *, parameter: str) -> float | None:
-    """Return half a turn in a geographic CRS's longitude unit.
+    """Return half a full circle in the longitude unit of a coordinate system.
 
     Args:
-        crs: The parsed coordinate system.
-        parameter: Input name used in error messages.
+        crs: The coordinate system.
+        parameter: Name of the input, used in error messages.
 
     Returns:
-        float | None: Half a turn in longitude coordinate units, or None for a
-            non-geographic coordinate system.
+        float | None: Half a full circle in longitude units (180 for degrees), or None if
+            the coordinate system is not in longitude and latitude.
 
     Raises:
-        ValueError: If a geographic CRS does not identify one usable longitude
-            axis and angular unit.
+        ValueError: If a longitude and latitude coordinate system does not have exactly
+            one usable longitude axis and angle unit.
 
     Examples:
         >>> _longitude_half_turn(CRS.from_epsg(4326), parameter="hazard")
@@ -628,8 +637,8 @@ def _longitude_half_turn(crs: CRS, *, parameter: str) -> float | None:
     ]
     if len(longitude_axes) != 1:
         raise ValueError(
-            f"{parameter} geographic CRS must define exactly one east-west "
-            "longitude axis so antimeridian crossings can be checked."
+            f"The {parameter} geographic CRS must have exactly one east-west "
+            "longitude axis, so that antimeridian crossings can be checked."
         )
     radians_per_unit = longitude_axes[0].unit_conversion_factor
     if (
@@ -638,14 +647,15 @@ def _longitude_half_turn(crs: CRS, *, parameter: str) -> float | None:
         or radians_per_unit <= 0
     ):
         raise ValueError(
-            f"{parameter} geographic CRS longitude axis must define a positive "
-            "finite angular unit conversion so antimeridian crossings can be checked."
+            f"The {parameter} geographic CRS longitude axis must give a unit "
+            "conversion that is a real number above zero, so that antimeridian "
+            "crossings can be checked."
         )
     half_turn = math.pi / radians_per_unit
     if not math.isfinite(half_turn) or half_turn <= 0:  # pragma: no cover
         raise ValueError(
-            f"{parameter} geographic CRS longitude angular unit does not produce "
-            "a usable half-turn value."
+            f"The {parameter} geographic CRS longitude unit does not give a usable "
+            "value for half a full circle."
         )
     return half_turn
 
@@ -657,8 +667,8 @@ def _crs_name(crs: CRS) -> str:
         crs: The coordinate system to name.
 
     Returns:
-        str: An authority code such as ``"EPSG:4326"`` when one is known,
-        otherwise the coordinate system's own name.
+        str: A standard code such as ``"EPSG:4326"`` when one is known,
+        otherwise the name of the coordinate system.
 
     Examples:
         >>> _crs_name(CRS.from_user_input("EPSG:3857"))
@@ -677,20 +687,20 @@ def _transform_geometry(
     tolerance: float,
     half_turn: float | None,
 ) -> BaseGeometry:
-    """Transform one polygon or multipolygon.
+    """Convert one polygon or multipolygon to the new coordinate system.
 
     Args:
-        geometry: The ``Polygon`` or ``MultiPolygon`` to transform.
-        transformer: The prepared PROJ transformer.
-        tolerance: The allowed distance from the true curve, in target units.
-        half_turn: Half a turn in target longitude units, or None when the
-            target coordinate system is non-geographic.
+        geometry: The ``Polygon`` or ``MultiPolygon`` to convert.
+        transformer: The ready-to-use PROJ converter.
+        tolerance: The allowed distance from the true curve, in the units of the target.
+        half_turn: Half a full circle in the longitude units of the target, or None
+            when the target is not in longitude and latitude.
 
     Returns:
-        shapely.geometry.base.BaseGeometry: The transformed geometry.
+        shapely.geometry.base.BaseGeometry: The converted shape.
 
     Raises:
-        CrsMismatchError: If the geometry cannot be transformed accurately.
+        CrsMismatchError: If the shape cannot be converted accurately.
 
     Examples:
         >>> from pyproj import Transformer
@@ -724,7 +734,7 @@ def _transform_geometry(
             half_turn=half_turn,
         )
     raise CrsMismatchError(  # pragma: no cover
-        "Only Polygon and MultiPolygon geometry can be reprojected; got "
+        "Only Polygon and MultiPolygon shapes can be reprojected. Got "
         f"{geometry.geom_type}."
     )
 
@@ -736,21 +746,21 @@ def _transform_polygon(
     tolerance: float,
     half_turn: float | None,
 ) -> shapely.Polygon:
-    """Transform a polygon's outer boundary and every hole it contains.
+    """Convert the outer boundary of a polygon and every hole in it.
 
     Args:
-        polygon: The polygon to transform.
-        transformer: The prepared PROJ transformer.
-        tolerance: The allowed distance from the true curve, in target units.
-        half_turn: Half a turn in target longitude units, or None when the
-            target coordinate system is non-geographic.
+        polygon: The polygon to convert.
+        transformer: The ready-to-use PROJ converter.
+        tolerance: The allowed distance from the true curve, in the units of the target.
+        half_turn: Half a full circle in the longitude units of the target, or None
+            when the target is not in longitude and latitude.
 
     Returns:
-        shapely.Polygon: The transformed polygon, holes included.
+        shapely.Polygon: The converted polygon, with its holes.
 
     Note:
-        A boundary that cannot be transformed accurately is reported by the
-        ring helper as ``CrsMismatchError``.
+        If a boundary cannot be converted accurately, the outline helper
+        raises ``CrsMismatchError``.
 
     Examples:
         >>> from pyproj import Transformer
@@ -789,27 +799,27 @@ def _transform_ring(
     tolerance: float,
     half_turn: float | None,
 ) -> np.ndarray:
-    """Transform one closed ring, adding points where the boundary curves.
+    """Convert one closed outline, adding points where the boundary curves.
 
-    Each pass transforms the middle of every remaining segment and compares it
-    with the middle of the transformed segment. Where the two are further apart
-    than ``tolerance``, the transformed middle is kept and the segment is split
-    again. Straight-through transforms finish on the first pass.
+    Each pass converts the middle point of every segment, and compares it with
+    the middle of the converted segment. Where the two are farther apart than
+    ``tolerance``, the converted middle point is kept and the segment is split
+    again. If the shape stays straight, the work ends after the first pass.
 
     Args:
-        source_points: An ``(n, 2)`` array of ring coordinates. The first and
+        source_points: An ``(n, 2)`` array of outline coordinates. The first and
             last points are the same.
-        transformer: The prepared PROJ transformer.
-        tolerance: The allowed distance from the true curve, in target units.
-        half_turn: Half a turn in target longitude units, or None when the
-            target coordinate system is non-geographic.
+        transformer: The ready-to-use PROJ converter.
+        tolerance: The allowed distance from the true curve, in the units of the target.
+        half_turn: Half a full circle in the longitude units of the target, or None
+            when the target is not in longitude and latitude.
 
     Returns:
-        numpy.ndarray: An ``(m, 2)`` array of transformed ring coordinates,
+        numpy.ndarray: An ``(m, 2)`` array of converted outline coordinates,
         where ``m`` is at least ``n``.
 
     Raises:
-        CrsMismatchError: If the ring cannot be represented within
+        CrsMismatchError: If the outline cannot be drawn within
             ``tolerance``, or if it wraps around the antimeridian.
 
     Examples:
@@ -843,9 +853,9 @@ def _transform_ring(
             error_type=CrsMismatchError,
         )
         raise CrsMismatchError(
-            "hazard boundary could not be transformed accurately enough for "
-            "the population grid. Transform the hazard yourself, or simplify "
-            "geometry that touches the edge of a projection."
+            "The hazard boundary could not be converted accurately enough for "
+            "the population grid. Convert the hazard yourself, or simplify "
+            "shapes that touch the edge of the map system."
         )
     _reject_wrapped(
         target_points,
@@ -856,18 +866,18 @@ def _transform_ring(
 
 
 def _transform_points(points: np.ndarray, transformer: Transformer) -> np.ndarray:
-    """Transform an array of coordinates and reject unusable results.
+    """Convert an array of coordinates and reject results that cannot be used.
 
     Args:
         points: An ``(n, 2)`` array of source coordinates.
-        transformer: The prepared PROJ transformer.
+        transformer: The ready-to-use PROJ converter.
 
     Returns:
-        numpy.ndarray: An ``(n, 2)`` array of transformed coordinates.
+        numpy.ndarray: An ``(n, 2)`` array of converted coordinates.
 
     Raises:
-        CrsMismatchError: If any point falls outside the target coordinate
-            system's usable area.
+        CrsMismatchError: If any point falls outside the area the target coordinate
+            system can show.
 
     Examples:
         >>> from pyproj import Transformer
@@ -884,9 +894,9 @@ def _transform_points(points: np.ndarray, transformer: Transformer) -> np.ndarra
     )
     if not np.isfinite(transformed).all():
         raise CrsMismatchError(
-            "hazard geometry reaches outside the area the population "
+            "The hazard geometry reaches outside the area the population "
             "coordinate system can represent. Clip the hazard to that area, or "
-            "transform it yourself."
+            "convert it yourself."
         )
     return transformed
 
@@ -900,15 +910,15 @@ def _reject_wrapped(
     """Reject a boundary that jumps across the antimeridian.
 
     Args:
-        points: An ``(n, 2)`` array of transformed ring coordinates.
-        half_turn: Half a turn in longitude coordinate units, or None when the
-            coordinates are non-geographic.
-        error_type: ValueError subclass to raise for a wrapped boundary.
+        points: An ``(n, 2)`` array of converted outline coordinates.
+        half_turn: Half a full circle in longitude units, or None when the
+            coordinates are not in longitude and latitude.
+        error_type: The ``ValueError`` type to raise for a boundary that wraps.
 
     Note:
-        If two neighboring points are more than half a turn apart, the
-        boundary wrapped around the world instead of crossing the
-        antimeridian, and an error of type ``error_type`` is raised.
+        If two neighboring points are more than half a full circle apart, the
+        boundary wraps the long way around the world instead of crossing the
+        antimeridian. An error of type ``error_type`` is raised.
 
     Examples:
         >>> _reject_wrapped(
@@ -922,8 +932,8 @@ def _reject_wrapped(
     steps = np.abs(np.diff(points[:, 0]))
     if (steps > math.nextafter(half_turn, math.inf)).any():
         raise error_type(
-            "hazard geometry has an unsplit boundary edge crossing the "
-            "antimeridian, so it would wrap the long way around the world. "
-            "Split the geometry at the antimeridian before assignment, or pass "
-            'antimeridian="split" to use the shorter route temporarily.'
+            "The hazard geometry has an edge that crosses the antimeridian "
+            "without being split, so it would wrap the long way around the world. "
+            "Split the geometry at the antimeridian before assigning population, "
+            'or pass antimeridian="split" to take the shorter way for the calculation only.'
         )

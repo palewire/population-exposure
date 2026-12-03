@@ -1,4 +1,4 @@
-"""Platform cache layout and adjacent JSON receipts."""
+"""Where downloaded rasters are stored on disk, and the JSON receipts saved beside them."""
 
 from __future__ import annotations
 
@@ -27,7 +27,15 @@ _FALSY = frozenset({"0", "false", "no", "off", ""})
 
 @dataclass(frozen=True, slots=True)
 class CacheEntry:
-    """All paths used to install one selected annual raster."""
+    """All the file paths used to store one downloaded yearly raster.
+
+    Attributes:
+        directory: The folder for this year.
+        raster: The raster file.
+        receipt: The JSON receipt saved beside the raster.
+        partial: A temporary file used while a download is in progress.
+        lock: A file that stops two downloads from using the folder at once.
+    """
 
     directory: Path
     raster: Path
@@ -37,7 +45,18 @@ class CacheEntry:
 
 
 def cache_root(override: str | os.PathLike[str] | None) -> Path:
-    """Return an explicit, environment, or platform-appropriate cache root."""
+    """Return the folder where downloads are stored.
+
+    The folder is the one passed in, or else the one named by the
+    ``POPULATION_EXPOSURE_CACHE_DIR`` environment variable, or else the standard
+    cache folder for your computer.
+
+    Args:
+        override: A folder chosen by the caller, or None.
+
+    Returns:
+        The cache folder.
+    """
     if override is not None:
         return Path(override).expanduser()
     configured = os.environ.get(CACHE_ENV)
@@ -47,7 +66,16 @@ def cache_root(override: str | os.PathLike[str] | None) -> Path:
 
 
 def cache_entry(root: Path, source: SourceSpec, year: int) -> CacheEntry:
-    """Return the grouped source/release/year cache paths."""
+    """Return the file paths for one source, release and year.
+
+    Args:
+        root: The cache folder.
+        source: The population source.
+        year: The reference year.
+
+    Returns:
+        The paths, grouped by source, release and year.
+    """
     directory = source_cache_directory(root, source) / str(year)
     raster = directory / source.filename_template.format(year=year)
     return CacheEntry(
@@ -60,24 +88,32 @@ def cache_entry(root: Path, source: SourceSpec, year: int) -> CacheEntry:
 
 
 def source_cache_directory(root: Path, source: SourceSpec) -> Path:
-    """Return the directory shared by every year of one source release."""
+    """Return the folder shared by every year of one release of a source.
+
+    Args:
+        root: The cache folder.
+        source: The population source.
+
+    Returns:
+        The folder path.
+    """
     release = re.sub(r"[^a-z0-9]+", "-", source.release.lower()).strip("-")
     return root / source.source_id / release
 
 
 def offline_enabled(value: bool | None) -> bool:
-    """Resolve an explicit flag or strict environment setting.
+    """Decide whether offline mode is on.
 
     Args:
-        value: True or False to force the setting, or None to read the
+        value: True or False to set it directly, or None to read the
             ``POPULATION_EXPOSURE_OFFLINE`` environment variable.
 
     Returns:
         True if offline mode is on, otherwise False.
 
     Raises:
-        TypeError: If ``value`` is neither a boolean nor None.
-        ValueError: If the environment variable holds an unrecognized word.
+        TypeError: If ``value`` is not True, False or None.
+        ValueError: If the environment variable has a value that is not recognized.
 
     Examples:
         >>> offline_enabled(True)
@@ -87,7 +123,7 @@ def offline_enabled(value: bool | None) -> bool:
     """
     if value is not None:
         if not isinstance(value, bool):
-            raise TypeError("offline must be a boolean or None.")
+            raise TypeError("offline must be True, False or None.")
         return value
     configured = os.environ.get(OFFLINE_ENV, "").strip().lower()
     if configured in _TRUTHY:
@@ -105,17 +141,17 @@ def verified_receipt(
     *,
     selection: str | None,
 ) -> dict[str, object] | None:
-    """Return receipt data only when it still identifies unchanged local bytes.
+    """Return receipt data only if the local file is still the one the receipt describes.
 
     Args:
-        raster: Path to the cached raster file.
-        receipt_path: Path to the JSON receipt stored beside the raster.
-        selection: Selection string the receipt must match, or None to accept
+        raster: Path to the downloaded raster file.
+        receipt_path: Path to the JSON receipt saved beside the raster.
+        selection: The selection text the receipt must match, or None to accept
             any selection.
 
     Returns:
-        The receipt contents if the raster and receipt both exist and still
-        agree, otherwise None.
+        The receipt contents if the raster and the receipt both exist and still
+        agree. Otherwise None.
 
     Examples:
         >>> verified_receipt(
@@ -164,20 +200,20 @@ def write_receipt(
     processing_note: str,
     source_file_sha256: str | None = None,
 ) -> dict[str, object]:
-    """Write one standards-compliant receipt beside a validated raster.
+    """Write a JSON receipt beside a raster that has already been checked.
 
     Args:
-        raster: Path to the validated raster the receipt describes.
+        raster: Path to the checked raster that the receipt describes.
         receipt_path: Where to write the JSON receipt.
-        info: Catalog facts about the selection.
-        sha256: SHA-256 digest of the raster file.
-        observed: Facts read directly from the raster.
-        processing_note: Plain-language note on how the file was obtained.
-        source_file_sha256: Digest of the larger source file the raster was
-            derived from, if any.
+        info: Facts about the selection from the catalog.
+        sha256: SHA-256 fingerprint of the raster file.
+        observed: Facts read straight from the raster.
+        processing_note: A plain note on how the file was obtained.
+        source_file_sha256: Fingerprint of the larger source file the raster was
+            made from, if any.
 
     Returns:
-        The receipt data exactly as it was written to disk.
+        The receipt data, exactly as written to disk.
 
     Raises:
         TypeError: If the receipt data cannot be turned into a dictionary.
@@ -235,13 +271,13 @@ def write_receipt(
 
 
 def assignment_metadata(receipt: Mapping[str, object]) -> dict[str, object]:
-    """Return receipt facts intended for assignment result attrs.
+    """Return the receipt facts that go into the ``attrs`` of an assignment result.
 
     Args:
-        receipt: Full receipt data.
+        receipt: The full receipt data.
 
     Returns:
-        A new dictionary holding only the receipt keys meant for results.
+        A new dictionary with only the receipt entries meant for results.
 
     Examples:
         >>> assignment_metadata({"year": 2020, "local_size_bytes": 5})
@@ -266,15 +302,15 @@ def assignment_metadata(receipt: Mapping[str, object]) -> dict[str, object]:
 
 
 def _json_safe(value: object) -> object:
-    """Convert nested values to strict JSON-compatible values.
+    """Change nested values so they can be saved as strict JSON.
 
     Args:
-        value: Any value, possibly a dictionary, list, or tuple holding
+        value: Any value. It may be a dictionary, list or tuple holding
             numbers that JSON cannot store (NaN or infinity).
 
     Returns:
-        The same structure with non-finite numbers replaced by text, dictionary
-        keys turned into strings, and tuples turned into lists.
+        The same structure, with NaN and infinity replaced by text, dictionary
+        keys changed to text, and tuples changed to lists.
 
     Examples:
         >>> _json_safe({"a": float("nan"), "b": (1, float("inf"))})
