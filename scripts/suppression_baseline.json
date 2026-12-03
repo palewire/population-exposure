@@ -1,0 +1,53 @@
+{
+  "entries": [
+    {
+      "path": "scripts/regenerate_unosat_vector_golden.py",
+      "tool": "ruff",
+      "rule": "S310",
+      "reason": "- HTTPS required above.",
+      "count": 1
+    },
+    {
+      "path": "scripts/worktree_bootstrap.py",
+      "tool": "ruff",
+      "rule": "S603",
+      "reason": "Commands are never shell strings.",
+      "count": 2
+    },
+    {
+      "path": "src/population_exposure/populations/_api.py",
+      "tool": "ruff",
+      "rule": "S105",
+      "reason": "",
+      "count": 1
+    },
+    {
+      "path": "src/population_exposure/populations/_http.py",
+      "tool": "ruff",
+      "rule": "S310",
+      "reason": "",
+      "count": 3
+    },
+    {
+      "path": "tests/test_assignment.py",
+      "tool": "ty",
+      "rule": "arg-type",
+      "reason": "",
+      "count": 2
+    },
+    {
+      "path": "tests/test_populations.py",
+      "tool": "ty",
+      "rule": "arg-type",
+      "reason": "",
+      "count": 3
+    },
+    {
+      "path": "tests/test_raster.py",
+      "tool": "ty",
+      "rule": "arg-type",
+      "reason": "",
+      "count": 2
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
@@ -1399,6 +1399,7 @@ dependencies = [
 dev = [
     { name = "check-manifest" },
     { name = "check-wheel-contents" },
+    { name = "click" },
     { name = "deptry" },
     { name = "pre-commit" },
     { name = "pytest" },
@@ -1444,6 +1445,7 @@ requires-dist = [
 dev = [
     { name = "check-manifest" },
     { name = "check-wheel-contents" },
+    { name = "click" },
     { name = "deptry" },
     { name = "pre-commit" },
     { name = "pytest", specifier = ">=9.1.1" },

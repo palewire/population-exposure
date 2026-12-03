@@ -9,7 +9,7 @@ TEST_ARGS ?=
 RUN = $(if $(UV_PYTHON),UV_PYTHON=$(UV_PYTHON)) $(UV) run
 RUN_DOCS = $(RUN) --group docs
 
-.PHONY: all help bootstrap install install-all install-dev install-test install-docs check verify diff-check lint format-check format fix type-check dependency-check workflow-check manifest-check test test-serial minimum-dependency-check coverage build package-check package-verify docs docs-check linkcheck build-docs serve-docs hooks clean
+.PHONY: all help bootstrap install install-all install-dev install-test install-docs check verify diff-check lint format-check format fix type-check dependency-check workflow-check suppression-check manifest-check test test-serial minimum-dependency-check coverage build package-check package-verify docs docs-check linkcheck build-docs serve-docs hooks clean
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z0-9_-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -33,7 +33,7 @@ install-docs: ## Install dependencies for documentation
 
 all: verify ## Run the complete verification suite
 
-check: diff-check lint format-check type-check dependency-check workflow-check ## Run fast, non-mutating code checks
+check: diff-check lint format-check type-check dependency-check workflow-check suppression-check ## Run fast, non-mutating code checks
 
 verify: check coverage manifest-check build package-check docs-check ## Run all local CI checks
 
@@ -61,6 +61,9 @@ dependency-check: ## Check dependency declarations with Deptry
 
 workflow-check: ## Audit GitHub Actions workflows with Zizmor
 	$(RUN) zizmor .github/workflows
+
+suppression-check: ## Fail if lint or type-check suppressions grew past the baseline
+	$(RUN) python scripts/check_suppression_inventory.py
 
 manifest-check: ## Check source distribution contents
 	$(RUN) check-manifest

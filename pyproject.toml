@@ -46,6 +46,7 @@ Issues = "https://github.com/palewire/population-exposure/issues"
 [dependency-groups]
 dev = [
     "check-manifest",
+    "click",
     "check-wheel-contents",
     "deptry",
     "pre-commit",
@@ -196,6 +197,10 @@ omit = ["*/__pycache__/*"]
 
 [tool.deptry]
 known_first_party = ["population_exposure"]
+
+[tool.deptry.per_rule_ignores]
+# The scripts/ helpers run only in development, so a dev dependency is enough.
+DEP004 = ["click"]
 
 [tool.ty.environment]
 python-version = "3.11"

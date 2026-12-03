@@ -38,6 +38,25 @@ Immediately after opening every pull request, request a GitHub Copilot code
 review. Address every review comment in its thread, resolve each answered
 thread, and fix all CI failures before reporting completion.
 
+### Lint and type suppressions
+
+`make check` includes `make suppression-check`. It lists every `# noqa`,
+`# ty: ignore[...]` and `# type: ignore` comment in the Python files and
+compares the list with `scripts/suppression_baseline.json`. It fails when a
+suppression is new, or when the baseline lists one that is gone. It never
+writes the baseline.
+
+Never add a suppression just to make a check pass. Fix the code first. If a
+suppression is truly needed, name the rule and write the reason after it, for
+example `# noqa: S603 - fixed argument list`.
+
+To remove entries after cleaning up, run
+`uv run python scripts/check_suppression_inventory.py --write-baseline`.
+To approve a new suppression, first get a reviewer to agree. Then run
+`uv run python scripts/check_suppression_inventory.py --write-baseline --allow-growth`
+and commit the baseline in the same pull request, so the diff shows the new
+entry.
+
 ## Change Guidelines
 
 - Write Google-style docstrings for every function, including private ones.
