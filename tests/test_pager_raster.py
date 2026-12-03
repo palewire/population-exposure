@@ -204,7 +204,9 @@ def _write_raster(
         None.
 
     Examples:
-        >>> _write_raster(Path("example.tif"), np.ones((1, 1)), from_origin(0, 1, 1, 1))
+        >>> _write_raster(
+        ...     Path("example.tif"), np.ones((1, 1)), from_origin(0, 1, 1, 1)
+        ... )  # doctest: +SKIP
     """
     with rasterio.open(
         path,

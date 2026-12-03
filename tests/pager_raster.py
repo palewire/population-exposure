@@ -56,8 +56,8 @@ class PagerGrid:
         A validated immutable description of one PAGER grid.
 
     Examples:
-        >>> grid = parse_pager_grid(Path("grid.xml"))
-        >>> grid.mmi.shape
+        >>> grid = parse_pager_grid(Path("grid.xml"))  # doctest: +SKIP
+        >>> grid.mmi.shape  # doctest: +SKIP
         (547, 671)
     """
 
@@ -82,8 +82,8 @@ def parse_pager_grid(path: Path) -> PagerGrid:
             not the expected PAGER representation.
 
     Examples:
-        >>> grid = parse_pager_grid(Path("grid.xml"))
-        >>> grid.transform.a == 1 / 60
+        >>> grid = parse_pager_grid(Path("grid.xml"))  # doctest: +SKIP
+        >>> grid.transform.a == 1 / 60  # doctest: +SKIP
         True
     """
     root = ElementTree.parse(path).getroot()
@@ -173,7 +173,7 @@ def write_pager_geotiff(xml_path: Path, output_path: Path) -> Path:
         ValueError: If the source XML is invalid or the output is a directory.
 
     Examples:
-        >>> write_pager_geotiff(Path("grid.xml"), Path("mmi.tif"))
+        >>> write_pager_geotiff(Path("grid.xml"), Path("mmi.tif"))  # doctest: +SKIP
         PosixPath('mmi.tif')
     """
     if output_path.is_dir():
@@ -228,7 +228,7 @@ def aggregate_pager_exposure(
 
     Examples:
         >>> # ``assignment`` is produced by ``assign_population``.
-        >>> len(aggregate_pager_exposure(assignment))
+        >>> len(aggregate_pager_exposure(assignment))  # doctest: +SKIP
         10
     """
     totals = np.zeros(10, dtype=np.float64)

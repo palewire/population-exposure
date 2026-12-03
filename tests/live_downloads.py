@@ -126,8 +126,8 @@ def compare_gpw_fine_to_coarse(
 
     Examples:
         >>> # Compare two aligned Rasterio readers.
-        >>> parity = compare_gpw_fine_to_coarse(fine, coarse)
-        >>> parity.maximum_tolerance_normalized_difference <= 1
+        >>> parity = compare_gpw_fine_to_coarse(fine, coarse)  # doctest: +SKIP
+        >>> parity.maximum_tolerance_normalized_difference <= 1  # doctest: +SKIP
         True
     """
     rows_per_cell, columns_per_cell = _aligned_aggregation_shape(fine, coarse)

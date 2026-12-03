@@ -22,12 +22,15 @@ def extract_members(
         destination: Directory receiving the extracted members.
         prefixes: Member path prefixes to retain, without file extensions.
 
-    Returns:
-        None. Raises ValueError if no requested members exist or any requested
-        path is absolute, has parent traversal, or has a drive prefix.
+    Raises:
+        ValueError: If no requested members exist, or if any requested member
+            has an absolute path, climbs to a parent folder, or has a drive
+            prefix.
 
     Examples:
-        >>> extract_members(Path("source.zip"), Path("extract"), ("layer",))
+        >>> extract_members(
+        ...     Path("source.zip"), Path("extract"), ("layer",)
+        ... )  # doctest: +SKIP
     """
     with zipfile.ZipFile(archive) as source:
         members = [

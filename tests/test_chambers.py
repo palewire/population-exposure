@@ -35,7 +35,7 @@ def _write_source(
         None. The source file is written to ``path``.
 
     Examples:
-        >>> _write_source(Path("source.nc"))
+        >>> _write_source(Path("source.nc"))  # doctest: +SKIP
     """
     with h5py.File(path, "w") as source:
         source.create_dataset(

@@ -78,7 +78,32 @@ def download(
     offline: bool | None = None,
     earthdata_token: str | None = None,
 ) -> Path:
-    """Return a structurally checked cached raster for one catalog selection."""
+    """Return a structurally checked cached raster for one catalog selection.
+
+    Args:
+        selection: Exact ``source:year`` choice, such as
+            ``"worldpop-global-1km:2020"``.
+        cache_dir: Folder to keep downloads in, or None to use the default
+            cache location.
+        refresh: Whether to replace an existing cached file.
+        offline: True to forbid network use, False to allow it, or None to read
+            the ``POPULATION_EXPOSURE_OFFLINE`` environment variable.
+        earthdata_token: Earthdata token for sources that require one, or None
+            to read the ``EARTHDATA_TOKEN`` environment variable.
+
+    Returns:
+        Path to the cached GeoTIFF.
+
+    Raises:
+        TypeError: If ``refresh`` is not a boolean.
+        ValueError: If the selection is invalid, a manual source has not been
+            registered, offline mode has no cached copy, another process holds
+            the lock too long, or the download fails its checks.
+
+    Examples:
+        >>> download("worldpop-global-1km:2020")  # doctest: +SKIP
+        PosixPath('.../worldpop-global-1km/.../2020/....tif')
+    """
     if not isinstance(refresh, bool):
         raise TypeError("refresh must be a boolean.")
     source, year = parse_selection(selection)
@@ -146,7 +171,29 @@ def register(
     *,
     cache_dir: str | PathLike[str] | None = None,
 ) -> Path:
-    """Copy, validate, and receipt a caller-owned annual population GeoTIFF."""
+    """Copy, validate, and receipt a caller-owned annual population GeoTIFF.
+
+    Args:
+        selection: Exact ``source:year`` choice the file belongs to.
+        path: Path to the GeoTIFF you downloaded yourself.
+        cache_dir: Folder to keep the registered copy in, or None to use the
+            default cache location.
+
+    Returns:
+        Path to the registered copy in the cache.
+
+    Raises:
+        OSError: If copying the file fails. The partly copied file is removed
+            first.
+        ValueError: If the file is missing, too large, or fails the year, grid,
+            or population checks, or if another process holds the lock too long.
+
+    Examples:
+        >>> register(
+        ...     "landscan-global:2022", "landscan-global-2022.tif"
+        ... )  # doctest: +SKIP
+        PosixPath('.../2022/....tif')
+    """
     source, year = parse_selection(selection)
     selected = source.selection_info(year)
     original = Path(path).expanduser()
@@ -224,7 +271,25 @@ def register(
 
 
 def resolve_for_assignment(population: RasterSource) -> ResolvedPopulation:
-    """Resolve exact catalog strings while preserving paths and open readers."""
+    """Resolve exact catalog strings while preserving paths and open readers.
+
+    Args:
+        population: A catalog selection string, a file path, or an open Rasterio
+            reader.
+
+    Returns:
+        The raster to use plus any trusted catalog facts found in a receipt.
+
+    Raises:
+        TypeError: If ``population`` is not a path, string, or open reader.
+        ValueError: If a path does not point to a file. Catalog selections are
+            downloaded through ``download``, which raises it for bad
+            selections or failed downloads.
+
+    Examples:
+        >>> resolve_for_assignment("population.tif")  # doctest: +SKIP
+        ResolvedPopulation(source=PosixPath('population.tif'), metadata=mappingproxy({}))
+    """
     if isinstance(population, DatasetReader):
         return ResolvedPopulation(population, MappingProxyType({}))
     if isinstance(population, os.PathLike):
@@ -256,7 +321,21 @@ def metadata_for_reader(
     *,
     total: float,
 ) -> Mapping[str, object]:
-    """Return catalog receipt facts or observed facts for a custom source."""
+    """Return catalog receipt facts or observed facts for a custom source.
+
+    Args:
+        resolved: Result of ``resolve_for_assignment``.
+        reader: Open raster reader.
+        total: Population total already measured from the raster.
+
+    Returns:
+        Receipt facts for catalog files, or facts observed from the raster for a
+        caller-supplied file.
+
+    Examples:
+        >>> metadata_for_reader(resolved, reader, total=1000.0)  # doctest: +SKIP
+        {'source_id': 'custom', ...}
+    """
     if resolved.metadata:
         return dict(resolved.metadata)
     observed = observed_raster_facts(reader, total=total)
@@ -286,7 +365,30 @@ def _download_raster(
     *,
     earthdata_token: str | None,
 ) -> Path:
-    """Download a direct GeoTIFF or one exact GeoTIFF from a publisher ZIP."""
+    """Download a direct GeoTIFF or one exact GeoTIFF from a publisher ZIP.
+
+    Args:
+        source: Catalog source being downloaded.
+        selected: Facts about the chosen source and year.
+        raster_path: Final location of the raster.
+        receipt_path: Final location of the receipt.
+        partial_path: Temporary location used while downloading.
+        earthdata_token: Earthdata token, or None.
+
+    Returns:
+        Path to the installed raster.
+
+    Raises:
+        BadZipFile: If a publisher archive is not a readable ZIP file.
+        OSError: If a file cannot be read or written.
+        ValueError: If the downloaded raster fails its checks. Helpers also
+            raise it for a failed download or a missing token.
+
+    Examples:
+        >>> _download_raster(
+        ...     source, selected, raster, receipt, partial, earthdata_token=None
+        ... )  # doctest: +SKIP
+    """
     headers = _authentication_headers(source, earthdata_token)
     if source.delivery == "geotiff":
         result = download_file(
@@ -374,7 +476,41 @@ def _download_chambers(
     offline: bool,
     earthdata_token: str | None,
 ) -> Path:
-    """Reuse one verified multi-year source and derive one annual total."""
+    """Reuse one verified multi-year source and derive one annual total.
+
+    Args:
+        source: Catalog source being derived.
+        selected: Facts about the chosen source and year.
+        raster_path: Final location of the annual raster.
+        receipt_path: Final location of the receipt.
+        partial_path: Temporary location used while deriving.
+        root: Cache root folder.
+        refresh: Whether to download the shared source again.
+        offline: Whether network use is forbidden.
+        earthdata_token: Earthdata token, or None.
+
+    Returns:
+        Path to the installed annual raster.
+
+    Raises:
+        OSError: If a file cannot be read or written. The unfinished file is
+            removed first.
+        ValueError: If offline mode has no cached source, another process holds
+            the lock too long, or the derived raster fails its checks.
+
+    Examples:
+        >>> _download_chambers(
+        ...     source,
+        ...     selected,
+        ...     raster,
+        ...     receipt,
+        ...     partial,
+        ...     root=Path("cache"),
+        ...     refresh=False,
+        ...     offline=False,
+        ...     earthdata_token=None,
+        ... )  # doctest: +SKIP
+    """
     shared = source_cache_directory(root, source) / "source"
     source_path = shared / _CHAMBERS_FILENAME
     source_receipt_path = source_path.with_suffix(f"{source_path.suffix}.json")
@@ -465,7 +601,37 @@ def _install_with_receipt(
     processing_note: str,
     source_file_sha256: str | None = None,
 ) -> dict[str, object]:
-    """Install new bytes and roll back if their receipt cannot be persisted."""
+    """Install new bytes and roll back if their receipt cannot be persisted.
+
+    Args:
+        staged_path: Checked file waiting to be installed.
+        final_path: Where the file should end up.
+        receipt_path: Where the receipt should end up.
+        info: Facts about the chosen source and year.
+        sha256: SHA-256 digest of the file.
+        observed: Facts read directly from the raster.
+        processing_note: Plain-language note on how the file was obtained.
+        source_file_sha256: Digest of the larger source file the raster was
+            derived from, if any.
+
+    Returns:
+        The receipt data that was written.
+
+    Raises:
+        OSError: If a file cannot be moved or the receipt cannot be written.
+            Earlier files are put back first.
+
+    Examples:
+        >>> _install_with_receipt(
+        ...     partial,
+        ...     final,
+        ...     receipt,
+        ...     info=selected,
+        ...     sha256="0" * 64,
+        ...     observed={},
+        ...     processing_note="Example.",
+        ... )  # doctest: +SKIP
+    """
     file_backup = final_path.with_name(f"{final_path.name}.backup")
     receipt_backup = receipt_path.with_name(f"{receipt_path.name}.backup")
     _remove_if_file(file_backup)
@@ -507,7 +673,23 @@ def _authentication_headers(
     source: SourceSpec,
     earthdata_token: str | None,
 ) -> dict[str, str] | None:
-    """Return a transient authorization header only for the Earthdata source."""
+    """Return a transient authorization header only for the Earthdata source.
+
+    Args:
+        source: Catalog source being downloaded.
+        earthdata_token: Token passed by the caller, or None to read the
+            ``EARTHDATA_TOKEN`` environment variable.
+
+    Returns:
+        A header dictionary for Earthdata sources, otherwise None.
+
+    Raises:
+        ValueError: If the source needs a token and none was supplied.
+
+    Examples:
+        >>> _authentication_headers(source, "abc")  # doctest: +SKIP
+        {'Authorization': 'Bearer abc'}
+    """
     if source.acquisition != "earthdata":
         return None
     token = (
@@ -528,7 +710,22 @@ def _authentication_headers(
 
 
 def _extract_member(archive_path: Path, output_path: Path, expected: str) -> None:
-    """Copy one exact archive member without extracting arbitrary paths."""
+    """Copy one exact archive member without extracting arbitrary paths.
+
+    Args:
+        archive_path: ZIP archive to read.
+        output_path: Where to write the member's bytes.
+        expected: File name the one matching member must have.
+
+    Raises:
+        ValueError: If the archive does not hold exactly one matching file, or
+            the file is larger than the safety limit.
+
+    Examples:
+        >>> _extract_member(
+        ...     Path("a.zip"), Path("a.tif"), "population.tif"
+        ... )  # doctest: +SKIP
+    """
     with ZipFile(archive_path) as archive:
         matches = [
             member
@@ -550,7 +747,23 @@ def _extract_member(archive_path: Path, output_path: Path, expected: str) -> Non
 
 
 def _copy_bounded(source: Path, destination: Path, *, max_bytes: int) -> str:
-    """Copy a local file without mutating it and enforce a size limit."""
+    """Copy a local file without mutating it and enforce a size limit.
+
+    Args:
+        source: File to copy.
+        destination: Where to write the copy.
+        max_bytes: Largest allowed file size, in bytes.
+
+    Returns:
+        SHA-256 digest of the copied file.
+
+    Raises:
+        ValueError: If the file is larger than ``max_bytes``.
+
+    Examples:
+        >>> _copy_bounded(Path("a.tif"), Path("b.tif"), max_bytes=100)  # doctest: +SKIP
+        '...'
+    """
     if source.stat().st_size > max_bytes:
         raise ValueError(
             f"Population file exceeds the {max_bytes}-byte registration safety limit."
@@ -563,7 +776,19 @@ def _copy_bounded(source: Path, destination: Path, *, max_bytes: int) -> str:
 
 
 def _metadata_from_adjacent_receipt(path: Path) -> Mapping[str, object]:
-    """Load trusted catalog attrs only from a valid adjacent receipt."""
+    """Load trusted catalog attrs only from a valid adjacent receipt.
+
+    Args:
+        path: Path to a local raster whose receipt sits beside it.
+
+    Returns:
+        Read-only catalog facts from the receipt, or an empty mapping if there
+        is no valid receipt.
+
+    Examples:
+        >>> dict(_metadata_from_adjacent_receipt(Path("missing.tif")))
+        {}
+    """
     receipt_path = path.with_suffix(f"{path.suffix}.json")
     receipt = verified_receipt(path, receipt_path, selection=None)
     if receipt is None:

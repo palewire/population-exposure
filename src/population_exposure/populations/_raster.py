@@ -25,7 +25,28 @@ def validate_catalog_raster(
     *,
     require_year_marker: bool,
 ) -> dict[str, object]:
-    """Validate one catalog raster and return receipt-ready observed facts."""
+    """Validate one catalog raster and return receipt-ready observed facts.
+
+    Args:
+        path: Path to the GeoTIFF to check.
+        source: Catalog source the raster is supposed to come from.
+        year: Year the raster is supposed to describe.
+        require_year_marker: Whether the file must name the year in its tags or
+            its filename.
+
+    Returns:
+        Facts read directly from the raster, ready to store in a receipt.
+
+    Raises:
+        ValueError: If the file is not a readable GeoTIFF, or its total falls
+            outside the documented range. Helpers also raise it when the grid,
+            year, or population values do not match the source.
+
+    Examples:
+        >>> validate_catalog_raster(
+        ...     Path("pop-2020.tif"), source, 2020, require_year_marker=True
+        ... )  # doctest: +SKIP
+    """
     try:
         with rasterio.open(path) as dataset:
             total = validate_population_raster(dataset)
@@ -77,7 +98,20 @@ def _validate_source_structure(
     source: SourceSpec,
     year: int,
 ) -> None:
-    """Require the source's stable published grid properties."""
+    """Require the source's stable published grid properties.
+
+    Args:
+        dataset: Open raster to check.
+        source: Catalog source describing the expected grid.
+        year: Year used to look up year-specific bounds and nodata values.
+
+    Raises:
+        ValueError: If the projection, size, pixel size, orientation, bounds, or
+            nodata value differs from the published source.
+
+    Examples:
+        >>> _validate_source_structure(dataset, source, 2020)  # doctest: +SKIP
+    """
     expected_crs = rasterio.CRS.from_user_input(source.crs)
     if dataset.crs != expected_crs:
         observed = dataset.crs.to_string() if dataset.crs is not None else None
@@ -165,7 +199,22 @@ def _validate_registered_year(
     path: Path,
     year: int,
 ) -> None:
-    """Require a requested year in source metadata or the local filename."""
+    """Require a requested year in source metadata or the local filename.
+
+    Args:
+        dataset: Open raster whose tags may declare a year.
+        path: Local path whose filename may contain the year.
+        year: Year the raster must identify.
+
+    Raises:
+        ValueError: If the tags declare a different year, or if neither the tags
+            nor the filename mention the requested year.
+
+    Examples:
+        >>> _validate_registered_year(
+        ...     dataset, Path("pop-2020.tif"), 2020
+        ... )  # doctest: +SKIP
+    """
     tags = {
         str(key).lower(): str(value)
         for mapping in (dataset.tags(), dataset.tags(1))
