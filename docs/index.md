@@ -1,6 +1,6 @@
 # population-exposure
 
-Add population estimates to hazard tables, vector polygons, and raster cells.
+Add population counts to hazard tables, map shapes (polygons), and raster cells. A raster is a map made of a grid of square cells, each holding one number.
 
 ## Installation
 
@@ -12,12 +12,13 @@ Python 3.11 or newer is required.
 
 ## Population registry
 
-The built-in registry provides curated population-count source metadata. Select
-one with its exact `source-id:YYYY` identifier; `pe.populations.info()` reports
-its license, citation, caveats, and download details before anything is
-downloaded. Downloads and registered files are checked against the catalogued
-year, grid, and count structure; this is not an independent scientific review
-or source-authentication service.
+The built-in registry is a short, hand-picked list of population-count sources.
+Pick one with its exact `source-id:YYYY` name, such as `worldpop-global-1km:2020`.
+Before you download anything, `pe.populations.info()` shows the source's
+license, how to cite it, its known weak spots, and how big the download is. The
+package checks that each downloaded or registered file matches the year, grid,
+and counts the registry lists for it. That check is not a scientific review, and
+it does not prove the file really came from the publisher.
 
 | Source | Population, years, and grid | How counts are placed | Choose it for | Access and main limitation |
 | --- | --- | --- | --- | --- |
@@ -27,19 +28,22 @@ or source-authentication service.
 | [`chambers-hybrid`](https://doi.org/10.5281/zenodo.6011021) | **Residential** counts.<br>1950-2020, yearly.<br>0.25 degrees. | Histsoc (1950-1999), GPWv4 (2000-2020), and UN World Population Prospects demographic data. | Long annual history, especially climate work aligned to ERA5. | Automatic CC BY download; 4.1 GB shared source.<br>**Limitation:** pre-2000 0.5-degree data were upscaled; treat local outliers as best-effort, and do not assume consistency across the 2000 seam. |
 | [`landscan-global`](https://doi.org/10.48690/1532445) | **Ambient**, un-warned average 24-hour presence.<br>2000-2024, yearly.<br>30 arc-seconds (about 1 km). | Ambient counts estimate where people may be present, rather than home residence. | Disaster response and presence-style exposure. | Manual licensed acquisition; no redistribution.<br>**Limitation:** not residents or event-time occupancy; annual releases can change methods and inputs. |
 
-Choose first by population meaning, reference year, and the scale of the
-analysis, then by the source's coverage and detail at your place. A source's
-output grid is not its census precision or a measure of accuracy. For GHS-POP,
-choose an epoch that represents the baseline you intend to study; it estimates
-residents represented by that epoch, not people physically present during an
-event.
+Choose first by what the population numbers mean, the year they describe, and
+the scale of your analysis. Then look at how well the source covers your place
+and how much detail it has there. A source's grid size does not tell you how
+precise its census data is or how accurate it is. For GHS-POP, choose the
+five-year period that best matches the baseline you want to study. It estimates
+the residents counted for that period, not the people who were physically there
+during an event.
 
-The registry does not download LandScan or bypass its license terms. GPW needs
-an Earthdata token. WorldPop, GHSL, and Chambers download from their publishers,
-but their file sizes may still be substantial.
+The registry does not download LandScan, and it does not get around LandScan's
+license terms. GPW needs an Earthdata token (a login key from NASA's Earthdata
+service). WorldPop, GHSL, and Chambers download straight from their publishers,
+but the files can still be big.
 
-Download a selected raster once, then reuse the returned local path in later
-vector or raster assignments. Record the source and year with the result:
+Download a population raster once, then reuse the local file path it gives you
+in later map-shape or raster work. Always record the source and year with your
+result:
 
 ```python
 import population_exposure as pe
@@ -49,17 +53,18 @@ population = pe.populations.download(population_selection)
 print(f"Population source and year: {population_selection}")
 ```
 
-`pe.populations.download()` checks and caches the selected raster. By default,
-it uses the current user's operating-system cache, so structurally checked
-rasters are shared across that user's projects. Calling it again with the same
-selection reuses the checked cached file unless `refresh=True`; use `cache_dir=`
-or `POPULATION_EXPOSURE_CACHE_DIR` to select another cache root.
+`pe.populations.download()` checks the raster and saves a copy on your computer
+(a cache). By default it saves to your user account's cache folder, so every
+project you run can share the same checked files. If you call it again with the
+same selection, it reuses the saved file unless you pass `refresh=True`. To save
+somewhere else, use `cache_dir=` or set `POPULATION_EXPOSURE_CACHE_DIR`.
 
-LandScan requires a separate, manually acquired annual GeoTIFF. After accepting
-the ORNL terms and downloading the 2019 file, register it once to obtain the
-local path used below. Registration checks its declared year, grid, and count
-values; confirming that it is an ORNL LandScan release remains the registrant's
-responsibility:
+LandScan needs a separate yearly GeoTIFF that you get by hand. A GeoTIFF is an
+ordinary image file that also stores map locations. First accept the ORNL terms
+and download the 2019 file. Then register it once, which gives you the local
+path used below. Registration checks the year, grid, and count values the file
+claims. It cannot confirm that the file is a real ORNL LandScan release. That is
+up to you:
 
 ```python
 landscan_selection = "landscan-global:2019"
@@ -72,12 +77,14 @@ print(f"Population source and year: {landscan_selection}")
 
 ## Quick start with a registry source
 
-Use the observed 2024 Hurricane Helene wind swath published by the
-[National Hurricane Center](https://www.nhc.noaa.gov/gis/). This post-storm
-best-track data is not a forecast cone; 64 knots is hurricane-force wind.
-This example reports exposure represented by a **2020 WorldPop residential
-baseline**, not a count of people present during the 2024 storm. The source and
-reference year are printed beside the result.
+This example uses the observed wind swath (the area the storm's winds actually
+crossed) for 2024 Hurricane Helene, published by the
+[National Hurricane Center](https://www.nhc.noaa.gov/gis/). It is a map made
+after the storm from measured data. It is not a forecast cone. A wind speed of
+64 knots is hurricane force. The result is the number of people who live in
+that area according to a **2020 WorldPop residential baseline**. It is not a
+count of people who were there during the 2024 storm. The code prints the
+source and year next to the result.
 
 ```python
 import geopandas as gpd
@@ -101,13 +108,16 @@ NWS information is public domain unless specifically noted otherwise; see the
 ## Raster hazard exposure
 
 The [M 7.1 Ridgecrest earthquake](https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511)
-struck near Searles Valley, California, on July 6, 2019. Its official USGS
-ShakeMap archive includes a 10 MB Modified Mercalli Intensity (MMI) grid.
-The archive uses an ESRI float raster, so this example saves its MMI field as a
-GeoTIFF with its documented WGS 84 grid before assigning population.
-For a same-year teaching example, use the **LandScan 2019 ambient population**
-source. The result is population represented by that source/year under raster
-allocation, not event-time occupancy.
+struck near Searles Valley, California, on July 6, 2019. The official USGS
+ShakeMap archive for it includes a 10 MB Modified Mercalli Intensity (MMI) grid.
+MMI rates how strong the shaking felt. The archive stores the grid in an ESRI
+float raster format. So this example saves the MMI values as a GeoTIFF on the
+WGS 84 grid (the standard latitude-longitude system used by GPS) before it adds
+population. To match the 2019 quake year, it uses the **LandScan 2019 ambient
+population**. "Ambient" means the average number of people present over a day,
+not where they sleep. The result is the population that source and year assign
+to the shaken cells. It is not a count of who was there at the moment of the
+quake.
 
 ```python
 from pathlib import Path
@@ -143,10 +153,12 @@ print(
 )
 ```
 
-This is raster-to-raster assignment: population counts are regridded onto the
-MMI cells. The final sum uses the PAGER-style MMI VI-or-greater threshold,
-which begins at 5.5. It is different from the vector coverage allocation above
-and the exact table-coordinate join below.
+This is raster-to-raster work. The population counts are moved onto the same
+grid as the MMI cells. The final sum counts only cells at MMI VI or stronger,
+which is a value of 5.5 or higher. That cutoff follows the one used by PAGER,
+the USGS system that estimates earthquake impact. This works differently from
+the map-shape method shown above (where each polygon gets the population of the
+cells it covers) and from the exact table match shown below.
 
 ## `assign_population()` options
 
@@ -154,22 +166,30 @@ and the exact table-coordinate join below.
 "latitude"), population_column="population", antimeridian="error", allow_overlaps=False,
 allow_reprojection=False, allow_partial_coverage=False,
 allow_missing_population_data=False, hazard_band=None,
-conservation_tolerance=None)` selects the matching behavior from the input
-types.
+conservation_tolerance=None)` picks the right method based on the kinds of
+inputs you give it.
 
 | Option | Meaning |
 | --- | --- |
-| `hazard` | A pandas table, GeoPandas frame, supported vector file, GeoTIFF path, or open Rasterio reader. |
-| `population` | A pandas table for table hazards. For maps and rasters, use a one-band population-count GeoTIFF, open Rasterio reader, or exact catalog selection. |
-| `cell_columns` | One table key column or a sequence of table key columns. It is used only for table assignment. The default is `longitude` and `latitude`. |
-| `population_column` | Name of the new output population column. It defaults to `population` and cannot overwrite an existing hazard column. |
-| `antimeridian` | Controls unsplit geographic vector boundaries that cross the map seam. The safe default, `"error"`, rejects them. `"split"` uses the shorter route temporarily for assignment and leaves returned geometry unchanged. It applies only to vector hazards. |
-| `allow_overlaps` | Allows overlapping vector polygons. It is `False` by default because adding independent overlapping totals would count shared areas more than once. It applies only to vector hazards. |
-| `allow_reprojection` | Allows automatic coordinate transformation. For vector hazards, geometry moves to the population CRS. For raster hazards, the population raster is warped to the hazard CRS and grid. It is `False` by default, so a mismatch raises an error instead. |
-| `allow_partial_coverage` | Allows a hazard that reaches outside the population raster's outer edge, and reports how much of it was covered. It is `False` by default, so a partly covered hazard raises an error instead. It applies to vector and raster hazards. |
-| `allow_missing_population_data` | Allows a hazard the population raster holds no values for anywhere. It is `False` by default, so a hazard sitting only on no-data raises an error instead. Vector features get `NaN`, never `0`. Partly missing data needs no opt-in: it is always allowed and always reported. It applies to vector and raster hazards. |
-| `hazard_band` | A 1-based hazard band number. It is used only for multiband hazard rasters; a one-band raster selects band 1 automatically. |
-| `conservation_tolerance` | The allowed relative difference when a population raster is aligned onto a hazard raster. It measures the arithmetic of regridding only. It applies only to raster hazards. It defaults to `1e-6` on a shared coordinate system, or `1e-3` when `allow_reprojection=True`. |
+| `hazard` | A pandas table, a GeoPandas frame (a table with a column of map shapes), a map-shape file it can read, a GeoTIFF path, or an open Rasterio reader. |
+| `population` | For a hazard table, a pandas table. For map shapes and rasters, use a one-band GeoTIFF of population counts, an open Rasterio reader, or an exact registry selection. |
+| `cell_columns` | The name of one key column, or a list of key columns, used to match table rows. Only used with tables. The default is `longitude` and `latitude`. |
+| `population_column` | The name of the new column that holds the population. It defaults to `population`. It cannot be the name of a column the hazard already has. |
+| `antimeridian` | What to do with a shape in longitude and latitude that crosses the antimeridian (the line at 180 degrees longitude, where the map wraps around) without being split in two. The safe default, `"error"`, stops with an error. `"split"` takes the short way across the line for the calculation only, and leaves the shapes in your result unchanged. Only used with map-shape hazards. |
+| `allow_overlaps` | Allows polygons that overlap each other. The default is `False`, because adding up separate totals for overlapping shapes would count the shared area more than once. Only used with map-shape hazards. |
+| `allow_reprojection` | Lets the package convert between coordinate systems for you. (A coordinate system, or CRS, is the way a map turns locations on the round Earth into flat numbers.) For map-shape hazards, the shapes are moved into the population raster's CRS. For raster hazards, the population raster is reshaped to fit the hazard's CRS and grid. The default is `False`, so a mismatch stops with an error. |
+| `allow_partial_coverage` | Allows a hazard that reaches past the outer edge of the population raster, and reports how much of it the raster covered. The default is `False`, so a hazard only partly covered stops with an error. Used with map-shape and raster hazards. |
+| `allow_missing_population_data` | Allows a hazard where the population raster has no values anywhere. The default is `False`, so a hazard that sits only on no-data stops with an error. Map-shape features get `NaN` (not a number, meaning unknown), never `0`. A hazard with only some missing data needs no permission. It is always allowed and always reported. Used with map-shape and raster hazards. |
+| `hazard_band` | The number of the hazard band to use, counting from 1. Only used with hazard rasters that have more than one band (layer). A raster with one band uses band 1 automatically. |
+| `conservation_tolerance` | How far the totals may differ when a population raster is lined up with a hazard raster. This checks only the math of moving counts onto a new grid. Only used with raster hazards. It defaults to `1e-6` when both rasters use the same CRS, or `1e-3` when `allow_reprojection=True`. |
+
+For tables, the key values must be filled in and must be unique in both inputs.
+The package never rounds them, trims spaces, or cleans them up in any other way.
+If a hazard row has no match, you get an error. The package does not guess a
+population or leave it blank.
+
+Map-shape inputs need a coordinate system. Their shapes must be valid, must not
+be empty, and must be a `Polygon` or `MultiPolygon`.
 
 Table keys must be complete and unique in both inputs. They are never rounded,
 trimmed, or otherwise normalized. An unmatched hazard row raises an error
@@ -180,8 +200,8 @@ Vector inputs must have a coordinate system and valid, non-empty `Polygon` or
 
 ## Coordinate systems
 
-Hazard and population inputs must use the same coordinate system. When they do
-not, assignment stops and explains itself rather than quietly changing your
+The hazard and the population must use the same coordinate system. If they do
+not, the package stops and explains the problem. It does not quietly move your
 boundaries:
 
 ```text
@@ -195,18 +215,19 @@ enough points along every boundary to keep curves accurate. For a raster
 hazard, warp the population raster to the hazard grid instead.
 ```
 
-This is strict by default because moving between coordinate systems is a real
-change to the calculation, not a formatting detail. Choose the direction that
-matches the hazard type:
+The package is strict here because switching coordinate systems really does
+change the result. It is not just a change of format. Pick the direction that
+fits your hazard:
 
-- **Vector hazard:** move the hazard geometry to the population CRS. A straight
-  line in one projection is usually a curve in another, so transforming only
-  the corners can cut those curves off and change the allocation.
-- **Raster hazard:** warp the population raster to the hazard CRS and grid with
-  count-preserving sum resampling. This changes the grid representation and can
-  introduce a small numerical difference.
+- **Map-shape hazard:** move the hazard shapes into the population raster's CRS.
+  A straight line in one coordinate system is usually a curve in another. If you
+  move only the corners, you can cut off those curves and change the answer.
+- **Raster hazard:** reshape the population raster to fit the hazard's CRS and
+  grid. The package does this with sum resampling, a method that adds up the
+  counts so no people are created or lost. It changes how the grid is laid out,
+  and it can cause a very small difference in the totals.
 
-For vectors, move the hazard yourself when you want full control:
+For map shapes, you can move the hazard yourself and keep full control:
 
 ```python
 import population_exposure as pe
@@ -215,7 +236,7 @@ aligned = hazard.to_crs("ESRI:54009")
 exposed = pe.assign_population(aligned, population)
 ```
 
-Or ask the package to do it:
+Or ask the package to do it for you:
 
 ```python
 import population_exposure as pe
@@ -223,29 +244,33 @@ import population_exposure as pe
 exposed = pe.assign_population(hazard, population, allow_reprojection=True)
 ```
 
-Automatic vector reprojection adds points along every boundary until the moved
-sits within a tenth of one population cell of the true curve, so accuracy is
-measured against the grid the population is read from. Holes and multi-part
-shapes are handled the same way. In any geographic coordinate system, an
-unsplit boundary edge that jumps more than half a turn across the antimeridian
-raises an error instead of being read as the long way around the world. The
-half-turn limit is read from that coordinate system's angular unit, such as 180
-degrees or 200 grads. Split the polygon yourself, or explicitly request the
-shorter route:
+When the package moves map shapes for you, it adds extra points along each
+boundary. It keeps adding points until the moved line is within a tenth of one
+population cell of the true curve. So accuracy is judged against the population
+grid. Holes and shapes with several parts get the same treatment.
 
+Some shapes cross the antimeridian, the line at 180 degrees longitude where the
+map wraps around. In any longitude-latitude coordinate system, a boundary edge
+that jumps more than half a turn around the globe, and has not been split,
+causes an error. Without that error, the package would read it as going the long
+way around the world. Half a turn is 180 degrees, or 200 grads, depending on the
+units that coordinate system uses. You can split the shape yourself, or you can
+ask the package to take the shorter route:
 ```python
 exposed = pe.assign_population(hazard, population, antimeridian="split")
 ```
 
-The opt-in unwraps rings, splits them at the seam, and shifts the pieces into
-the population raster's longitude range before any requested reprojection.
-Polygons, multipolygons, and holes are supported. Already split geometry and
-safe unwrapped geometry are not changed. The normalized geometry is used only
-for overlap, coverage, data-support, and population calculations; the result
-keeps the input geometry. A shape that reaches outside the area the population
-projection can represent still raises an error.
+When you ask for this, the package unwraps the rings that make up each shape,
+splits them at the 180-degree line, and shifts the pieces into the longitude
+range of the population raster. It does this before any conversion between
+coordinate systems you asked for. It works with polygons, multipolygons, and
+holes. Shapes that are already split, and shapes that are already safe, are not
+changed. The adjusted shapes are used only to work out overlaps, coverage, data
+support, and population. Your result keeps your original shapes. If a shape goes
+beyond the area that the population raster's projection can show, you still get
+an error.
 
-For rasters, automatic reprojection warps the population to the hazard grid:
+For rasters, automatic reprojection reshapes the population raster to fit the hazard grid:
 
 ```python
 import population_exposure as pe
@@ -257,39 +282,47 @@ assignment = pe.assign_population(
 )
 ```
 
-The aligned raster uses coverage-weighted sum resampling. Its conservation
-difference is a numerical alignment check, not a demographic validation or an
-uncertainty interval.
+The reshaped raster uses coverage-weighted sum resampling. Each hazard cell gets
+the counts from the parts of population cells that overlap it, in proportion to
+the overlap. The package then reports how far the totals drifted apart. That
+number checks the math only. It does not check the population data, and it is
+not a margin of error.
 
-Table assignment matches exact keys and has no coordinate system, so it is not
-affected.
+Table matching works by exact keys and has no coordinate system, so none of this
+applies to it.
 
 ## Two questions about support
 
-Before you trust a population number, two different things have to be true.
+Before you trust a population number, two separate things must be true.
 
-1. **Coverage.** Does the population raster's grid reach over the hazard? A
-   polygon half off the edge of a national raster is not covered.
-2. **Data support.** Does the raster actually hold values there? Grids record
-   nothing for places their makers had nothing to say about, usually written as
-   a no-data marker over ocean and unmapped land.
+1. **Coverage.** Does the population raster reach over the hazard? A polygon that
+   hangs half off the edge of a national raster is not fully covered.
+2. **Data support.** Does the raster hold real values there? Where a grid's
+   makers had nothing to say, such as over ocean or unmapped land, the grid
+   usually records a no-data marker instead of a number.
 
-These are separate, and the package keeps them separate. A hazard can sit well
-inside a raster's edge and still land entirely on no-data.
+These are different questions, and the package treats them separately. A hazard
+can sit well inside a raster's edge and still land entirely on no-data.
 
-A no-data cell is not a count of zero people. It records the absence of an
-answer, not the presence of an empty place. What no-data means depends on the
-source: some rasters write no-data over ocean, some write it over any cell
-their model did not reach, and some write a real `0` for empty land. Because
-the package cannot tell those apart, it never turns no-data into a number.
+A no-data cell does not mean zero people. It means there is no answer. It does
+not mean the place is empty. What no-data means depends on the source. Some
+rasters write no-data over ocean. Some write it over any cell their model did
+not reach. Some write a real `0` for empty land. The package cannot tell these
+cases apart, so it never turns no-data into a number.
 
-The two rules are not the same shape, because the two problems are not the
-same. Geometry the raster never reaches is a gap you can fix by clipping or
-choosing a better raster, so **coverage is strict by default**. Missing values
-inside the raster are a fact about the source that no amount of care will
-remove, and a coastline is made of it, so **partial data support is allowed and
-reported**. Only **zero data support raises**, because there is then nothing to
-add up at all, and that can be allowed explicitly.
+The two rules are different because the two problems are different. If the
+raster never reaches part of your shape, you can fix that by clipping the shape
+or choosing a better raster. So **coverage is strict by default**. Missing
+values inside the raster are a fact about the source, and no amount of care
+removes them. A coastline is full of them. So **partial data support is allowed
+and reported**. Only **zero data support stops the work**, because then there is
+nothing to add up. You can allow that case on purpose.
+
+| Rule | Default | How to allow it |
+| --- | --- | --- |
+| Coverage: hazard reaches past the raster | Error | `allow_partial_coverage=True` |
+| Data support: some values missing | Allowed, and reported in every result | Nothing needed |
+| Data support: no values at all | Error | `allow_missing_population_data=True` |
 
 | Rule | Default | Opt-in |
 | --- | --- | --- |
@@ -299,9 +332,9 @@ add up at all, and that can be allowed explicitly.
 
 ### Coverage
 
-A hazard must sit inside the population raster. If part of it reaches beyond
-the raster's edge, the returned number would silently leave out everyone in the
-missing part, so assignment stops:
+A hazard must sit inside the population raster. If part of it reaches past the
+raster's edge, the population total would quietly leave out everyone in the
+missing part. So the package stops:
 
 ```text
 1 hazard feature reaches outside the population raster: 'zone-a' covered 50.0%.
@@ -313,7 +346,7 @@ returns the partial total plus the 'population_coverage_fraction' and
 'population_coverage_complete' columns.
 ```
 
-Clip or redraw the geometry, or accept the partial answer explicitly:
+Clip or redraw the shape, or choose to accept the partial answer:
 
 ```python
 import population_exposure as pe
@@ -322,87 +355,93 @@ exposed = pe.assign_population(hazard, population, allow_partial_coverage=True)
 print(exposed[["population", "population_coverage_fraction"]])
 ```
 
-`population_coverage_fraction` is a share of physical surface area, not a share
-of the population. Do not use it to scale the partial population total.
+`population_coverage_fraction` is a share of physical surface area. It is not a
+share of the population. Do not use it to scale up the partial population total.
 
-The opt-in adds two columns, so a partial result is never mistaken for a
+Allowing partial coverage adds two columns. They make sure nobody mistakes a partial result for a complete one:
 complete one:
 
 | Column | Meaning |
 | --- | --- |
-| `population_coverage_fraction` | The share of the feature's **physical Earth-surface area** that sits inside the raster, from 0 to 1, measured geodesically on the WGS84 ellipsoid. It is not the share of population captured and must not be used to scale or extrapolate the partial population total, because population is not spread evenly. A feature that is fully covered reports exactly `1.0`. |
-| `population_coverage_complete` | `True` when the whole feature sits inside the raster. It is decided on the population grid, which is the same test the strict default applies, and it is exactly `population_coverage_fraction == 1.0`, so the two can never disagree. |
+| `population_coverage_fraction` | The share of the feature's **physical surface area on Earth** that sits inside the raster, from 0 to 1. It is measured along the curve of the Earth, using the WGS84 ellipsoid (the standard model of the Earth's shape). It is not the share of people counted. Do not use it to scale up or guess at the partial population total, because people are not spread evenly. A feature that is fully covered reports exactly `1.0`. |
+| `population_coverage_complete` | `True` when the whole feature sits inside the raster. It uses the population grid to decide, which is the same test the strict default uses. It is exactly the same as `population_coverage_fraction == 1.0`, so the two can never disagree. |
 
-The share is measured to within `1e-9` of 1, which covers floating-point
-rounding only, not a real sliver of missing area. For geographic coordinates,
-boundary edges are split into pieces no longer than 0.1 degrees. This keeps
-latitude-band area error below `1e-6` relative in the validation sweep.
+The share counts as 1 if it is within `1e-9` of 1. That margin is only there to
+absorb tiny rounding errors in computer arithmetic. It does not hide a real
+sliver of missing area. For longitude-latitude coordinates, the package breaks
+each boundary edge into pieces no longer than 0.1 degrees. In the package's
+testing, this kept the area error in each latitude band below `1e-6` of the
+total.
 
-Coverage is measured against the raster's outer edge alone. No-data cells
-inside that edge still count as covered, so an ordinary coastal polygon passes
-this test and is judged on data support instead. A feature that falls entirely
-outside the raster is always an error, even with the opt-in. The reported
-physical-area share cannot be measured for a polygon that covers half or more
-of the Earth, or is too close to that limit to measure reliably; split it into
-smaller polygons first.
+Coverage is measured against the raster's outer edge only. No-data cells inside
+that edge still count as covered. So an ordinary coastal polygon passes the
+coverage test and is judged on data support instead. A feature that sits
+completely outside the raster is always an error, even if you allow partial
+coverage. The package cannot work out the physical-area share for a polygon that
+covers half the Earth or more, or comes too close to that size to measure
+reliably. Split a polygon like that into smaller ones first.
 
-Longitudes are not wrapped by default. A polygon drawn from 170 to -170 degrees
-must be split at the antimeridian, passed with `antimeridian="split"`, or
-written as 170 to 190 degrees on a raster that supports that unwrapped range.
-On a raster that runs from -180 to 180, a 170-to-190-degree polygon is half
-outside the raster and the error says so because it has no wrapped edge to
-signal a shorter-route interpretation.
+By default the package does not wrap longitudes around the globe. A polygon
+drawn from 170 to -170 degrees has to be handled in one of three ways. You can
+split it at the antimeridian. You can pass `antimeridian="split"`. Or you can
+write it as 170 to 190 degrees, if the raster reaches past 180 degrees. On a
+raster that runs from -180 to 180, a polygon from 170 to 190 degrees is half
+outside the raster. The error says so. The raster has no wrapped edge that would
+hint at a shorter route.
 
-If the hazard also uses a different coordinate system, the coordinate-system
-error comes first. With `allow_reprojection=True`, coverage is measured on the
-correctly transformed shape.
+If the hazard also uses a different coordinate system, you get the
+coordinate-system error first. With `allow_reprojection=True`, coverage is
+measured on the shape after it has been moved correctly.
 
 ### Data support
 
-Every vector result reports how much real population data stood behind it. No
-opt-in is needed, and these two columns are always added:
+Every map-shape result reports how much real population data was behind it. You
+do not need to ask. These two columns are always added:
 
 | Column | Meaning |
 | --- | --- |
-| `population_data_fraction` | The share of the feature's area holding real population values, from 0 to 1, measured as valid source-cell area **in the population raster's own coordinate plane**. No-data cells and area outside the raster both count against it. A feature with values everywhere reports exactly `1.0`. |
-| `population_data_complete` | `True` when every part of the feature has population values. It is exactly `population_data_fraction == 1.0`, so the two can never disagree. |
+| `population_data_fraction` | The share of the feature's area that has real population values, from 0 to 1. It is measured by adding up the area of the valid source cells **on the flat coordinate grid the population raster uses**. No-data cells count against it, and so does any area outside the raster. A feature with values everywhere reports exactly `1.0`. |
+| `population_data_complete` | `True` when every part of the feature has population values. It is exactly the same as `population_data_fraction == 1.0`, so the two can never disagree. |
 
-The two fractions are measured on different surfaces, and neither is a share of
+The two fractions are measured in different ways. Neither one is a share of the population.
 population.
 
 | | `population_coverage_fraction` | `population_data_fraction` |
 | --- | --- | --- |
-| Question | How much of the feature does the grid reach over? | How much of it does the grid hold values for? |
-| Measured on | The physical Earth surface, geodesically on the WGS84 ellipsoid | The population raster's own coordinate plane |
-| Counts against it | Area outside the raster's outer edge | No-data cells, and area outside the raster |
+| Question | How much of the feature does the grid reach over? | How much of the feature does the grid have values for? |
+| Measured on | The physical surface of the Earth, along its curve, using the WGS84 ellipsoid | The flat coordinate grid the population raster uses |
+| What counts against it | Area outside the raster's outer edge | No-data cells, and area outside the raster |
 
-That difference is real, not a rounding detail. On EPSG:4326 the plane is
-degrees, and equal degree areas are not equal physical areas. A band from 0 to
-40 degrees of latitude is half of a 0-to-80 band in degrees, but about 65
-percent of its physical surface, because degree cells shrink toward the poles.
-So on a longitude-latitude population raster, `population_data_fraction`
-answers a grid question, not an Earth-surface one.
+The difference is real. It is not a rounding detail. On EPSG:4326 (the common
+longitude-latitude system) the grid is measured in degrees, and equal areas in
+degrees are not equal areas on the ground. A band from 0 to 40 degrees of
+latitude is half the size of a band from 0 to 80 in degrees. But it is about 65
+percent of the ground area, because degree-wide cells get smaller as you move
+toward the poles. So on a population raster in longitude and latitude,
+`population_data_fraction` answers a question about the grid. It does not
+answer a question about the surface of the Earth.
 
-Neither fraction is a population multiplier. Do not scale or extrapolate a
-partial total by either one. People are not spread evenly across a feature, and
-missing data is usually missing precisely where the source could not model
-people, so the unmeasured share is exactly the part you know least about.
+Neither fraction is a multiplier for population. Do not scale up or guess at a
+partial total with either one. People are not spread evenly across a feature.
+Data is usually missing in the places where the source could not model people,
+so the part you could not measure is the part you know least about.
 
-Completeness is judged against a single population cell, not against the
-feature. A gap a billionth the size of one cell is floating-point noise, but a
-whole missing cell is not, however large the feature is.
+The package decides whether data is complete by comparing the gap to a single
+population cell, not to the whole feature. A gap a billionth the size of one cell
+is rounding noise. A whole missing cell is real, no matter how large the feature
+is.
 
-A coastal polygon that stretches over water is normal work, so a partly
-supported feature is allowed. Its total is the sum of the cells that do have
-values, and the share tells you how much of the feature that covered:
+A coastal polygon that stretches over water is common, so a feature with only
+partial support is allowed. Its total is the sum of the cells that do have
+values. The share tells you how much of the feature those cells covered:
 
 ```python
 exposed = pe.assign_population(coastline, population)
 print(exposed[["population", "population_data_fraction"]])
 ```
 
-A feature with no population data anywhere is different. There is nothing to
-add up, so assignment stops rather than reporting a zero it cannot support:
+A feature with no population data anywhere is different. There is nothing to add
+up. So the package stops instead of reporting a zero it cannot back up:
 
 ```text
 1 hazard feature has no population values anywhere the raster covers it:
@@ -415,7 +454,7 @@ which returns NaN for those features alongside the
 'population_data_fraction' and 'population_data_complete' columns.
 ```
 
-Take the unknown answer explicitly when that is what you want:
+If you want the unknown answer, ask for it:
 
 ```python
 exposed = pe.assign_population(
@@ -425,66 +464,71 @@ exposed = pe.assign_population(
 )
 ```
 
-Those features get `NaN`, which means unknown. They never get `0`. A cell that
-really does record zero people is kept as `0`, and its feature reports complete
-data support, so a genuine empty place and an unmapped one never look alike.
+Those features get `NaN`, which means unknown. They never get `0`. If a cell
+really records zero people, the package keeps it as `0`, and the feature reports
+complete data support. This way, a place that is truly empty never looks like a
+place with no data.
 
 ## Raster results
 
-`pe.RasterAssignment` records the hazard grid through `shape`, `crs`, `transform`,
-`bounds`, and `hazard_band`. Its `attrs` mapping records the assignment method,
-population totals, tolerance, and catalog facts when relevant.
+`pe.RasterAssignment` records the hazard grid in `shape`, `crs`, `transform`,
+`bounds`, and `hazard_band`. Its `attrs` dictionary records the method used, the
+population totals, the tolerance, and registry facts when they apply.
 
-- `read(window=None)` returns `(hazard, population)`: two masked NumPy arrays
-  for the same cells, optionally limited to a Rasterio window.
-- `iter_blocks()` yields `(window, hazard, population)` in bounded blocks, so a
-  large raster need not be loaded all at once.
+- `read(window=None)` returns `(hazard, population)`. These are two masked NumPy
+  arrays (arrays that can mark some cells as missing) covering the same cells.
+  You can limit them to part of the raster with a Rasterio window.
+- `iter_blocks()` returns `(window, hazard, population)` one block at a time. A
+  large raster does not need to be loaded all at once.
 
-Population is aligned to the hazard coordinate system and grid with
-coverage-weighted sum resampling, not interpolation. The package compares the
-aligned total with the population covered by the hazard footprint and raises an
-error when the difference is above:
+The package lines the population up with the hazard's coordinate system and grid
+using coverage-weighted sum resampling. This adds up counts. It does not
+estimate in-between values. The package then compares the total after lining up
+with the population covered by the hazard footprint (the cells the hazard
+touches). It raises an error when the difference is bigger than:
 
 ```text
 conservation_tolerance * max(1, covered_population)
 ```
 
-This check is about arithmetic. It asks whether regridding moved people around,
-using only the population the two rasters could supply in the first place. It
-cannot tell you whether the population raster reached over the whole hazard, or
-whether it held values there. Read `population_coverage_complete` and
-`population_data_complete` for those. A conservation difference is not an
-uncertainty estimate.
+This check is about arithmetic. It asks whether moving the counts onto the new
+grid created or lost people. It uses only the population that the two rasters
+could provide in the first place. It cannot tell you whether the population
+raster reached over the whole hazard, or whether it had values there. For that,
+read `population_coverage_complete` and `population_data_complete`. This
+difference is not a margin of error.
 
-Two rasters that already share a coordinate system are simply regridded, which
-is arithmetic, so the allowed difference is `1e-6`. Warping between coordinate
-systems is not exact: GDAL allocates source cells to destination cells
-approximately, and that difference measured between about `6e-5` and `4e-4` in
-testing. The allowance with `allow_reprojection=True` is therefore `1e-3`,
-which still catches the far larger errors a wrong footprint produces. Very
-coarse population grids, a few hundred cells across, can exceed it; raise
-`conservation_tolerance` yourself for those, and the error message says so.
+When two rasters already share a coordinate system, the package only has to move
+counts to a new grid. That is simple arithmetic, so the allowed difference is
+`1e-6`. Warping from one coordinate system to another is not exact. GDAL, the
+mapping software the package relies on, assigns source cells to destination
+cells only approximately. In our testing, the difference ran between about
+`6e-5` and `4e-4`. So the allowed difference with `allow_reprojection=True` is
+`1e-3`. That is still tight enough to catch the much bigger errors that come
+from using the wrong footprint. Very coarse population grids, only a few hundred
+cells across, can go over the limit. For those, raise `conservation_tolerance`
+yourself. The error message tells you this.
 
-`attrs` reports what actually happened, so nothing is hidden:
+`attrs` reports what really happened, so nothing is hidden:
 
 | Key | Meaning |
 | --- | --- |
-| `population_source_total` | The valid population count represented by the source raster. |
-| `population_covered_total` | The source population count covered by the hazard footprint under coverage-weighted allocation. |
-| `population_aligned_total` | The population after alignment onto the hazard grid. |
-| `population_conservation_relative_difference` | The regridding difference between the two totals, relative to the covered total. It is a computational check, not a completeness or uncertainty measure. |
+| `population_source_total` | The total of the valid population counts in the source raster. |
+| `population_covered_total` | The source population counted inside the hazard footprint, using coverage-weighted allocation. |
+| `population_aligned_total` | The population total after it was lined up with the hazard grid. |
+| `population_conservation_relative_difference` | The difference between the two totals caused by moving the counts to the new grid, as a share of the covered total. It is a check on the math. It does not measure completeness or margin of error. |
 | `population_conservation_tolerance` | The difference that was allowed. |
-| `population_coverage_fraction` | The share of the hazard grid that sits inside the population raster's outer edge, from 0 to 1, measured in the population raster's coordinate plane. |
+| `population_coverage_fraction` | The share of the hazard grid that sits inside the population raster's outer edge, from 0 to 1. It is measured on the flat coordinate grid the population raster uses. |
 | `population_coverage_complete` | `True` when the whole hazard grid sits inside that edge. |
-| `population_data_fraction` | The share of the hazard footprint's area holding real population values, from 0 to 1, measured as valid source-cell area in the population raster's coordinate plane, not as physical Earth-surface area and not as a share of population. No-data cells and area past the raster's edge both count against it. It is the same measure vector features report, and is judged complete against a single population cell rather than the whole footprint. |
-| `population_data_complete` | `True` when the population raster holds values under the whole hazard footprint. |
-| `population_reprojected` | `True` when population was warped from another coordinate system. |
-| `population_partial_coverage_allowed` | `True` when the caller opted in to a hazard reaching past the population raster. |
-| `population_missing_data_allowed` | `True` when the caller opted in to missing population data. |
+| `population_data_fraction` | The share of the hazard footprint's area that has real population values, from 0 to 1. It is measured by adding up the area of the valid source cells on the flat coordinate grid the population raster uses. It is not physical surface area on Earth, and it is not a share of the population. No-data cells and area past the raster's edge both count against it. Map-shape features report the same measure. It counts as complete when the gap is smaller than one population cell, not smaller than the whole footprint. |
+| `population_data_complete` | `True` when the population raster has values under the whole hazard footprint. |
+| `population_reprojected` | `True` when the population was reshaped from a different coordinate system. |
+| `population_partial_coverage_allowed` | `True` when you chose to allow a hazard that reaches past the population raster. |
+| `population_missing_data_allowed` | `True` when you chose to allow missing population data. |
 
-The same two rules apply as for vector hazards. By default the hazard raster
-must sit entirely inside the population raster, because cells beyond its edge
-come back masked, which hides them rather than reporting them as unknown:
+The same two rules apply as for map-shape hazards. By default, the hazard raster
+must sit entirely inside the population raster. Cells past its edge come back
+masked, which hides them instead of reporting them as unknown:
 
 ```text
 hazard raster reaches outside the population raster: 50.0% of its grid sits
@@ -493,38 +537,39 @@ population raster are returned masked, which hides them rather than reporting
 them as unknown.
 ```
 
-Use `allow_partial_coverage=True` to accept it and read the two coverage keys.
-A hazard raster entirely outside the population raster is always an error, and
-names both bounds. A hazard grid the population raster holds no values for
-raises `MissingPopulationDataError` unless you pass
-`allow_missing_population_data=True`.
+Use `allow_partial_coverage=True` to accept this and read the two coverage keys.
+A hazard raster that is entirely outside the population raster is always an
+error, and the error lists the bounds of both. If the population raster has no
+values anywhere under the hazard grid, you get a `MissingPopulationDataError`,
+unless you pass `allow_missing_population_data=True`.
 
-Population outside the hazard footprint and population no-data cells are not
-part of the covered total. Real zero-count cells come back as `0`, and cells
-with no population under them at all come back masked, so an empty place and an
-unmapped one stay apart.
+Population outside the hazard footprint is not part of the covered total, and
+neither are population no-data cells. Cells that really record zero people come
+back as `0`. Cells with no population data under them at all come back masked.
+So a truly empty place and a place with no data stay apart.
 
-Data support is measured on the population raster's own cells, not on the
-aligned output. Sum resampling adds up whatever values a hazard cell overlaps
-and treats the rest as nothing, so an output cell that was only half covered by
-real data still reads as an ordinary number. `population_data_fraction` is what
-tells you that happened. A hazard grid coarser than the population grid is the
-usual way to get there.
+Data support is measured on the population raster's own cells, not on the lined-up
+output. Sum resampling adds up whatever values a hazard cell overlaps, and it
+treats the rest as nothing. So an output cell that was only half covered by real
+data can still look like an ordinary number. `population_data_fraction` tells
+you when that happened. The usual cause is a hazard grid that is coarser than
+the population grid.
 
-Population inputs must be finite, non-negative **counts per cell**; rasters
-explicitly marked as density are rejected instead of being silently treated as
-counts.
+Population inputs must be finite, non-negative **counts per cell**. Finite means
+they cannot be infinite or missing. Rasters marked as density (people per area)
+are rejected. The package will not quietly treat them as counts.
 
-Paths are opened and closed for each operation. An open Rasterio reader belongs
-to the caller and is never closed by this package. Keep caller-owned hazard and
-population readers open for as long as a `RasterAssignment` that refers to
-them is used.
+When you give the package a file path, it opens and closes the file for each
+step. If you give it an open Rasterio reader, you own that reader and the
+package never closes it. Keep your hazard and population readers open for as
+long as you use any `RasterAssignment` that refers to them.
 
 ## Bring your own population raster
 
-Use a one-band GeoTIFF containing finite, non-negative population counts when
-you already have an appropriate local dataset. Record its source or release,
-reference year, and residential or ambient meaning. For polygon hazards, pass
+If you already have a good local dataset, use a one-band GeoTIFF of finite,
+non-negative population counts. Write down its source or release, its reference
+year, and whether it counts residents or ambient (daily average) population. For
+map-shape hazards, pass the file path directly:
 its path directly:
 
 ```python
@@ -536,19 +581,21 @@ hazard = gpd.read_file("flood-zones.geojson")
 exposed = pe.assign_population(hazard, "population-counts.tif")
 ```
 
-The result keeps the original geometry and coordinate system. Population cells
-crossing a polygon boundary are counted by their covered share, so totals can
-be fractional. Your raster has to use the same coordinate system as the hazard
-and reach past every polygon, or assignment raises an error explaining both the
-manual fix and the matching opt-in. Its no-data marker matters too: the package
-treats no-data as an absent answer, never as zero people.
+The result keeps your original shapes and coordinate system. When a population
+cell crosses a polygon's boundary, the package counts only the share of the
+cell that the polygon covers. So totals can include fractions of a person. Your
+raster must use the same coordinate system as the hazard, and it must reach past
+every polygon. If it does not, you get an error that explains how to fix it by
+hand and which option to turn on instead. The raster's no-data marker matters
+too. The package treats no-data as a missing answer, never as zero people.
 
 ## Tabular heat exposure
 
-ERA5-derived temperatures and the Chambers 0.25-degree grid use matching
-longitude and latitude cell centers. With both tables keyed by those centers,
-`pe.assign_population()` performs an exact cell-coordinate join, not a spatial
-overlay. The values below are a small, high-temperature subset.
+ERA5 temperature data (a widely used global weather dataset) and the Chambers
+0.25-degree grid both use the same longitude and latitude points for their cell
+centers. When both tables are keyed by those center points,
+`pe.assign_population()` does an exact match on cell coordinates. It does not
+overlay shapes on a map. The values below are a small set of high temperatures.
 
 ```python
 import pandas as pd
@@ -579,31 +626,33 @@ hot_population = exposed.loc[exposed["daily_max_c"] >= 38, "population"].sum()
 print(f"{population_selection} residential reference: {hot_population:,.1f}")
 ```
 
-`exposed` keeps the temperature columns, index, and row order, with a new
-`population` column. This uses the Chambers hybrid **2020 residential
-reference year**; report that source and year with the result.
+`exposed` keeps the temperature columns, the index, and the row order, and it
+adds a new `population` column. This example uses the Chambers hybrid **2020
+residential reference year**. Report that source and year with the result.
 
 ## Reporting checklist
 
-For each result, report:
+With each result, report:
 
-- population source or release, population year, and residential or ambient
-  meaning;
-- hazard date and threshold or selection rule;
-- allocation method (coverage-weighted extraction, raster sum resampling, or
-  exact table-key join);
-- reprojection choice and direction, if any;
-- incomplete population support and how it was handled, using the coverage and
-  data-support facts the result carries: `population_coverage_fraction` and
-  `population_coverage_complete` for how much of the hazard the grid reached
-  over, and `population_data_fraction` and `population_data_complete` for how
-  much of it the grid held values for, naming any opt-in that was used; and
-- raster conservation difference, when applicable, described as a numerical
-  alignment check rather than source validation or uncertainty.
+- the population source or release, the population year, and whether it counts
+  residents or ambient (daily average) population;
+- the hazard date, and the threshold or rule you used to select the hazard;
+- the method used to assign population (coverage-weighted extraction, raster sum
+  resampling, or exact table-key match);
+- whether you moved data between coordinate systems, and in which direction;
+- any gaps in population support and how you handled them. Use the coverage and
+  data-support facts the result carries. `population_coverage_fraction` and
+  `population_coverage_complete` show how much of the hazard the grid reached
+  over. `population_data_fraction` and `population_data_complete` show how much
+  of it the grid had values for. Name any option you turned on to allow gaps;
+  and
+- for rasters, the conservation difference, described as a check on the math of
+  lining up the grids. It does not validate the source and is not a margin of
+  error.
 
 ## API reference
 
-The public API is intentionally small.
+The public API is kept small on purpose.
 
 ```{eval-rst}
 .. autofunction:: population_exposure.assign_population

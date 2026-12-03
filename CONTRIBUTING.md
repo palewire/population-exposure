@@ -1,42 +1,46 @@
 # Contributing
 
-Clone the repository, enter the checkout, and install the locked development
-environment:
+Clone the repository, move into the new folder, and install the development
+tools at the exact versions the project uses:
 
 ```sh
 make bootstrap
 ```
 
-Run the complete local checks before opening a pull request:
+Run all the checks on your own computer before you open a pull request:
 
 ```sh
 make verify
 ```
 
-The suite runs Ruff, ty, dependency and workflow checks, tests with coverage,
-distribution checks, and an example against an installed wheel. You can run
-`make test` for a faster test-only pass.
+This runs the Ruff and ty code checkers, checks on dependencies and workflows,
+the tests (and how much code they cover), checks on the package files, and an
+example run against the built package. To run only the tests, which is faster,
+use `make test`.
 
-Before a release candidate, check the declared lower bounds with:
+Before a trial release, check that the project works with the oldest versions
+of its dependencies that it says it supports:
 
 ```sh
 make minimum-dependency-check
 ```
 
-This uses Python 3.11, installs the lowest compatible versions of the direct
-runtime dependencies, and lets uv resolve compatible transitive dependencies.
-Test-only tools are installed separately at their newest Python 3.11-compatible
-versions so the check tests this project rather than obsolete test tooling.
+This check uses Python 3.11. It installs the oldest allowed version of each
+library the project uses directly. Then uv picks working versions of the
+libraries those libraries need. The tools used only for testing are installed
+separately, at their newest versions that work with Python 3.11. That way the
+check tests this project and not out-of-date test tools.
 
-Install the included Git hooks with:
+Install the Git hooks that come with the project. They run checks each time you
+commit:
 
 ```sh
 uv run pre-commit install
 ```
 
-Public behavior belongs in the README and `docs/`. Add a concise entry under
-`Unreleased` in `CHANGELOG.md` for user-facing changes.
+Describe anything users can see or do in the README and in `docs/`. For changes
+users will notice, add a short entry under `Unreleased` in `CHANGELOG.md`.
 
-Immediately after opening a pull request, request a GitHub Copilot code review.
-Address every review comment in its thread, resolve each answered thread, and
-fix all CI failures before considering the pull request complete.
+Right after you open a pull request, ask GitHub Copilot to review the code.
+Reply to every review comment in its own thread, then mark each answered thread
+as resolved. Fix every failed CI check before you call the pull request done.

@@ -1,4 +1,4 @@
-"""Align population counts to a tiny invented hazard raster."""
+"""Line up population counts with a tiny made-up hazard raster."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -46,7 +46,8 @@ with TemporaryDirectory() as directory:
     print(hazard_values)
     print(population_values)
 
-    # The result says how much of the hazard grid the population raster covers
-    # and how much of it holds real values rather than no-data.
+    # The result also says two things. First, whether the population raster
+    # reaches over the whole hazard grid. Second, whether it has real values
+    # there, instead of no-data (cells with no answer).
     print(exposed.attrs["population_coverage_complete"])
     print(exposed.attrs["population_data_complete"])
