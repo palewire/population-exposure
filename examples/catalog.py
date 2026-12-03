@@ -1,4 +1,4 @@
-"""Inspect the built-in catalog without downloading provider data."""
+"""Look through the built-in list of population sources. Nothing is downloaded."""
 
 import population_exposure as pe
 

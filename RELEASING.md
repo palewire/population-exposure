@@ -1,43 +1,46 @@
 # Releasing
 
-This project follows Semantic Versioning and Keep a Changelog.
+This project follows Semantic Versioning (a standard way to number versions) and
+Keep a Changelog (a standard way to write a list of changes).
 
-## Candidate preparation
+## Preparing a trial release
 
-These steps are safe to prepare in a branch or Git worktree:
+You can do these steps in a branch or a Git worktree (a separate working copy
+of the project) without needing anyone's approval:
 
-1. Install the locked development dependencies before running checks:
+1. Install the development tools at the project's exact versions, then run the
+   checks:
 
    ```sh
    make bootstrap
    make verify
    ```
 
-   A fresh clone or worktree does not include the test dependencies that
-   `make verify` needs, including `pytest-cov`.
-2. Review `CHANGELOG.md` and move the relevant `Unreleased` entries into a
-   dated version section.
-3. Set the intended candidate version in `pyproject.toml`, such as
-   `0.1.0rc2`.
-4. Open and merge a reviewed release-candidate pull request.
+   A new clone or worktree does not come with the test tools that
+   `make verify` needs, such as `pytest-cov`.
+2. Read through `CHANGELOG.md`. Move the right `Unreleased` entries into a new
+   section with the version number and date.
+3. Set the trial version number in `pyproject.toml`, such as `0.1.0rc2`.
+4. Open a pull request for the trial release, get it reviewed, and merge it.
 
-## Actions requiring explicit human approval
+## Steps that need a person's clear approval
 
-Do not perform any of the following without explicit human approval:
+Do not do any of these without a person clearly approving them first:
 
-1. Create or push a version tag.
-2. Run the **Publish package** workflow to publish to TestPyPI.
-3. Publish to PyPI or create a GitHub Release.
+1. Create a version tag or push one to GitHub.
+2. Run the **Publish package** workflow to put the package on TestPyPI (a
+   practice copy of the main package site).
+3. Publish to PyPI (the main package site) or create a GitHub Release.
 
-### 0.1.0rc2 TestPyPI flow
+### Putting 0.1.0rc2 on TestPyPI
 
-After approval, tag and push the merged candidate as `v0.1.0rc2`, then use
-**Actions > Publish package > Run workflow** with the `testpypi` target and
-the pushed `v0.1.0rc2` ref. The workflow builds and publishes that exact ref
-to TestPyPI.
+Once a person approves, tag the merged code as `v0.1.0rc2` and push the tag.
+Then go to **Actions > Publish package > Run workflow**. Choose the `testpypi`
+target and the `v0.1.0rc2` tag you just pushed. The workflow builds the package
+from exactly that tag and puts it on TestPyPI.
 
-Install the candidate by pinning its full version, rather than requesting an
-unqualified package name:
+To install the trial version, give its full version number. Do not ask for the
+package by name alone:
 
 ```sh
 uv venv /tmp/population-exposure-0.1.0rc2
@@ -48,5 +51,5 @@ uv pip install \
   "population-exposure==0.1.0rc2"
 ```
 
-TestPyPI already has earlier `population-exposure` releases. The `==0.1.0rc2`
-pin ensures the candidate is installed instead of an existing release.
+TestPyPI already has older `population-exposure` releases. Adding `==0.1.0rc2`
+makes sure you get the trial version and not one of those.

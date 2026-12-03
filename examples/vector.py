@@ -1,4 +1,4 @@
-"""Assign population to tiny invented hazard polygons."""
+"""Add population counts to tiny made-up hazard polygons."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -37,14 +37,16 @@ with TemporaryDirectory() as directory:
     exposed = pe.assign_population(hazard, population_path)
     print(exposed)
 
-    # A different coordinate system stops the work and explains both routes.
+    # If the two inputs use different coordinate systems, the work stops. The
+    # error explains two ways to fix it.
     other_system = hazard.to_crs("EPSG:4326")
     try:
         pe.assign_population(other_system, population_path)
     except pe.CrsMismatchError as error:
         print(f"\nStopped: {error}")
 
-    # Ask for it and the package moves the boundaries carefully.
+    # Or ask the package to move the shapes into the population raster's
+    # coordinate system for you.
     reprojected = pe.assign_population(
         other_system,
         population_path,
@@ -52,7 +54,7 @@ with TemporaryDirectory() as directory:
     )
     print(f"\nReprojected totals: {reprojected['population'].tolist()}")
 
-    # A polygon reaching past the raster also stops, for the same reason.
+    # A polygon that reaches past the edge of the raster also stops the work.
     reaching = gpd.GeoDataFrame(geometry=[box(1, 0, 4, 2)], crs="EPSG:3857")
     try:
         pe.assign_population(reaching, population_path)
@@ -71,7 +73,8 @@ with TemporaryDirectory() as directory:
     print("\nData support:")
     print(exposed[["population_data_fraction", "population_data_complete"]])
 
-    # A polygon sitting only on no-data cells stops too. No-data is not zero.
+    # A polygon that sits only on no-data cells stops the work too. No-data does
+    # not mean zero people.
     empty_population_path = Path(directory) / "empty-population.tif"
     with rasterio.open(
         empty_population_path,
@@ -98,5 +101,5 @@ with TemporaryDirectory() as directory:
         empty_population_path,
         allow_missing_population_data=True,
     )
-    print("\nUnknown rather than zero:")
+    print("\nUnknown, not zero:")
     print(unknown[["population", "population_data_fraction"]])

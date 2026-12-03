@@ -1,4 +1,4 @@
-"""Assign population to a tiny invented hazard table."""
+"""Add population counts to a tiny made-up hazard table."""
 
 import pandas as pd
 

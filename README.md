@@ -5,8 +5,9 @@
 [![Python](https://img.shields.io/pypi/pyversions/population-exposure.svg)](https://pypi.org/project/population-exposure/)
 [![License](https://img.shields.io/pypi/l/population-exposure.svg)](https://github.com/palewire/population-exposure/blob/main/LICENSE)
 
-`population-exposure` adds population estimates to hazard tables, polygons, and
-raster cells.
+`population-exposure` adds population counts to your hazard data. A hazard can
+be a table of grid cells, a set of map shapes (polygons), or a raster, which is
+a map made of a grid of square cells.
 
 ## Install
 
@@ -33,13 +34,14 @@ print(f"{population_source} ({population_year}):")
 print(exposed)
 ```
 
-This toy table has no external population source or reference year. Replace it
-with a documented source and year for a real analysis.
+This tiny table is made up. It has no real population source or year. For a
+real story, use a documented source and say which year it describes.
 
 ## Documentation
 
 Read the [full documentation](https://palewi.re/docs/population-exposure/) for
-vector and raster workflows, population sources, and the API reference.
+step-by-step examples with map shapes and rasters, the list of population
+sources, and a reference for every function.
 
 ## Project
 
