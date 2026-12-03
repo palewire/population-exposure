@@ -6,10 +6,14 @@ PYTHON ?= python3
 PACKAGE ?= population_exposure
 COVERAGE_FAIL_UNDER ?= 80
 TEST_ARGS ?=
-RUN = $(if $(UV_PYTHON),UV_PYTHON=$(UV_PYTHON)) $(UV) run
+# uv stops with "No environment file found" when UV_ENV_FILE names a file that
+# does not exist (common in a fresh worktree). Skip dotenv loading only when the
+# file uv would read is missing; a file that exists is always used.
+ENV_FILE := $(or $(UV_ENV_FILE),.env)
+RUN = $(if $(UV_PYTHON),UV_PYTHON=$(UV_PYTHON)) $(UV) run $(if $(wildcard $(ENV_FILE)),,--no-env-file)
 RUN_DOCS = $(RUN) --group docs
 
-.PHONY: all help bootstrap link-skills install install-all install-dev install-test install-docs check verify diff-check lint format-check format fix type-check dependency-check workflow-check suppression-check manifest-check test test-serial minimum-dependency-check coverage build package-check package-verify docs docs-check linkcheck build-docs serve-docs hooks clean
+.PHONY: all help bootstrap link-skills prune-worktrees run install install-all install-dev install-test install-docs check verify diff-check lint format-check format fix type-check dependency-check workflow-check suppression-check manifest-check test test-serial minimum-dependency-check coverage build package-check package-verify docs docs-check linkcheck build-docs serve-docs hooks clean
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z0-9_-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -25,6 +29,12 @@ link-skills: ## Link .claude/skills to .github/skills so Claude Code finds the p
 	fi
 	mkdir -p .claude
 	ln -sfn ../.github/skills .claude/skills
+
+prune-worktrees: ## List finished worktrees that are safe to remove (ARGS=--apply removes them)
+	$(PYTHON) scripts/worktree_prune.py $(ARGS)
+
+run: ## Run any command in the project environment, for example: make run ARGS="pytest -x"
+	$(RUN) $(ARGS)
 
 install: install-all ## Install all development dependencies
 

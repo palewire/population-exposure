@@ -15,6 +15,13 @@
       "count": 2
     },
     {
+      "path": "scripts/worktree_prune.py",
+      "tool": "ruff",
+      "rule": "S603",
+      "reason": "fixed git and gh argument lists, no shell",
+      "count": 1
+    },
+    {
       "path": "src/population_exposure/populations/_api.py",
       "tool": "ruff",
       "rule": "S105",

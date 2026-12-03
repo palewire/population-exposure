@@ -25,14 +25,14 @@ class Runner(Protocol):
 
         Args:
             command: The program and its arguments.
-            cwd: Folder to run the command in.
+            cwd: The directory to run the command in.
 
         Returns:
-            Whatever the command printed to standard output.
+            The text the command printed to standard output.
 
         Examples:
-            >>> runner.capture(("git", "status"), Path("."))  # doctest: +SKIP
-            '...'
+            >>> runner.capture(("git", "status", "-sb"), Path("."))  # doctest: +SKIP
+            'On branch main'
         """
 
     def execute(self, command: Sequence[str], cwd: Path) -> None:
@@ -40,7 +40,7 @@ class Runner(Protocol):
 
         Args:
             command: The program and its arguments.
-            cwd: Folder to run the command in.
+            cwd: The directory to run the command in.
 
         Examples:
             >>> runner.execute(("uv", "sync"), Path("."))  # doctest: +SKIP
@@ -55,16 +55,14 @@ class SubprocessRunner:
 
         Args:
             command: The program and its arguments.
-            cwd: Folder to run the command in.
+            cwd: The directory to run the command in.
 
         Returns:
-            Whatever the command printed to standard output.
+            The text the command printed to standard output.
 
         Examples:
-            >>> SubprocessRunner().capture(
-            ...     ("git", "status"), Path(".")
-            ... )  # doctest: +SKIP
-            '...'
+            >>> SubprocessRunner().capture(("echo", "-n", "hi"), Path("."))
+            'hi'
         """
         result = subprocess.run(  # noqa: S603 - Commands are never shell strings.
             command,
@@ -80,10 +78,10 @@ class SubprocessRunner:
 
         Args:
             command: The program and its arguments.
-            cwd: Folder to run the command in.
+            cwd: The directory to run the command in.
 
         Examples:
-            >>> SubprocessRunner().execute(("uv", "sync"), Path("."))  # doctest: +SKIP
+            >>> SubprocessRunner().execute(("true",), Path("."))
         """
         subprocess.run(  # noqa: S603 - Commands are never shell strings.
             command,
@@ -104,15 +102,15 @@ class GitCheckout:
         """Discover checkout paths from Git metadata.
 
         Args:
-            runner: Object that runs the Git commands.
-            cwd: Folder inside the checkout to start from.
+            runner: Runs the Git commands.
+            cwd: A directory inside the checkout.
 
         Returns:
             The current and primary checkout paths.
 
         Examples:
             >>> GitCheckout.discover(SubprocessRunner(), Path("."))  # doctest: +SKIP
-            GitCheckout(current=PosixPath('...'), primary=PosixPath('...'))
+            GitCheckout(current=PosixPath('/code/app'), primary=PosixPath('/code/app'))
         """
         current_output = runner.capture(
             ("git", "rev-parse", "--show-toplevel"),
@@ -128,33 +126,35 @@ class GitCheckout:
 
     @property
     def is_linked_worktree(self) -> bool:
-        """Return whether the current checkout is not the primary checkout.
+        """Report whether the current checkout is a linked worktree.
 
         Returns:
-            True when the current checkout is a linked worktree.
+            True if the current checkout is not the primary checkout.
 
         Examples:
-            >>> GitCheckout(Path("/a"), Path("/b")).is_linked_worktree
+            >>> GitCheckout(
+            ...     current=Path("/a-feature"), primary=Path("/a")
+            ... ).is_linked_worktree
             True
         """
         return self.current != self.primary
 
 
 def parse_primary_checkout(output: str) -> Path:
-    """Return the primary checkout from Git's porcelain worktree listing.
+    """Find the primary checkout in Git's porcelain worktree listing.
 
     Args:
-        output: Text printed by `git worktree list --porcelain`.
+        output: The text printed by `git worktree list --porcelain`.
 
     Returns:
         The path of the first listed worktree, which is the primary checkout.
 
     Raises:
-        ValueError: If the listing does not name any worktree.
+        ValueError: If the listing contains no worktree.
 
     Examples:
-        >>> parse_primary_checkout("worktree /tmp")
-        PosixPath('/tmp')
+        >>> parse_primary_checkout("worktree /tmp/primary").name
+        'primary'
     """
     for line in output.splitlines():
         if line.startswith("worktree "):
@@ -167,14 +167,14 @@ def worktree_identifier(checkout: Path) -> str:
     """Build a stable, environment-safe identifier for a checkout.
 
     Args:
-        checkout: Path of the checkout folder.
+        checkout: The path of the checkout.
 
     Returns:
-        A short name made of the folder name plus a hash of its full path.
+        The lowercase folder name with a short hash of the full path.
 
     Examples:
-        >>> worktree_identifier(Path("/tmp/My Repo"))  # doctest: +SKIP
-        'my-repo-...'
+        >>> worktree_identifier(Path("/tmp/My App")).startswith("my-app-")
+        True
     """
     resolved = checkout.resolve()
     slug = re.sub(r"[^a-z0-9]+", "-", resolved.name.lower()).strip("-")
@@ -190,10 +190,10 @@ def ensure_shared_env(checkout: GitCheckout) -> None:
         checkout: The current and primary checkout paths.
 
     Raises:
-        FileExistsError: If the worktree already has a different `.env` file.
+        FileExistsError: If the worktree already has a different `.env`.
 
     Examples:
-        >>> ensure_shared_env(checkout)  # doctest: +SKIP
+        >>> ensure_shared_env(GitCheckout(current=Path("."), primary=Path(".")))
     """
     if not checkout.is_linked_worktree:
         return
@@ -216,14 +216,18 @@ def ensure_worktree_override(checkout: Path, identifier: str) -> None:
     """Create or update the managed identifier while preserving local settings.
 
     Args:
-        checkout: Folder of the checkout that holds `.env.worktree`.
-        identifier: Value to store for the worktree identifier setting.
+        checkout: The checkout folder that holds `.env.worktree`.
+        identifier: The value to store as the worktree identifier.
 
     Raises:
-        ValueError: If the file sets the worktree identifier more than once.
+        ValueError: If the file assigns the identifier more than once.
 
     Examples:
-        >>> ensure_worktree_override(Path("."), "repo-1234abcd")  # doctest: +SKIP
+        >>> import tempfile
+        >>> with tempfile.TemporaryDirectory() as folder:
+        ...     ensure_worktree_override(Path(folder), "demo-1234")
+        ...     (Path(folder) / ".env.worktree").read_text().splitlines()[-1]
+        'WORKTREE_ID=demo-1234'
     """
     override = checkout / ".env.worktree"
     assignment = f"{WORKTREE_ID_VARIABLE}={identifier}"
@@ -262,16 +266,16 @@ def bootstrap(cwd: Path, uv: str, runner: Runner) -> GitCheckout:
     """Prepare local environment files and install locked dependencies.
 
     Args:
-        cwd: Folder inside the checkout to start from.
-        uv: Name or path of the uv program.
-        runner: Object that runs the commands.
+        cwd: A directory inside the checkout.
+        uv: The uv program to run.
+        runner: Runs the Git and uv commands.
 
     Returns:
-        The checkout paths that were prepared.
+        The checkout that was prepared.
 
     Examples:
         >>> bootstrap(Path("."), "uv", SubprocessRunner())  # doctest: +SKIP
-        GitCheckout(current=PosixPath('...'), primary=PosixPath('...'))
+        GitCheckout(current=PosixPath('/code/app'), primary=PosixPath('/code/app'))
     """
     checkout = GitCheckout.discover(runner, cwd)
     ensure_shared_env(checkout)
@@ -283,17 +287,16 @@ def bootstrap(cwd: Path, uv: str, runner: Runner) -> GitCheckout:
         (uv, "sync", "--all-groups", "--locked"),
         checkout.current,
     )
+    # Every step above is required and safe to re-run. Put any optional step
+    # (browsers, language servers) after this line, and let it fail softly.
     return checkout
 
 
 def main() -> None:
-    """Run the worktree bootstrap.
-
-    Reads the `--uv` option from the command line and prints a summary line.
+    """Run the worktree bootstrap from the command line.
 
     Examples:
         >>> main()  # doctest: +SKIP
-        Bootstrap complete for primary checkout.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--uv", default=os.environ.get("UV", "uv"))

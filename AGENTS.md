@@ -46,6 +46,15 @@ it runs today is required, so a failure stops it. If you add an optional step
 (browsers, language servers), run it last, print a clear note when it fails, and
 carry on.
 
+### Missing `.env` file
+
+If your shell sets `UV_ENV_FILE=.env` but a fresh worktree has no `.env`, plain
+`uv run` stops with "No environment file found". The `make` targets handle this:
+they add `--no-env-file` only when the file uv would read is missing, so a file
+you chose, such as `UV_ENV_FILE=.env.local`, is still used when it exists. For
+other commands, use `make run ARGS="..."`. Never create or copy a `.env` just to
+silence the error.
+
 ### Lint and type suppressions
 
 `make check` includes `make suppression-check`. It lists every `# noqa`,
@@ -125,6 +134,14 @@ bots or several people merge all day, and a branch cut from it carries old code.
 - Never hand-edit files declared as generated; use their generator.
 - Give each worktree its own cache folder and similar resources when tests use
   them, so two checkouts never write to the same place.
+
+### Finish and clean up
+
+After a pull request merges, remove its worktree and local branch.
+`make prune-worktrees` lists what is safe to remove; add `ARGS=--apply` to
+remove those, one question at a time. Keep only a handful of worktrees open at
+once (about five), because each is a full copy with its own installed packages.
+Never delete a worktree that has uncommitted or unpushed work.
 
 ## Changelog
 
