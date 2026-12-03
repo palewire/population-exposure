@@ -753,8 +753,8 @@ def _geodesic_ring_segment_counts(ring: shapely.LinearRing) -> np.ndarray:
 
     Examples:
         >>> from shapely.geometry import box
-        >>> _geodesic_ring_segment_counts(box(0, 0, 1, 1).exterior).sum()
-        np.float64(40.0)
+        >>> float(_geodesic_ring_segment_counts(box(0, 0, 1, 1).exterior).sum())
+        40.0
     """
     coordinates = np.asarray(ring.coords, dtype=float)
     if coordinates.ndim != 2 or len(coordinates) < 2:
