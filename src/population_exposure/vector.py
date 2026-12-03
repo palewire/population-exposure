@@ -15,6 +15,7 @@ import shapely
 from exactextract import exact_extract
 from pyogrio.errors import DataSourceError
 from pyproj import CRS, Geod
+from rasterio.io import DatasetReader
 
 from population_exposure._crs import (
     as_crs,
@@ -39,7 +40,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import pandas as pd
-    from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
 
 _ROW_ID = "__population_exposure_row__"
@@ -199,6 +199,7 @@ def assign_vector_population(
         population_total = population_total_for_assignment(
             population_reader,
             receipt_total=receipt_population_total(resolved_population),
+            reuse_saved=not isinstance(resolved_population.source, DatasetReader),
         )
         population_metadata = metadata_for_reader(
             resolved_population,

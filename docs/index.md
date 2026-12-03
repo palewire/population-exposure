@@ -69,7 +69,8 @@ For a GeoTIFF you supply, a small record is kept in memory and in a `validation`
 folder inside the same cache folder. It is used only while the file's full path,
 size and modification time are unchanged. If the file changes, or the record
 cannot be read or written, the whole grid is checked again. In-memory and
-virtual rasters are always checked in full.
+virtual rasters, rasters you open yourself and pass in, and GeoTIFFs with
+sidecar files (such as a `.msk` mask) are always checked in full.
 
 LandScan needs a separate yearly GeoTIFF that you get by hand. A GeoTIFF is an
 ordinary image file that also stores map locations. First accept the ORNL terms

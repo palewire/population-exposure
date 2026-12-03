@@ -17,8 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   in memory and in a `validation` folder inside the library's cache folder. The
   record is keyed on the file's full path, size and modification time, so any
   change to the file triggers a full check, and a file that fails the check is
-  never remembered as valid. In-memory and virtual rasters are always checked in
-  full. If the cache folder cannot be used, the check simply runs again. The
+  never remembered as valid. In-memory and virtual rasters, rasters you open
+  yourself and pass in, and GeoTIFFs with sidecar files such as a `.msk` mask are
+  always checked in full. If the cache folder cannot be used, the check simply runs again. The
   SHA-256 fingerprint of a supplied file is remembered the same way. The
   fingerprint appears in the result's metadata. On a world-sized grid, a single-shape
   call went from about 7 seconds to about 12 milliseconds.

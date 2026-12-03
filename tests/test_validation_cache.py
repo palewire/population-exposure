@@ -191,14 +191,57 @@ def test_in_memory_raster_is_never_cached(scans: list[int]) -> None:
     assert not list((_cache.cache_root(None) / "validation").glob("*.json"))
 
 
-def test_open_reader_of_a_local_file_uses_the_saved_total(
+def test_caller_owned_reader_is_always_read_in_full(
     tmp_path: Path, scans: list[int]
 ) -> None:
+    """The file behind an open reader could have been replaced, so nothing is reused."""
     path = write_population(tmp_path / "pop.tif")
     assign_population(hazard(), path)
     with rasterio.open(path) as dataset:
         assign_population(hazard(), dataset)
-    assert len(scans) == 1
+    assert len(scans) == 2
+
+
+def test_replaced_file_behind_an_open_reader_is_not_recorded(
+    tmp_path: Path, scans: list[int]
+) -> None:
+    path = write_population(tmp_path / "pop.tif")
+    other = write_population(tmp_path / "other.tif", [[1.0, -2.0], [3.0, 4.0]])
+    with rasterio.open(path) as dataset:
+        other.replace(path)  # the open reader still points at the old bytes
+        assert assign_population(hazard(), dataset)["population"].iloc[0] == 10.0
+    with pytest.raises(ValueError, match="cannot be negative"):
+        assign_population(hazard(), path)
+    assert len(scans) == 2
+
+
+def test_file_with_a_sidecar_is_never_reused(tmp_path: Path, scans: list[int]) -> None:
+    path = write_population(tmp_path / "pop.tif")
+    assign_population(hazard(), path)
+    sidecar = path.with_suffix(".tif.aux.xml")
+    sidecar.write_text(
+        "<PAMDataset><PAMRasterBand band='1'><Description>x</Description>"
+        "</PAMRasterBand></PAMDataset>",
+        encoding="utf-8",
+    )
+    with rasterio.open(path) as dataset:
+        assert len(dataset.files) == 2
+    assign_population(hazard(), path)
+    assign_population(hazard(), path)
+    assert len(scans) == 3
+
+
+def test_huge_number_in_a_record_is_ignored(tmp_path: Path, scans: list[int]) -> None:
+    path = write_population(tmp_path / "pop.tif")
+    assign_population(hazard(), path)
+    for record in (_cache.cache_root(None) / "validation").glob("*.json"):
+        text = record.read_text(encoding="utf-8")
+        data = json.loads(text)
+        data["population_total"] = 10**400
+        record.write_text(json.dumps(data), encoding="utf-8")
+    _validation_cache._memory.clear()
+    assert assign_population(hazard(), path)["population"].iloc[0] == 10.0
+    assert len(scans) == 2
 
 
 def test_virtual_raster_file_is_never_cached(tmp_path: Path, scans: list[int]) -> None:
@@ -220,6 +263,7 @@ def test_virtual_raster_file_is_never_cached(tmp_path: Path, scans: list[int]) -
         assert dataset.driver == "GTiff"
     with rasterio.open(virtual) as dataset:
         assert dataset.driver == "VRT"
+        assert _validation_cache.key_for_path(dataset.name) is not None
         assign_population(hazard(), dataset)
         assign_population(hazard(), dataset)
     assert len(scans) == 2

@@ -130,13 +130,16 @@ def total_is_usable(value: object) -> bool:
     Examples:
         >>> total_is_usable(10.5), total_is_usable(float("inf")), total_is_usable(True)
         (True, False, False)
+        >>> total_is_usable(10**400)
+        False
     """
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-        and value >= 0
-    )
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        number = float(value)
+    except OverflowError:
+        return False
+    return math.isfinite(number) and number >= 0
 
 
 def _folder() -> Path:

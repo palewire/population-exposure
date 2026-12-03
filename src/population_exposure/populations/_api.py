@@ -400,7 +400,11 @@ def metadata_for_reader(
     path = _reader_local_path(resolved.source, reader)
     if path is not None:
         metadata["local_path"] = str(path.resolve())
-        metadata["local_sha256"] = _cached_sha256(path)
+        metadata["local_sha256"] = (
+            sha256_file(path)
+            if isinstance(resolved.source, DatasetReader)
+            else _cached_sha256(path)
+        )
     return metadata
 
 

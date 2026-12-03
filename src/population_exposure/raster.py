@@ -276,6 +276,7 @@ def assign_raster_population(
         source_total = population_total_for_assignment(
             population_reader,
             receipt_total=receipt_population_total(resolved_population),
+            reuse_saved=not isinstance(resolved_population.source, DatasetReader),
         )
         population_metadata = metadata_for_reader(
             resolved_population,
@@ -516,6 +517,7 @@ def population_total_for_assignment(
     population: DatasetReader,
     *,
     receipt_total: float | None = None,
+    reuse_saved: bool = True,
 ) -> float:
     """Check a population raster for an assignment, skipping a repeated full read.
 
@@ -523,7 +525,10 @@ def population_total_for_assignment(
     total is already known for this exact version of the file: either from a
     verified receipt, or from an earlier check of a local GeoTIFF with the same
     full path, size and modification time. Rasters that have no stable file on
-    disk, such as in-memory rasters, are always read in full. A raster that
+    disk, such as in-memory rasters, are always read in full, and so are
+    GeoTIFFs that depend on other files (such as a ``.msk`` mask or ``.aux.xml``
+    file beside them), because those files can change without changing the
+    GeoTIFF itself. A raster that
     fails the check is never remembered as valid. Anything that
     ``validate_population_raster`` would reject raises the same ``ValueError``.
 
@@ -531,6 +536,10 @@ def population_total_for_assignment(
         population: An open population raster.
         receipt_total: The total saved in a receipt that was just verified
             against the file, or None.
+        reuse_saved: Whether a saved total may be used or recorded. Pass False
+            for a reader the caller opened and may have kept open while its
+            file was replaced, since the file on disk may no longer be the file
+            being read.
 
     Returns:
         float: The sum of all the population values that are not no-data.
@@ -542,15 +551,20 @@ def population_total_for_assignment(
         10.0
     """
     _check_population_structure(population)
-    if receipt_total is not None and total_is_usable(receipt_total):
-        return float(receipt_total)
-    key = key_for_path(population.name) if population.driver == "GTiff" else None
+    standalone = len(population.files) == 1
+    if reuse_saved and standalone:
+        if receipt_total is not None and total_is_usable(receipt_total):
+            return float(receipt_total)
+        key = key_for_path(population.name) if population.driver == "GTiff" else None
+    else:
+        key = None
     if key is not None:
         saved = lookup(key).get("population_total")
         if isinstance(saved, float):
             return saved
     total = _scan_population_values(population)
-    if key is not None and total_is_usable(total):
+    # Remember the answer only if the file did not change while it was read.
+    if key is not None and total_is_usable(total) and key_for_path(key.path) == key:
         remember(key, population_total=total)
     return total
 
