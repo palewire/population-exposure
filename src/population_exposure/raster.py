@@ -28,7 +28,7 @@ from population_exposure._crs import (
 from population_exposure._errors import MissingPopulationDataError, PartialCoverageError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Generator, Iterator, Mapping
 
     from rasterio import CRS, Affine
     from rasterio.coords import BoundingBox
@@ -408,7 +408,7 @@ def open_raster(
     source: RasterSource,
     *,
     parameter: str,
-) -> Iterator[DatasetReader]:
+) -> Generator[DatasetReader]:
     """Open path inputs while leaving caller-owned readers open.
 
     Args:
@@ -859,7 +859,7 @@ def _aligned_population_reader(
     crs: CRS,
     transform: Affine,
     shape: tuple[int, int],
-) -> Iterator[WarpedVRT]:
+) -> Generator[WarpedVRT]:
     """Yield a population raster virtually aligned with the hazard grid.
 
     Args:

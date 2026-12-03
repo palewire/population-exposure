@@ -16,9 +16,4 @@ Still open:
       from Code Owners" under Settings > Branches (or in a ruleset). The file
       only asks for reviews on its own.
 - [ ] Review the package publishing settings and trusted publisher.
-- [ ] Upgrade ty to 1.0 or newer, then rename the ty rules in `pyproject.toml`
-      that changed names (`invalid-return-type` to `invalid-explicit-return`,
-      `invalid-key` to `invalid-typed-dict-key`, `invalid-method-override` to
-      `incompatible-method-override`, and `unresolved-attribute` to
-      `missing-attribute`). The locked ty 0.0.72 does not know the new names.
 - [ ] Obtain explicit approval before creating a tag, release, or publication.
