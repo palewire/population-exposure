@@ -900,7 +900,9 @@ def _remove_if_file(path: Path) -> None:
         path: The file to delete.
 
     Examples:
-        >>> _remove_if_file(Path("missing-file.tmp"))
+        >>> import tempfile
+        >>> with tempfile.TemporaryDirectory() as folder:
+        ...     _remove_if_file(Path(folder) / "missing-file.tmp")
     """
     with suppress(FileNotFoundError):
         path.unlink()
