@@ -224,3 +224,46 @@ def test_an_invalid_polygon_part_is_still_refused(population: Path) -> None:
 
     with pytest.raises(ValueError, match="invalid"):
         assign_population(hazard, population, keep_polygon_parts=True)
+
+
+def _world_grid(tmp_path: Path) -> Path:
+    return write_grid(
+        tmp_path / "population.tif",
+        np.arange(1, 9).reshape(2, 4),
+        crs="EPSG:4326",
+        transform=from_bounds(-180, -10, 180, 10, 4, 2),
+    )
+
+
+def test_split_keeps_a_polygon_beside_a_wrapped_one(tmp_path: Path) -> None:
+    population = _world_grid(tmp_path)
+    wrapped = Polygon([(170, -10), (-170, -10), (-170, 10), (170, 10), (170, -10)])
+    middle = box(-1, -1, 1, 1)
+    separate = gpd.GeoDataFrame(geometry=[wrapped, middle], crs="EPSG:4326")
+    expected = assign_population(separate, population, antimeridian="split")
+    collection = gpd.GeoDataFrame(
+        geometry=[GeometryCollection([wrapped, middle])], crs="EPSG:4326"
+    )
+
+    result = assign_population(
+        collection, population, antimeridian="split", keep_polygon_parts=True
+    )
+
+    assert result["population"].item() == pytest.approx(expected["population"].sum())
+
+
+def test_split_merges_overlapping_wrapped_parts(tmp_path: Path) -> None:
+    population = _world_grid(tmp_path)
+    first = Polygon([(170, -10), (-170, -10), (-170, 10), (170, 10), (170, -10)])
+    second = Polygon([(175, -10), (-175, -10), (-175, 10), (175, 10), (175, -10)])
+    plain = gpd.GeoDataFrame(geometry=[first], crs="EPSG:4326")
+    expected = assign_population(plain, population, antimeridian="split")
+    collection = gpd.GeoDataFrame(
+        geometry=[GeometryCollection([first, second])], crs="EPSG:4326"
+    )
+
+    result = assign_population(
+        collection, population, antimeridian="split", keep_polygon_parts=True
+    )
+
+    assert result["population"].item() == pytest.approx(expected["population"].item())

@@ -169,8 +169,19 @@ def assign_vector_population(
     source = _load_vector(hazard)
     checked = source
     dropped_rows: list[object] = []
+    merge_rows: list[int] = []
     if keep_polygon_parts:
-        checked, dropped_rows = _with_polygon_parts_only(source)
+        # When splitting at the antimeridian, each part is split on its own
+        # first, and the parts are merged afterwards. Merging first could let
+        # a wide wrapped polygon swallow a polygon that sits inside it.
+        merge_early = antimeridian != "split"
+        checked, dropped_rows = _with_polygon_parts_only(source, merge=merge_early)
+        if not merge_early:
+            merge_rows = [
+                position
+                for position, geometry in enumerate(source.geometry.to_numpy())
+                if isinstance(geometry, shapely.GeometryCollection)
+            ]
     _validate_vector(
         checked,
         population_column=population_column,
@@ -203,6 +214,7 @@ def assign_vector_population(
             population_reader,
             reprojecting=reprojecting,
             antimeridian=antimeridian,
+            merge_rows=merge_rows,
         )
         if (antimeridian == "split" or reprojecting) and not shapely.is_valid(
             np.asarray(geometries, dtype=object)
@@ -319,6 +331,8 @@ def _load_vector(hazard: gpd.GeoDataFrame | Path) -> gpd.GeoDataFrame:
 
 def _with_polygon_parts_only(
     hazard: gpd.GeoDataFrame,
+    *,
+    merge: bool = True,
 ) -> tuple[gpd.GeoDataFrame, list[object]]:
     """Replace each GeometryCollection with only its polygon parts.
 
@@ -328,6 +342,9 @@ def _with_polygon_parts_only(
 
     Args:
         hazard: The loaded hazard features. This table is not changed.
+        merge: True to merge the polygon parts of each collection into one
+            clean shape. False to only group them, so they can be split at the
+            antimeridian one by one and merged afterwards.
 
     Returns:
         tuple[geopandas.GeoDataFrame, list[object]]: A copy of the table with
@@ -364,12 +381,40 @@ def _with_polygon_parts_only(
             )
         if other_parts:
             dropped.append(label)
-        geometries[position] = _combine_polygons(polygons)
+        geometries[position] = (
+            _combine_polygons(polygons)
+            if merge
+            else polygons[0]
+            if len(polygons) == 1
+            else shapely.MultiPolygon(polygons)
+        )
     cleaned = cast("gpd.GeoDataFrame", hazard.copy())
     cleaned[hazard.geometry.name] = gpd.GeoSeries(
         geometries, index=hazard.index, crs=hazard.crs
     )
     return cleaned, dropped
+
+
+def _merge_split_parts(parts: list[BaseGeometry]) -> BaseGeometry:
+    """Merge shapes that were split one by one back into a single shape.
+
+    Args:
+        parts: Polygons or MultiPolygons, already split at the antimeridian.
+
+    Returns:
+        BaseGeometry: One Polygon or MultiPolygon.
+
+    Examples:
+        >>> from shapely.geometry import box
+        >>> _merge_split_parts([box(0, 0, 1, 1), box(1, 0, 2, 1)]).geom_type
+        'Polygon'
+    """
+    polygons: list[shapely.Polygon] = []
+    for part in parts:
+        polygons.extend(
+            part.geoms if isinstance(part, shapely.MultiPolygon) else [part]
+        )
+    return _combine_polygons(polygons)
 
 
 def _combine_polygons(polygons: list[shapely.Polygon]) -> BaseGeometry:
@@ -517,6 +562,7 @@ def _geometries_on_population_grid(
     *,
     reprojecting: bool,
     antimeridian: AntimeridianMode,
+    merge_rows: list[int] | None = None,
 ) -> list[BaseGeometry]:
     """Return the hazard shapes in the coordinate system of the population raster.
 
@@ -527,6 +573,8 @@ def _geometries_on_population_grid(
             allowed automatic conversion.
         antimeridian: How to handle polygon boundaries that cross the
             antimeridian.
+        merge_rows: Row positions whose polygon parts should be merged into one
+            shape after any splitting at the antimeridian. None for no rows.
 
     Returns:
         list[shapely.geometry.base.BaseGeometry]: One shape for each hazard
@@ -553,11 +601,31 @@ def _geometries_on_population_grid(
             if hazard_crs == population_crs and population_crs.is_geographic
             else None
         )
-        geometries = split_wrapped_geometries(
-            geometries,
+        merging = set(merge_rows or [])
+        # Parts of a collection are split one at a time, so overlapping or
+        # neighbouring parts are never mistaken for one invalid shape.
+        flat: list[BaseGeometry] = []
+        owners: list[int] = []
+        for position, geometry in enumerate(geometries):
+            parts = (
+                list(geometry.geoms)
+                if position in merging and isinstance(geometry, shapely.MultiPolygon)
+                else [geometry]
+            )
+            flat.extend(parts)
+            owners.extend([position] * len(parts))
+        split = split_wrapped_geometries(
+            flat,
             hazard_crs=hazard_crs,
             target_longitude_bounds=target_bounds,
         )
+        grouped: list[list[BaseGeometry]] = [[] for _ in range(len(hazard))]
+        for owner, piece in zip(owners, split, strict=True):
+            grouped[owner].append(piece)
+        geometries = [
+            _merge_split_parts(pieces) if position in merging else pieces[0]
+            for position, pieces in enumerate(grouped)
+        ]
     if not reprojecting:
         return cast("list[BaseGeometry]", geometries)
     return transform_geometries(
