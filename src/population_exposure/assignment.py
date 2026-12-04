@@ -1,6 +1,11 @@
 """Add population to table, vector and raster hazards.
 
 The main function here looks at the type of hazard and sends it to the right code.
+
+The function is declared several times, once per kind of input, so that editors
+and type checkers know which result you will get. See the
+:func:`assign_population` documentation for the full explanation and the table
+of what comes back for each kind of input.
 """
 
 from __future__ import annotations
@@ -50,7 +55,13 @@ def assign_population(
     allow_missing_population_data: bool = False,
     hazard_band: int | None = None,
     conservation_tolerance: float | None = None,
-) -> gpd.GeoDataFrame: ...
+) -> gpd.GeoDataFrame:
+    # Add population to a GeoDataFrame of map shapes.
+    #
+    # This signature covers a GeoDataFrame hazard with a population raster. It
+    # returns a GeoDataFrame. It is listed on its own so that editors and type
+    # checkers know that this kind of input gives this kind of result.
+    ...
 
 
 @overload
@@ -68,7 +79,13 @@ def assign_population(
     allow_missing_population_data: bool = False,
     hazard_band: int | None = None,
     conservation_tolerance: float | None = None,
-) -> pd.DataFrame: ...
+) -> pd.DataFrame:
+    # Add population to a plain table.
+    #
+    # This signature covers a pandas table hazard with a pandas population
+    # table. It returns a pandas table. It is listed on its own so that editors
+    # and type checkers know that this kind of input gives this kind of result.
+    ...
 
 
 @overload
@@ -86,7 +103,14 @@ def assign_population(
     allow_missing_population_data: bool = False,
     hazard_band: int | None = None,
     conservation_tolerance: float | None = None,
-) -> RasterAssignment: ...
+) -> RasterAssignment:
+    # Add population to an open raster reader.
+    #
+    # This signature covers an open Rasterio reader hazard with a population
+    # raster. It returns a ``RasterAssignment``. It is listed on its own so that
+    # editors and type checkers know that this kind of input gives this kind of
+    # result.
+    ...
 
 
 @overload
@@ -104,7 +128,15 @@ def assign_population(
     allow_missing_population_data: bool = False,
     hazard_band: int | None = None,
     conservation_tolerance: float | None = None,
-) -> gpd.GeoDataFrame | RasterAssignment: ...
+) -> gpd.GeoDataFrame | RasterAssignment:
+    # Add population to a file path.
+    #
+    # This signature covers a path to a map-shape file or a GeoTIFF. The ending
+    # of the file name decides which: map-shape files give a GeoDataFrame and
+    # GeoTIFF files give a ``RasterAssignment``. A path alone cannot tell an
+    # editor which one it is, so this signature lists both. It is listed on its
+    # own so that editors and type checkers know what this kind of input gives.
+    ...
 
 
 def assign_population(
@@ -155,6 +187,33 @@ def assign_population(
     to say about that place. Partial data support is allowed and reported,
     because coastlines always have some. An error is raised only when a hazard
     has no population values at all, and you can allow that too.
+
+    .. rubric:: Why this function has several signatures
+
+    What comes back depends on what you pass in. The function is declared once
+    per kind of input so that editors and type checkers (tools that read your
+    code and warn about mistakes before you run it) know which result to
+    expect. Nothing changes when the code runs.
+
+    .. list-table::
+       :header-rows: 1
+
+       * - What you pass as the hazard
+         - What you get back
+       * - A GeoDataFrame (map shapes)
+         - A GeoDataFrame
+       * - A table and a population table
+         - A pandas table (DataFrame)
+       * - An open raster reader
+         - A ``RasterAssignment``
+       * - A file path
+         - A GeoDataFrame for a map-shape file, or a ``RasterAssignment``
+           for a GeoTIFF
+
+    A file path is routed by its ending. ``.geojson``, ``.gpkg`` and ``.shp``
+    files are read as map shapes. A ``.json`` file is read as GeoJSON, so it
+    must hold GeoJSON and not some other kind of JSON. ``.tif`` and ``.tiff``
+    files are read as rasters.
 
     Args:
         hazard: A pandas table, a GeoDataFrame, a path to a vector file, a
