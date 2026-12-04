@@ -1,25 +1,27 @@
 """Check options and pick the code for each kind of hazard.
 
-``assign_population`` builds one options object, asks ``pick_kind`` which kind
+``assign_population`` builds one options object, asks ``_pick_kind`` which kind
 of hazard it was given, lets that kind check the options, and then lets it do
 the work. The three kinds are a table, map shapes (vector) and a raster.
 
 .. rubric:: Adding an option
 
-Add one field to ``AssignmentOptions``. Then add its name to the
-``applicable`` set of each kind that uses it. If some kinds reject it, add one
-line to ``_RESTRICTED_OPTIONS`` with the wording for the error message. Nothing
-else needs to change except the call to the worker function that uses it.
+Add one field to ``AssignmentOptions`` with ``_option(...)``. That one line
+holds the default, the kinds of hazard it applies to (its ``Scope``) and how
+to check its value. The rule that rejects an option on the wrong kind, and
+the wording of its error message, are built from the scope, so nothing else
+needs to change except the call to the worker function that uses it.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
+from enum import Flag, auto
 from functools import singledispatch
 from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, ClassVar, Literal, TypeVar, cast
 
 import geopandas as gpd
 import numpy as np
@@ -37,27 +39,196 @@ from population_exposure.raster import RasterAssignment, assign_raster_populatio
 from population_exposure.vector import assign_vector_population
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from population_exposure.grid import PopulationSource
 
-_VECTOR_SUFFIXES = frozenset({".geojson", ".gpkg", ".json", ".shp"})
-_RASTER_SUFFIXES = frozenset({".tif", ".tiff"})
+_Value = TypeVar("_Value")
 
-_Hazard = TypeVar("_Hazard")
 
-# Options that only some kinds of hazard use, in the order they are checked.
-# Each entry holds the option name and who it applies to, as it appears in the
-# error message "<name> applies only to <who>."
-_RESTRICTED_OPTIONS = (
-    ("antimeridian", "vector hazards"),
-    ("allow_overlaps", "vector hazards"),
-    ("keep_polygon_parts", "vector hazards"),
-    ("allow_partial_coverage", "vector and raster hazards"),
-    ("allow_missing_population_data", "vector and raster hazards"),
-    ("allow_reprojection", "vector and raster hazards"),
-    ("hazard_band", "raster hazards"),
-)
+class Scope(Flag):
+    """The kinds of hazard that an option applies to.
+
+    Scopes can be combined, so ``Scope.VECTOR | Scope.RASTER`` means "map
+    shapes and rasters".
+
+    Examples:
+        >>> (Scope.VECTOR | Scope.RASTER).describe()
+        'vector and raster hazards'
+        >>> Scope.RASTER.describe()
+        'raster hazards'
+        >>> bool(Scope.VECTOR & Scope.RASTER)
+        False
+    """
+
+    TABLE = auto()
+    VECTOR = auto()
+    RASTER = auto()
+
+    def describe(self) -> str:
+        """Name the kinds in this scope in plain words.
+
+        Returns:
+            Text such as ``"vector hazards"`` or ``"vector and raster
+            hazards"``, ready to use in an error message.
+
+        Examples:
+            >>> Scope.VECTOR.describe()
+            'vector hazards'
+            >>> (Scope.TABLE | Scope.VECTOR | Scope.RASTER).describe()
+            'table, vector and raster hazards'
+        """
+        names = [str(member.name).lower() for member in Scope if member in self]
+        if len(names) > 1:
+            return f"{', '.join(names[:-1])} and {names[-1]} hazards"
+        return f"{names[0]} hazards"
+
+
+def _check_column_name(name: str, value: object) -> None:
+    """Make sure a value is a column name that is not empty.
+
+    Args:
+        name: Name of the option, used in the error message.
+        value: The value to check.
+
+    Raises:
+        ValueError: If the value is not a non-empty string.
+
+    Examples:
+        >>> _check_column_name("population_column", "population")
+        >>> _check_column_name("population_column", "")
+        Traceback (most recent call last):
+        ...
+        ValueError: population_column must be a column name that is not empty.
+    """
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{name} must be a column name that is not empty.")
+
+
+def _check_antimeridian(name: str, value: object) -> None:
+    """Make sure the antimeridian choice is ``"error"`` or ``"split"``.
+
+    Args:
+        name: Name of the option, used in the error message.
+        value: The value to check.
+
+    Raises:
+        ValueError: If the value is anything else.
+
+    Examples:
+        >>> _check_antimeridian("antimeridian", "split")
+        >>> _check_antimeridian("antimeridian", "wrap")
+        Traceback (most recent call last):
+        ...
+        ValueError: antimeridian must be 'error' or 'split'.
+    """
+    if not isinstance(value, str) or value not in {"error", "split"}:
+        raise ValueError(f"{name} must be 'error' or 'split'.")
+
+
+def _check_flag(name: str, value: object) -> None:
+    """Make sure a value is exactly True or False.
+
+    Args:
+        name: Name of the option, used in the error message.
+        value: The value to check.
+
+    Raises:
+        TypeError: If the value is not a boolean. Numbers such as 1 do not
+            count.
+
+    Examples:
+        >>> _check_flag("allow_overlaps", True)
+        >>> _check_flag("allow_overlaps", 1)
+        Traceback (most recent call last):
+        ...
+        TypeError: allow_overlaps must be a boolean (True or False).
+    """
+    if not isinstance(value, bool):
+        raise TypeError(f"{name} must be a boolean (True or False).")
+
+
+def _check_band(name: str, value: object) -> None:
+    """Make sure a band number is a whole number or None.
+
+    Args:
+        name: Name of the option, used in the error message.
+        value: The value to check.
+
+    Raises:
+        TypeError: If the value is neither None nor a whole number. True and
+            False do not count.
+
+    Examples:
+        >>> _check_band("hazard_band", 2)
+        >>> _check_band("hazard_band", 1.5)
+        Traceback (most recent call last):
+        ...
+        TypeError: hazard_band must be a whole band number or None.
+    """
+    if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+        raise TypeError(f"{name} must be a whole band number or None.")
+
+
+def _check_tolerance(name: str, value: object) -> None:
+    """Make sure a tolerance is a real number of zero or more, or None.
+
+    Args:
+        name: Name of the option, used in the error message.
+        value: The value to check.
+
+    Raises:
+        ValueError: If the value is not a finite number of zero or more.
+            True and False do not count.
+
+    Examples:
+        >>> _check_tolerance("conservation_tolerance", 0.001)
+        >>> _check_tolerance("conservation_tolerance", -1)
+        Traceback (most recent call last):
+        ...
+        ValueError: conservation_tolerance must be a real number of zero or more.
+    """
+    if value is not None and (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not np.isfinite(value)
+        or value < 0
+    ):
+        raise ValueError(f"{name} must be a real number of zero or more.")
+
+
+def _option(
+    default: _Value,
+    scope: Scope,
+    check: Callable[[str, object], None] | None = None,
+    *,
+    ignored_elsewhere: bool = False,
+) -> _Value:
+    """Declare one option of ``AssignmentOptions`` in a single place.
+
+    Args:
+        default: The value used when the caller does not give one.
+        scope: The kinds of hazard the option applies to.
+        check: A function that takes the option name and a value and raises
+            an error if the value cannot be used. None for no check.
+        ignored_elsewhere: True if the other kinds of hazard quietly ignore
+            this option instead of rejecting it.
+
+    Returns:
+        A dataclass field that carries the default and the facts above.
+
+    Examples:
+        >>> _option(False, Scope.VECTOR, _check_flag).metadata["scope"]
+        <Scope.VECTOR: 2>
+    """
+    return field(
+        default=default,
+        metadata={
+            "scope": scope,
+            "check": check,
+            "ignored_elsewhere": ignored_elsewhere,
+        },
+    )
 
 
 @dataclass(frozen=True)
@@ -66,22 +237,26 @@ class AssignmentOptions:
 
     The values cannot be changed after the object is made. Creating one with a
     value of the wrong type or an unusable value raises an error right away.
+    The fields are checked in the order they are listed here. Each one is
+    declared once with ``_option``, which holds its default, the kinds of
+    hazard it applies to and how to check it.
 
     Attributes:
         cell_columns: One key column, or a sequence of key columns, used only
-            for table hazards.
+            for table hazards. Other kinds ignore it.
         population_column: Name of the population column to add.
         antimeridian: ``"error"`` or ``"split"``. Vector hazards only.
         allow_overlaps: True to allow overlapping vector polygons.
         keep_polygon_parts: True to keep only the polygon parts of collections.
-        allow_reprojection: True to allow converting to a different CRS.
         allow_partial_coverage: True to allow hazards that are only partly
             covered.
         allow_missing_population_data: True to allow hazards the population
             raster has no values for.
-        hazard_band: A one-based band number, or None.
+        allow_reprojection: True to allow converting to a different CRS.
+        hazard_band: A one-based band number, or None. Raster hazards only.
         conservation_tolerance: The allowed difference as a share of the
-            total, or None to use the default.
+            total, or None to use the default. Only raster hazards use it;
+            other kinds ignore it.
 
     Raises:
         TypeError: If a flag is not True or False, or a band number is not a
@@ -98,28 +273,35 @@ class AssignmentOptions:
         TypeError: allow_overlaps must be a boolean (True or False).
     """
 
-    cell_columns: str | Sequence[str] = ("longitude", "latitude")
-    population_column: str = "population"
-    antimeridian: Literal["error", "split"] = "error"
-    allow_overlaps: bool = False
-    keep_polygon_parts: bool = False
-    allow_reprojection: bool = False
-    allow_partial_coverage: bool = False
-    allow_missing_population_data: bool = False
-    hazard_band: int | None = None
-    conservation_tolerance: float | None = None
+    cell_columns: str | Sequence[str] = _option(
+        ("longitude", "latitude"), Scope.TABLE, ignored_elsewhere=True
+    )
+    population_column: str = _option(
+        "population", Scope.TABLE | Scope.VECTOR | Scope.RASTER, _check_column_name
+    )
+    antimeridian: Literal["error", "split"] = _option(
+        "error", Scope.VECTOR, _check_antimeridian
+    )
+    allow_overlaps: bool = _option(False, Scope.VECTOR, _check_flag)
+    keep_polygon_parts: bool = _option(False, Scope.VECTOR, _check_flag)
+    allow_partial_coverage: bool = _option(
+        False, Scope.VECTOR | Scope.RASTER, _check_flag
+    )
+    allow_missing_population_data: bool = _option(
+        False, Scope.VECTOR | Scope.RASTER, _check_flag
+    )
+    allow_reprojection: bool = _option(False, Scope.VECTOR | Scope.RASTER, _check_flag)
+    hazard_band: int | None = _option(None, Scope.RASTER, _check_band)
+    conservation_tolerance: float | None = _option(
+        None, Scope.RASTER, _check_tolerance, ignored_elsewhere=True
+    )
 
     def __post_init__(self) -> None:
         """Check every value, raising the first problem found.
 
         Returns:
-            None.
-
-        Raises:
-            TypeError: If a flag is not True or False, or a band number is not
-                a whole number.
-            ValueError: If the column name, the antimeridian choice or the
-                tolerance cannot be used.
+            None. A ``TypeError`` or ``ValueError`` is raised by the check of
+            the first field that has a value that cannot be used.
 
         Examples:
             >>> AssignmentOptions(antimeridian="wrap")
@@ -127,31 +309,10 @@ class AssignmentOptions:
             ...
             ValueError: antimeridian must be 'error' or 'split'.
         """
-        if not isinstance(self.population_column, str) or not self.population_column:
-            raise ValueError(
-                "population_column must be a column name that is not empty."
-            )
-        if not isinstance(self.antimeridian, str) or self.antimeridian not in {
-            "error",
-            "split",
-        }:
-            raise ValueError("antimeridian must be 'error' or 'split'.")
-        for field in fields(self):
-            if field.type == "bool" and not isinstance(getattr(self, field.name), bool):
-                raise TypeError(f"{field.name} must be a boolean (True or False).")
-        band = self.hazard_band
-        if band is not None and (isinstance(band, bool) or not isinstance(band, int)):
-            raise TypeError("hazard_band must be a whole band number or None.")
-        tolerance = self.conservation_tolerance
-        if tolerance is not None and (
-            isinstance(tolerance, bool)
-            or not isinstance(tolerance, (int, float))
-            or not np.isfinite(tolerance)
-            or tolerance < 0
-        ):
-            raise ValueError(
-                "conservation_tolerance must be a real number of zero or more."
-            )
+        for item in fields(self):
+            check = item.metadata["check"]
+            if check is not None:
+                check(item.name, getattr(self, item.name))
 
     def turned_on(self, name: str) -> bool:
         """Tell whether an option differs from its default.
@@ -169,40 +330,31 @@ class AssignmentOptions:
             >>> AssignmentOptions().turned_on("allow_overlaps")
             False
         """
-        default = next(field.default for field in fields(self) if field.name == name)
-        return bool(getattr(self, name) != default)
+        return bool(getattr(self, name) != _DEFAULTS[name])
 
 
-class _Kind(ABC, Generic[_Hazard]):
+_DEFAULTS = {item.name: item.default for item in fields(AssignmentOptions)}
+
+
+@dataclass(frozen=True)
+class _Kind(ABC):
     """Shared behavior of the three kinds of hazard.
 
     A kind knows which population it accepts, which options apply to it, and
     how to run the assignment by calling the worker function for its type.
+    Each subclass is a frozen dataclass with a ``hazard`` field.
 
     Attributes:
-        applicable: Names of the options this kind uses.
-        population_is_table: True if this kind needs a population table, False
-            if it needs a population raster.
+        scope: The scope that options must overlap with to apply to this kind.
+        needs_table: True if this kind needs a population table, False if it
+            needs a population raster.
         population_message: Error text used when the population is the wrong
             type.
-        hazard: The hazard this kind will assign population to.
     """
 
-    applicable: ClassVar[frozenset[str]]
-    population_is_table: ClassVar[bool] = False
+    scope: ClassVar[Scope]
+    needs_table: ClassVar[bool] = False
     population_message: ClassVar[str]
-
-    def __init__(self, hazard: _Hazard) -> None:
-        """Hold on to the hazard.
-
-        Args:
-            hazard: The hazard to assign population to.
-
-        Examples:
-            >>> _TableKind(pd.DataFrame()).hazard.empty
-            True
-        """
-        self.hazard = hazard
 
     def run(
         self,
@@ -250,11 +402,17 @@ class _Kind(ABC, Generic[_Hazard]):
             ...
             TypeError: Vector hazards require a population raster, not a table.
         """
-        if isinstance(population, pd.DataFrame) != self.population_is_table:
+        given_a_table = isinstance(population, pd.DataFrame)
+        if self.needs_table and not given_a_table:
+            raise TypeError(self.population_message)
+        if given_a_table and not self.needs_table:
             raise TypeError(self.population_message)
 
     def check_options(self, options: AssignmentOptions) -> None:
         """Reject any option that is turned on but does not apply to this kind.
+
+        The options are looked at in the order they are listed on
+        ``AssignmentOptions``, and the first problem is reported.
 
         Args:
             options: The options given to ``assign_population``.
@@ -272,9 +430,14 @@ class _Kind(ABC, Generic[_Hazard]):
             ...
             ValueError: allow_overlaps applies only to vector hazards.
         """
-        for name, who in _RESTRICTED_OPTIONS:
-            if name not in self.applicable and options.turned_on(name):
-                raise ValueError(f"{name} applies only to {who}.")
+        for item in fields(options):
+            option_scope = item.metadata["scope"]
+            if item.metadata["ignored_elsewhere"] or option_scope & self.scope:
+                continue
+            if options.turned_on(item.name):
+                raise ValueError(
+                    f"{item.name} applies only to {option_scope.describe()}."
+                )
 
     @abstractmethod
     def assign(
@@ -293,11 +456,17 @@ class _Kind(ABC, Generic[_Hazard]):
         """
 
 
-class _TableKind(_Kind[pd.DataFrame]):
-    """A plain table of hazard rows, matched to population by key values."""
+@dataclass(frozen=True)
+class _TableKind(_Kind):
+    """A plain table of hazard rows, matched to population by key values.
 
-    applicable = frozenset({"cell_columns", "population_column"})
-    population_is_table = True
+    Attributes:
+        hazard: The table of hazard rows.
+    """
+
+    hazard: pd.DataFrame
+    scope = Scope.TABLE
+    needs_table = True
     population_message = (
         "For a table hazard, population must also be a pandas DataFrame."
     )
@@ -331,19 +500,19 @@ class _TableKind(_Kind[pd.DataFrame]):
         )
 
 
-class _VectorKind(_Kind[gpd.GeoDataFrame | Path]):
-    """Map shapes, given as a GeoDataFrame or the path of a vector file."""
+@dataclass(frozen=True)
+class _VectorKind(_Kind):
+    """Map shapes, given as a GeoDataFrame or the path of a vector file.
 
-    applicable = frozenset(
-        {
-            "population_column",
-            "antimeridian",
-            "allow_overlaps",
-            "keep_polygon_parts",
-            "allow_reprojection",
-            "allow_partial_coverage",
-            "allow_missing_population_data",
-        }
+    Attributes:
+        hazard: The GeoDataFrame, or the path of the vector file.
+        suffixes: File endings that mean a path is a vector file.
+    """
+
+    hazard: gpd.GeoDataFrame | Path
+    scope = Scope.VECTOR
+    suffixes: ClassVar[frozenset[str]] = frozenset(
+        {".geojson", ".gpkg", ".json", ".shp"}
     )
     population_message = "Vector hazards require a population raster, not a table."
 
@@ -362,7 +531,7 @@ class _VectorKind(_Kind[gpd.GeoDataFrame | Path]):
             A GeoDataFrame with the population column added.
 
         Examples:
-            >>> _VectorKind.applicable >= {"antimeridian", "allow_overlaps"}
+            >>> ".gpkg" in _VectorKind.suffixes
             True
         """
         return assign_vector_population(
@@ -378,19 +547,18 @@ class _VectorKind(_Kind[gpd.GeoDataFrame | Path]):
         )
 
 
-class _RasterKind(_Kind[DatasetReader | Path]):
-    """A raster, given as an open reader or the path of a GeoTIFF."""
+@dataclass(frozen=True)
+class _RasterKind(_Kind):
+    """A raster, given as an open reader or the path of a GeoTIFF.
 
-    applicable = frozenset(
-        {
-            "population_column",
-            "hazard_band",
-            "conservation_tolerance",
-            "allow_reprojection",
-            "allow_partial_coverage",
-            "allow_missing_population_data",
-        }
-    )
+    Attributes:
+        hazard: The open reader, or the path of the GeoTIFF.
+        suffixes: File endings that mean a path is a raster file.
+    """
+
+    hazard: DatasetReader | Path
+    scope = Scope.RASTER
+    suffixes: ClassVar[frozenset[str]] = frozenset({".tif", ".tiff"})
     population_message = "Raster hazards require a population raster, not a table."
 
     def assign(
@@ -408,7 +576,7 @@ class _RasterKind(_Kind[DatasetReader | Path]):
             A ``RasterAssignment`` with the population on the hazard grid.
 
         Examples:
-            >>> _RasterKind.applicable >= {"hazard_band", "conservation_tolerance"}
+            >>> ".tif" in _RasterKind.suffixes
             True
         """
         return assign_raster_population(
@@ -424,7 +592,7 @@ class _RasterKind(_Kind[DatasetReader | Path]):
 
 
 @singledispatch
-def pick_kind(hazard: object) -> _Kind[Any]:
+def _pick_kind(hazard: object) -> _Kind:
     """Choose the kind of hazard that matches what was passed in.
 
     The choice is made by the type of the hazard, so the order of the handlers
@@ -443,9 +611,9 @@ def pick_kind(hazard: object) -> _Kind[Any]:
         TypeError: If the hazard is not one of the supported types.
 
     Examples:
-        >>> type(pick_kind(pd.DataFrame())).__name__
+        >>> type(_pick_kind(pd.DataFrame())).__name__
         '_TableKind'
-        >>> pick_kind(42)
+        >>> _pick_kind(42)
         Traceback (most recent call last):
         ...
         TypeError: hazard must be a pandas DataFrame, a GeoDataFrame, a path to a vector file, a path to a GeoTIFF, or an open Rasterio DatasetReader.
@@ -456,8 +624,8 @@ def pick_kind(hazard: object) -> _Kind[Any]:
     )
 
 
-@pick_kind.register(pd.DataFrame)
-def _pick_table(hazard: pd.DataFrame) -> _Kind[Any]:
+@_pick_kind.register(pd.DataFrame)
+def _pick_table(hazard: pd.DataFrame) -> _Kind:
     """Pick the table kind.
 
     A table that is also a file path (an unusual mix) is treated as a path,
@@ -478,8 +646,8 @@ def _pick_table(hazard: pd.DataFrame) -> _Kind[Any]:
     return _TableKind(hazard)
 
 
-@pick_kind.register(gpd.GeoDataFrame)
-def _pick_vector_frame(hazard: gpd.GeoDataFrame) -> _Kind[Any]:
+@_pick_kind.register(gpd.GeoDataFrame)
+def _pick_vector_frame(hazard: gpd.GeoDataFrame) -> _Kind:
     """Pick the map-shape kind.
 
     Args:
@@ -495,8 +663,8 @@ def _pick_vector_frame(hazard: gpd.GeoDataFrame) -> _Kind[Any]:
     return _VectorKind(hazard)
 
 
-@pick_kind.register(DatasetReader)
-def _pick_raster_reader(hazard: DatasetReader) -> _Kind[Any]:
+@_pick_kind.register(DatasetReader)
+def _pick_raster_reader(hazard: DatasetReader) -> _Kind:
     """Pick the raster kind for an open reader.
 
     Args:
@@ -508,10 +676,12 @@ def _pick_raster_reader(hazard: DatasetReader) -> _Kind[Any]:
     return _RasterKind(hazard)
 
 
-@pick_kind.register(str)
-@pick_kind.register(PathLike)
-def _pick_path(hazard: str | PathLike[str]) -> _Kind[Any]:
+@_pick_kind.register(str)
+@_pick_kind.register(PathLike)
+def _pick_path(hazard: str | PathLike[str]) -> _Kind:
     """Pick the map-shape or raster kind from the ending of a file name.
+
+    Each file kind is asked, in turn, whether it owns the ending.
 
     Args:
         hazard: A path to a vector file or a GeoTIFF.
@@ -531,11 +701,11 @@ def _pick_path(hazard: str | PathLike[str]) -> _Kind[Any]:
     """
     path = _existing_path(hazard, parameter="hazard")
     suffix = path.suffix.lower()
-    if suffix in _VECTOR_SUFFIXES:
-        return _VectorKind(path)
-    if suffix in _RASTER_SUFFIXES:
-        return _RasterKind(path)
-    supported = ", ".join(sorted(_VECTOR_SUFFIXES | _RASTER_SUFFIXES))
+    file_kinds = (_VectorKind, _RasterKind)
+    for kind in file_kinds:
+        if suffix in kind.suffixes:
+            return kind(path)
+    supported = ", ".join(sorted(set().union(*(kind.suffixes for kind in file_kinds))))
     raise ValueError(
         f"The hazard file must end in one of these: {supported}. Got {suffix!r}."
     )

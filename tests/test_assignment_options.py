@@ -15,12 +15,12 @@ from rasterio.transform import from_origin
 
 import population_exposure as pe
 from population_exposure._assignment_kinds import (
-    _RESTRICTED_OPTIONS,
     AssignmentOptions,
+    Scope,
+    _pick_kind,
     _RasterKind,
     _TableKind,
     _VectorKind,
-    pick_kind,
 )
 
 if TYPE_CHECKING:
@@ -111,12 +111,61 @@ def test_an_option_that_does_not_apply_is_rejected_with_its_own_message(
         )
 
 
-def test_every_restricted_option_is_a_real_option() -> None:
-    names = {field.name for field in dataclasses.fields(AssignmentOptions)}
+# For every option: the kinds that accept it turned on. Any other kind must
+# reject it, except where the option is quietly ignored (listed in IGNORED).
+ACCEPTED_BY = {
+    "cell_columns": {"table", "vector", "raster"},
+    "population_column": {"table", "vector", "raster"},
+    "antimeridian": {"vector"},
+    "allow_overlaps": {"vector"},
+    "keep_polygon_parts": {"vector"},
+    "allow_partial_coverage": {"vector", "raster"},
+    "allow_missing_population_data": {"vector", "raster"},
+    "allow_reprojection": {"vector", "raster"},
+    "hazard_band": {"raster"},
+    "conservation_tolerance": {"table", "vector", "raster"},
+}
+TURNED_ON_ANY = {
+    **TURNED_ON,
+    "cell_columns": "other",
+    "population_column": "other",
+    "conservation_tolerance": 0.5,
+}
+KINDS = {"table": _TableKind, "vector": _VectorKind, "raster": _RasterKind}
 
-    assert {name for name, _ in _RESTRICTED_OPTIONS} <= names
-    for kind in (_TableKind, _VectorKind, _RasterKind):
-        assert kind.applicable <= names
+
+def test_every_option_has_a_scope_and_an_expected_row() -> None:
+    names = [field.name for field in dataclasses.fields(AssignmentOptions)]
+
+    assert set(names) == set(ACCEPTED_BY) == set(TURNED_ON_ANY)
+    for field in dataclasses.fields(AssignmentOptions):
+        assert isinstance(field.metadata["scope"], Scope)
+        assert field.metadata["scope"] != Scope(0)
+
+
+@pytest.mark.parametrize("kind_name", list(KINDS))
+@pytest.mark.parametrize("option", list(ACCEPTED_BY))
+def test_every_option_is_enforced_for_every_kind(kind_name: str, option: str) -> None:
+    options = AssignmentOptions(**{option: TURNED_ON_ANY[option]})
+    kind = KINDS[kind_name](None)
+
+    if kind_name in ACCEPTED_BY[option]:
+        kind.check_options(options)
+    else:
+        with pytest.raises(ValueError, match=f"^{option} applies only to .* hazards.$"):
+            kind.check_options(options)
+
+
+def test_a_scope_is_described_in_plain_words() -> None:
+    assert Scope.VECTOR.describe() == "vector hazards"
+    assert (Scope.VECTOR | Scope.RASTER).describe() == "vector and raster hazards"
+    assert Scope.RASTER.describe() == "raster hazards"
+
+
+def test_each_file_kind_owns_its_own_endings() -> None:
+    assert _VectorKind.suffixes.isdisjoint(_RasterKind.suffixes)
+    assert ".tif" in _RasterKind.suffixes
+    assert ".gpkg" in _VectorKind.suffixes
 
 
 def test_options_given_at_their_default_are_never_rejected() -> None:
@@ -203,13 +252,13 @@ def test_each_input_type_gets_its_kind(tmp_path: Path) -> None:
     raster = small_raster(tmp_path / "reader.tif")
     found = hazards(tmp_path)
 
-    assert isinstance(pick_kind(found["table"]), _TableKind)
-    assert isinstance(pick_kind(found["frame"]), _VectorKind)
-    assert isinstance(pick_kind(found["vector path"]), _VectorKind)
-    assert isinstance(pick_kind(str(found["vector path"])), _VectorKind)
-    assert isinstance(pick_kind(found["raster path"]), _RasterKind)
+    assert isinstance(_pick_kind(found["table"]), _TableKind)
+    assert isinstance(_pick_kind(found["frame"]), _VectorKind)
+    assert isinstance(_pick_kind(found["vector path"]), _VectorKind)
+    assert isinstance(_pick_kind(str(found["vector path"])), _VectorKind)
+    assert isinstance(_pick_kind(found["raster path"]), _RasterKind)
     with rasterio.open(raster) as reader:
-        assert isinstance(pick_kind(reader), _RasterKind)
+        assert isinstance(_pick_kind(reader), _RasterKind)
 
 
 def test_a_table_that_is_also_a_file_path_is_read_as_a_path(tmp_path: Path) -> None:
@@ -221,15 +270,15 @@ def test_a_table_that_is_also_a_file_path_is_read_as_a_path(tmp_path: Path) -> N
 
     os.PathLike.register(PathTable)
 
-    assert type(pick_kind(PathTable())) is _RasterKind
+    assert type(_pick_kind(PathTable())) is _RasterKind
 
 
 def test_a_geodataframe_goes_to_the_vector_kind_not_the_table_kind() -> None:
     frame = gpd.GeoDataFrame({"a": []}, geometry=[], crs="EPSG:4326")
 
     assert isinstance(frame, pd.DataFrame)
-    assert type(pick_kind(frame)) is _VectorKind
-    assert type(pick_kind(pd.DataFrame(frame))) is _TableKind
+    assert type(_pick_kind(frame)) is _VectorKind
+    assert type(_pick_kind(pd.DataFrame(frame))) is _TableKind
 
 
 @pytest.mark.parametrize(
@@ -246,20 +295,20 @@ def test_a_geodataframe_goes_to_the_vector_kind_not_the_table_kind() -> None:
     ],
 )
 def test_paths_are_routed_by_their_ending(tmp_path: Path, name: str, kind: Any) -> None:
-    assert type(pick_kind(empty_file(tmp_path, name))) is kind
+    assert type(_pick_kind(empty_file(tmp_path, name))) is kind
 
 
 def test_an_unsupported_ending_is_a_value_error(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"must end in one of these.*Got '\.csv'"):
-        pick_kind(empty_file(tmp_path, "a.csv"))
+        _pick_kind(empty_file(tmp_path, "a.csv"))
 
 
 def test_a_missing_file_is_a_value_error(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="hazard path does not exist"):
-        pick_kind(tmp_path / "missing.tif")
+        _pick_kind(tmp_path / "missing.tif")
 
 
 @pytest.mark.parametrize("value", [42, None, 1.5, ["a.tif"]])
 def test_unsupported_types_are_a_type_error(value: Any) -> None:
     with pytest.raises(TypeError, match="hazard must be a pandas DataFrame"):
-        pick_kind(value)
+        _pick_kind(value)

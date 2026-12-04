@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal, overload
 
-from population_exposure._assignment_kinds import AssignmentOptions, pick_kind
+from population_exposure._assignment_kinds import AssignmentOptions, _pick_kind
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -300,4 +300,4 @@ def assign_population(
         hazard_band=hazard_band,
         conservation_tolerance=conservation_tolerance,
     )
-    return pick_kind(hazard).run(population, options)
+    return _pick_kind(hazard).run(population, options)
