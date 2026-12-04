@@ -13,7 +13,7 @@ from hypothesis import strategies as st
 from rasterio.transform import from_origin
 
 import population_exposure
-from population_exposure import sum_population_to_grid
+from population_exposure import grid_sum, sum_population_to_grid
 from population_exposure.grid_sum import GridOptions
 
 if TYPE_CHECKING:
@@ -281,3 +281,25 @@ def test_a_raster_with_a_scale_is_refused(tmp_path: Path) -> None:
         dataset.scales = (2.0,)
     with pytest.raises(ValueError, match="scale or offset"):
         sum_population_to_grid(path, cell_size=90.0)
+
+
+def test_the_seam_cell_is_extracted_as_two_narrow_pieces(
+    one_degree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No shape given to the extraction spans the world, so no pixels between
+    the two ends of the seam are read."""
+    path, _ = one_degree
+    seen: list[float] = []
+    real = grid_sum.exact_extract
+
+    def spy(raster, targets, *args, **kwargs):
+        seen.extend(
+            bounds[2] - bounds[0] for bounds in targets.geometry.bounds.to_numpy()
+        )
+        return real(raster, targets, *args, **kwargs)
+
+    monkeypatch.setattr(grid_sum, "exact_extract", spy)
+    frame = sum_population_to_grid(path, cell_size=2.0)
+
+    assert max(seen) <= 2.0
+    assert cell(frame, -180.0, 0.0).population > 0

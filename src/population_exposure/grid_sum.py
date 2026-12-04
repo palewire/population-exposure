@@ -400,7 +400,19 @@ class GridSums:
         columns = range(len(layout.longitudes.centers))
         cells = [(c, r) for r in rows for c in columns]
         footprints = [layout.footprint(c, r) for c, r in cells]
-        targets = gpd.GeoDataFrame(geometry=footprints, crs=self.raster.crs)
+        # The cell on the seam has two pieces at opposite ends of the raster.
+        # Each piece is extracted on its own, because one shape holding both
+        # would make the extraction read every pixel between them. The pieces'
+        # sums and counts are added back together for the cell.
+        pieces = [
+            (position, piece)
+            for position, footprint in enumerate(footprints)
+            for piece in shapely.get_parts(footprint)
+        ]
+        owners = np.array([position for position, _ in pieces])
+        targets = gpd.GeoDataFrame(
+            geometry=[piece for _, piece in pieces], crs=self.raster.crs
+        )
         found = exact_extract(
             self.raster,
             targets,
@@ -409,14 +421,18 @@ class GridSums:
             max_cells_in_memory=_MAX_CELLS_IN_MEMORY,
             output="pandas",
         )
+        counted = np.zeros(len(footprints))
+        np.add.at(
+            counted, owners, np.nan_to_num(found["count"].to_numpy(dtype="float64"))
+        )
+        summed = np.zeros(len(footprints))
+        np.add.at(summed, owners, np.nan_to_num(found["sum"].to_numpy(dtype="float64")))
         # The determinant is the area of one population cell, whatever the
         # transform looks like.
         pixel_area = abs(self.raster.transform.determinant)
         area = shapely.area(np.asarray(footprints)) / pixel_area
-        counted = found["count"].to_numpy(dtype="float64")
         fraction = np.clip(np.nan_to_num(counted / area), 0.0, 1.0)
-        people = found["sum"].to_numpy(dtype="float64")
-        people = np.where(fraction > 0, people, np.nan)
+        people = np.where(fraction > 0, summed, np.nan)
         if self.fill_value is not None:
             people = np.where(np.isnan(people), self.fill_value, people)
         return pd.DataFrame(
