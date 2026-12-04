@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import replace
@@ -86,10 +87,15 @@ class PopulationGrid:
             )
             total = check.total(reader, resolved, seen)
             metadata = metadata_for_reader(resolved, reader, total=total)
-        except BaseException as error:
+        except Exception:
             # Tell the open file about the error, so it can turn a read
             # failure into the same plain ValueError a file path gives.
-            self._stack.__exit__(type(error), error, error.__traceback__)
+            self._stack.__exit__(*sys.exc_info())
+            raise
+        except BaseException:
+            # A stop request such as Ctrl-C only closes the file. It is not
+            # turned into another error.
+            self._stack.close()
             raise
         self._name = str(population)
         self._resolved: ResolvedPopulation = replace(

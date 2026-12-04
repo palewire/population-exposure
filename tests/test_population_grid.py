@@ -137,6 +137,8 @@ def test_missing_file_is_refused(tmp_path: Path) -> None:
 def test_open_reader_is_refused(tmp_path: Path) -> None:
     path = write_population(tmp_path / "pop.tif")
     with rasterio.open(path) as reader, pytest.raises(TypeError, match="open reader"):
+        # The cast only quiets the type checker. This test passes an open
+        # reader on purpose, to see the runtime check refuse it.
         PopulationGrid(cast("str", reader))
 
 
@@ -189,3 +191,21 @@ def test_unreadable_cells_give_the_same_error_as_the_plain_path(
         PopulationGrid(path)
 
     assert type(grid.value) is type(plain.value)
+
+
+def test_a_stop_request_while_making_the_grid_still_closes_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = write_population(tmp_path / "pop.tif")
+    opened: list[object] = []
+
+    def interrupt(self: object, reader: object, *args: object) -> float:
+        opened.append(reader)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        "population_exposure._validation_cache.PopulationCheck.total", interrupt
+    )
+    with pytest.raises(KeyboardInterrupt):
+        PopulationGrid(path)
+    assert getattr(opened[0], "closed", False) is True
