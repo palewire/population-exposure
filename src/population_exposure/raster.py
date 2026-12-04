@@ -19,10 +19,11 @@ import rasterio
 import shapely
 from exactextract import exact_extract
 from rasterio.enums import Resampling
-from rasterio.errors import RasterioIOError
+from rasterio.errors import RasterioIOError, WindowError
 from rasterio.io import DatasetReader
 from rasterio.vrt import WarpedVRT
 from rasterio.windows import Window
+from rasterio.windows import transform as window_transform
 from shapely.geometry import Polygon
 
 from population_exposure._crs import (
@@ -121,16 +122,47 @@ class RasterAssignment:
         Examples:
             >>> assignment.read()  # doctest: +SKIP
         """
+        # A window that sticks out past the grid is trimmed to the grid, the
+        # same way Rasterio trims the hazard read, so both arrays match.
+        whole = Window.from_slices((0, self.shape[0]), (0, self.shape[1]))
+        if window is None:
+            area: Window | None = whole
+        else:
+            try:
+                # Trim to the grid first and round afterwards, the same order
+                # Rasterio uses, so the same cells are read from the hazard
+                # and from the population.
+                area = window.intersection(whole).round_offsets().round_lengths()
+            except WindowError:
+                area = None
+            if area is not None and (area.width <= 0 or area.height <= 0):
+                area = None
         with open_raster(self._hazard, parameter="hazard") as hazard:
-            hazard_values = hazard.read(self.hazard_band, window=window, masked=True)
+            hazard_values = hazard.read(
+                self.hazard_band, window=window if area is None else area, masked=True
+            )
+        population_values = np.ma.masked_all(hazard_values.shape, dtype="float64")
+        if area is None:
+            return hazard_values, population_values
+        (area_row, _), (area_col, _) = (
+            (int(low), int(high)) for low, high in area.toranges()
+        )
         with open_raster(self._population, parameter="population") as population:
-            with _aligned_population_reader(
-                population,
-                crs=self.crs,
-                transform=self.transform,
-                shape=self.shape,
-            ) as aligned:
-                population_values = aligned.read(1, window=window, masked=True)
+            for block in _split_window(area, self._block_shape):
+                with _aligned_population_reader(
+                    population,
+                    crs=self.crs,
+                    transform=self.transform,
+                    window=block,
+                ) as aligned:
+                    values = aligned.read(1, masked=True)
+                (row_start, row_stop), (col_start, col_stop) = (
+                    (int(low), int(high)) for low, high in block.toranges()
+                )
+                population_values[
+                    row_start - area_row : row_stop - area_row,
+                    col_start - area_col : col_stop - area_col,
+                ] = values
         return hazard_values, population_values
 
     def iter_blocks(
@@ -155,18 +187,19 @@ class RasterAssignment:
         with (
             open_raster(self._hazard, parameter="hazard") as hazard,
             open_raster(self._population, parameter="population") as population,
-            _aligned_population_reader(
-                population,
-                crs=self.crs,
-                transform=self.transform,
-                shape=self.shape,
-            ) as aligned,
         ):
             for window in _windows(self.shape, self._block_shape):
+                with _aligned_population_reader(
+                    population,
+                    crs=self.crs,
+                    transform=self.transform,
+                    window=window,
+                ) as aligned:
+                    values = aligned.read(1, masked=True)
                 yield (
                     window,
                     hazard.read(self.hazard_band, window=window, masked=True),
-                    aligned.read(1, window=window, masked=True),
+                    values,
                 )
 
 
@@ -1162,22 +1195,29 @@ def _aligned_population_reader(
     *,
     crs: CRS,
     transform: Affine,
-    shape: tuple[int, int],
+    window: Window,
 ) -> Generator[WarpedVRT]:
-    """Yield a view of the population raster on the hazard grid.
+    """Yield a view of the population raster on one block of the hazard grid.
 
     The view is virtual. Nothing is copied to disk. Values are worked out as
-    they are read.
+    they are read. Each view covers only one small block, because some GDAL
+    versions (the one inside Rasterio 1.4.x) lose part of the last source
+    column when a single large view is warped in one step. Making one view
+    for each block costs some speed. On the real world-wide population file it
+    added about a quarter to the run time with GDAL 3.10, which was judged a
+    fair price for never losing people. Block windows hold whole numbers, so
+    their sizes are converted with ``int``.
 
     Args:
         population: The open population raster.
         crs: The hazard coordinate system.
-        transform: The transform of the hazard grid, which places its cells on the map.
-        shape: The hazard grid shape as rows and columns.
+        transform: The transform of the whole hazard grid, which places its
+            cells on the map.
+        window: The block of hazard cells the view should cover.
 
     Yields:
         rasterio.vrt.WarpedVRT: A reader that shows the population on the
-        hazard grid.
+        cells of the block.
 
     Examples:
         >>> import rasterio
@@ -1186,7 +1226,7 @@ def _aligned_population_reader(
         ...         raster,
         ...         crs=raster.crs,
         ...         transform=raster.transform,
-        ...         shape=raster.shape,
+        ...         window=Window(0, 0, 10, 10),
         ...     ) as aligned:
         ...         aligned.shape
         (10, 10)
@@ -1194,9 +1234,9 @@ def _aligned_population_reader(
     with WarpedVRT(
         population,
         crs=crs,
-        transform=transform,
-        height=shape[0],
-        width=shape[1],
+        transform=window_transform(window, transform),
+        height=int(window.height),
+        width=int(window.width),
         src_nodata=population.nodata,
         nodata=np.nan,
         resampling=Resampling.sum,
@@ -1243,22 +1283,22 @@ def _aligned_population_total(
         10.0
     """
     total = 0.0
-    with _aligned_population_reader(
-        population,
-        crs=crs,
-        transform=transform,
-        shape=shape,
-    ) as aligned:
-        for window in _windows(shape, block_shape):
-            values = aligned.read(1, window=window, masked=True)
-            valid = np.asarray(values.compressed(), dtype=float)
-            if not np.isfinite(valid).all():  # pragma: no cover
-                raise ValueError(
-                    "Population on the hazard grid has values that are not real numbers, other than no-data."
-                )
-            if (valid < 0).any():  # pragma: no cover
-                raise ValueError("Population on the hazard grid has negative values.")
-            total += float(valid.sum(dtype=np.float64))
+    for window in _windows(shape, block_shape):
+        with _aligned_population_reader(
+            population,
+            crs=crs,
+            transform=transform,
+            window=window,
+        ) as aligned:
+            values = aligned.read(1, masked=True)
+        valid = np.asarray(values.compressed(), dtype=float)
+        if not np.isfinite(valid).all():  # pragma: no cover
+            raise ValueError(
+                "Population on the hazard grid has values that are not real numbers, other than no-data."
+            )
+        if (valid < 0).any():  # pragma: no cover
+            raise ValueError("Population on the hazard grid has negative values.")
+        total += float(valid.sum(dtype=np.float64))
     return total
 
 
@@ -1282,6 +1322,31 @@ def _safe_block_shape(
     rows = min(block_shape[0], _DEFAULT_BLOCK_SHAPE[0], shape[0])
     columns = min(block_shape[1], _DEFAULT_BLOCK_SHAPE[1], shape[1])
     return rows, columns
+
+
+def _split_window(window: Window, block_shape: tuple[int, int]) -> Iterator[Window]:
+    """Cut a window into blocks no larger than the block size.
+
+    Args:
+        window: The window to cut. Its offsets and sizes are whole numbers.
+        block_shape: The largest block, as rows and columns.
+
+    Yields:
+        rasterio.windows.Window: Blocks that together cover the window.
+
+    Examples:
+        >>> len(list(_split_window(Window(2, 2, 5, 5), (3, 3))))
+        4
+    """
+    (row_start, row_stop), (col_start, col_stop) = window.toranges()
+    row_start, row_stop = int(row_start), int(row_stop)
+    col_start, col_stop = int(col_start), int(col_stop)
+    for row in range(row_start, row_stop, block_shape[0]):
+        for column in range(col_start, col_stop, block_shape[1]):
+            yield Window.from_slices(
+                (row, min(row + block_shape[0], row_stop)),
+                (column, min(column + block_shape[1], col_stop)),
+            )
 
 
 def _windows(

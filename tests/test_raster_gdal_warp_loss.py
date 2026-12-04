@@ -1,0 +1,93 @@
+"""Tests that a wide hazard grid loses no population in the raster path.
+
+Some GDAL builds (the one inside Rasterio 1.4.x) drop part of the last source
+column when one very large view is warped in a single step. The raster path
+therefore warps one small block at a time.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pytest
+import rasterio
+from rasterio.transform import from_origin
+
+from population_exposure import assign_population
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def write_world_rasters(tmp_path: Path) -> tuple[Path, Path, np.ndarray]:
+    """Write a fine population raster and a wide, aligned 0.25-degree hazard raster.
+
+    Args:
+        tmp_path: The folder to write both files into.
+
+    Returns:
+        tuple[pathlib.Path, pathlib.Path, numpy.ndarray]: The hazard path, the
+        population path, and the population values.
+
+    Examples:
+        >>> write_world_rasters(tmp_path)  # doctest: +SKIP
+        (PosixPath('hazard.tif'), PosixPath('population.tif'), array(...))
+    """
+    rng = np.random.default_rng(70)
+    values = rng.integers(0, 50, size=(2880, 5760)).astype("float32")
+    values[:64, :64] = -9999
+    population = tmp_path / "population.tif"
+    with rasterio.open(
+        population,
+        "w",
+        driver="GTiff",
+        height=2880,
+        width=5760,
+        count=1,
+        dtype="float32",
+        crs="EPSG:4326",
+        transform=from_origin(-180, 90, 0.0625, 0.0625),
+        nodata=-9999,
+        tiled=True,
+        blockxsize=256,
+        blockysize=256,
+        compress="deflate",
+        zlevel=1,
+    ) as dataset:
+        dataset.write(values, 1)
+    hazard = tmp_path / "hazard.tif"
+    with rasterio.open(
+        hazard,
+        "w",
+        driver="GTiff",
+        height=720,
+        width=1440,
+        count=1,
+        dtype="float32",
+        crs="EPSG:4326",
+        transform=from_origin(-180, 90, 0.25, 0.25),
+    ) as dataset:
+        dataset.write(np.zeros((720, 1440), dtype="float32"), 1)
+    return hazard, population, np.where(values == -9999, 0, values)
+
+
+def test_wide_hazard_grid_keeps_every_person(tmp_path: Path) -> None:
+    """The population total and every column survive the move to a wide grid."""
+    hazard_path, population_path, values = write_world_rasters(tmp_path)
+
+    with rasterio.open(hazard_path) as hazard:
+        result = assign_population(hazard, population_path)
+
+        expected = float(values.sum(dtype="float64"))
+        assert result.attrs["population_aligned_total"] == pytest.approx(
+            expected, abs=1
+        )
+
+        by_column = values.sum(axis=0, dtype="float64").reshape(1440, 4).sum(axis=1)
+        columns = np.zeros(1440)
+        for window, _, people in result.iter_blocks():
+            columns[window.col_off : window.col_off + window.width] += people.filled(
+                0
+            ).sum(axis=0)
+        np.testing.assert_allclose(columns, by_column, atol=1e-3)
