@@ -196,3 +196,31 @@ def test_option_works_with_antimeridian_split(tmp_path: Path) -> None:
 
     assert result["population"].item() == pytest.approx(expected["population"].item())
     assert result.geometry.iloc[0].geom_type == "GeometryCollection"
+
+
+def test_polygons_that_share_an_edge_are_counted_once(population: Path) -> None:
+    pieces = [box(0, 0, 1, 2), box(1, 0, 2, 2)]
+    hazard = frame(GeometryCollection([*pieces, LINE]))
+
+    result = assign_population(hazard, population, keep_polygon_parts=True)
+
+    assert result["population"].item() == 10.0
+
+
+def test_overlapping_polygons_in_one_collection_are_not_double_counted(
+    population: Path,
+) -> None:
+    pieces = [box(0, 0, 1.5, 2), box(0.5, 0, 2, 2)]
+    hazard = frame(GeometryCollection(pieces))
+
+    result = assign_population(hazard, population, keep_polygon_parts=True)
+
+    assert result["population"].item() == 10.0
+
+
+def test_an_invalid_polygon_part_is_still_refused(population: Path) -> None:
+    bowtie = Polygon([(0, 0), (2, 2), (2, 0), (0, 2)])
+    hazard = frame(GeometryCollection([bowtie, box(5, 5, 6, 6)]))
+
+    with pytest.raises(ValueError, match="invalid"):
+        assign_population(hazard, population, keep_polygon_parts=True)

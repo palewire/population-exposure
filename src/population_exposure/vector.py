@@ -364,14 +364,41 @@ def _with_polygon_parts_only(
             )
         if other_parts:
             dropped.append(label)
-        geometries[position] = (
-            polygons[0] if len(polygons) == 1 else shapely.MultiPolygon(polygons)
-        )
+        geometries[position] = _combine_polygons(polygons)
     cleaned = cast("gpd.GeoDataFrame", hazard.copy())
     cleaned[hazard.geometry.name] = gpd.GeoSeries(
         geometries, index=hazard.index, crs=hazard.crs
     )
     return cleaned, dropped
+
+
+def _combine_polygons(polygons: list[shapely.Polygon]) -> BaseGeometry:
+    """Join polygon parts into one Polygon or MultiPolygon.
+
+    Valid parts are merged, so parts that share an edge or overlap become one
+    clean shape and no area is counted twice. If any part is itself invalid,
+    the parts are only grouped, so the usual invalid-geometry check still
+    refuses the row.
+
+    Args:
+        polygons: The non-empty polygon parts. At least one is required.
+
+    Returns:
+        BaseGeometry: A Polygon for one part, otherwise a Polygon or
+        MultiPolygon.
+
+    Examples:
+        >>> from shapely.geometry import box
+        >>> _combine_polygons([box(0, 0, 1, 1), box(1, 0, 2, 1)]).geom_type
+        'Polygon'
+        >>> _combine_polygons([box(0, 0, 1, 1), box(5, 5, 6, 6)]).geom_type
+        'MultiPolygon'
+    """
+    if len(polygons) == 1:
+        return polygons[0]
+    if all(polygon.is_valid for polygon in polygons):
+        return cast("BaseGeometry", shapely.union_all(polygons))
+    return shapely.MultiPolygon(polygons)
 
 
 def _flat_polygons(geometry: BaseGeometry) -> tuple[list[shapely.Polygon], int]:
