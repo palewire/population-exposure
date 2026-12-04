@@ -40,6 +40,7 @@ def test_public_api_is_limited_to_documented_symbols() -> None:
         "CrsMismatchError",
         "MissingPopulationDataError",
         "PartialCoverageError",
+        "PopulationGrid",
         "RasterAssignment",
         "assign_population",
         "populations",

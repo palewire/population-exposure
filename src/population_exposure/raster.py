@@ -41,6 +41,8 @@ if TYPE_CHECKING:
     from rasterio.coords import BoundingBox
     from shapely.geometry.base import BaseGeometry
 
+    from population_exposure.grid import PopulationSource
+
 RasterSource: TypeAlias = str | PathLike[str] | DatasetReader
 _DEFAULT_BLOCK_SHAPE = (256, 256)
 
@@ -205,7 +207,7 @@ class RasterAssignment:
 
 def assign_raster_population(
     hazard: RasterSource,
-    population: RasterSource,
+    population: PopulationSource,
     *,
     population_column: str,
     hazard_band: int | None,

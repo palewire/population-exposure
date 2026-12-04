@@ -26,7 +26,6 @@ from population_exposure._crs import (
 )
 from population_exposure._errors import MissingPopulationDataError, PartialCoverageError
 from population_exposure.raster import (
-    RasterSource,
     covered_by_raster,
     data_is_complete,
     describe_overhang,
@@ -43,6 +42,8 @@ if TYPE_CHECKING:
     import pandas as pd
     from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
+
+    from population_exposure.grid import PopulationSource
 
 _ROW_ID = "__population_exposure_row__"
 _POLYGON_TYPES = frozenset({"Polygon", "MultiPolygon"})
@@ -83,7 +84,7 @@ _HALF_SURFACE_TOLERANCE = 1e-12
 
 def assign_vector_population(
     hazard: gpd.GeoDataFrame | Path,
-    population: RasterSource,
+    population: PopulationSource,
     *,
     population_column: str,
     antimeridian: AntimeridianMode,

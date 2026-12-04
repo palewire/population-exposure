@@ -7,12 +7,14 @@ from population_exposure._errors import (
     PartialCoverageError,
 )
 from population_exposure.assignment import assign_population
+from population_exposure.grid import PopulationGrid
 from population_exposure.raster import RasterAssignment
 
 __all__ = [
     "CrsMismatchError",
     "MissingPopulationDataError",
     "PartialCoverageError",
+    "PopulationGrid",
     "RasterAssignment",
     "assign_population",
     "populations",

@@ -488,9 +488,13 @@ class PopulationCheck:
         Args:
             reader: The open population raster.
             resolved: The result of ``resolve_for_assignment``. A saved total
-                is neither used nor recorded when the caller opened the
-                reader, because the file on disk may have been replaced while
-                the reader stayed open.
+                from the cache or a receipt is neither used nor recorded when
+                the caller opened the reader, because the file on disk may
+                have been replaced while the reader stayed open. The one
+                exception is a total the caller already vouches for, held in
+                ``known_total``. A ``PopulationGrid`` sets it after checking
+                the file once, and that total is used even though the grid
+                gives an open reader.
             seen: The file's key from ``identify``, taken before the raster
                 was opened. A saved total is neither used nor recorded unless
                 the file still has this key.
@@ -505,6 +509,8 @@ class PopulationCheck:
             10.0
         """
         raster.check_population_structure(reader)
+        if resolved.known_total is not None:
+            return resolved.known_total
         key = None
         if not isinstance(resolved.source, DatasetReader) and len(reader.files) == 1:
             receipt_total = resolved.receipt_total()

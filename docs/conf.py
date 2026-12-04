@@ -41,6 +41,7 @@ nitpick_ignore = [
     ("py:class", "Path"),
     ("py:class", "PathLike"),
     ("py:class", "RasterSource"),
+    ("py:class", "PopulationSource"),
     ("py:class", "Window"),
     ("py:class", "gpd.GeoDataFrame"),
     ("py:class", "np.ma.MaskedArray"),
