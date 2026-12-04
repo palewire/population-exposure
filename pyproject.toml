@@ -202,7 +202,7 @@ known_first_party = ["population_exposure"]
 [tool.deptry.per_rule_ignores]
 # The scripts/ helpers run only in development, so a dev dependency is enough.
 DEP004 = ["click"]
-# Affine is only named in type hints, and Deptry skips imports under TYPE_CHECKING.
+# Affine is only imported under TYPE_CHECKING, and Deptry does not count those imports.
 # It is declared so that installs get affine 3.0 or newer, which the corner math needs.
 DEP002 = ["affine"]
 
