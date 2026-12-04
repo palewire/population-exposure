@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from os import PathLike
 
+    from population_exposure.grid import PopulationSource
     from population_exposure.populations._models import SelectionInfo, SourceInfo
     from population_exposure.populations._sources import SourceSpec
     from population_exposure.raster import RasterSource
@@ -64,10 +65,13 @@ class ResolvedPopulation:
         source: A local file path or an open raster reader.
         metadata: Facts about the source, to be saved in the ``attrs`` of the
             result. Empty for a file the user supplied.
+        known_total: The population total of a ``PopulationGrid``, which was
+            checked when the grid was made. None for everything else.
     """
 
     source: RasterSource
     metadata: Mapping[str, object]
+    known_total: float | None = None
 
     def receipt_total(self) -> float | None:
         """Return the population total saved in a verified receipt, if any.
@@ -329,11 +333,12 @@ def register(
         ) from error
 
 
-def resolve_for_assignment(population: RasterSource) -> ResolvedPopulation:
+def resolve_for_assignment(population: PopulationSource) -> ResolvedPopulation:
     """Turn a catalog choice into a file, and pass paths and open readers through.
 
     Args:
-        population: A catalog choice, a file path, or an open Rasterio reader.
+        population: A catalog choice, a file path, an open Rasterio reader, or
+            a ``PopulationGrid``.
 
     Returns:
         The raster to use, plus any catalog facts found in a trusted receipt.
@@ -348,6 +353,11 @@ def resolve_for_assignment(population: RasterSource) -> ResolvedPopulation:
         >>> resolve_for_assignment("population.tif")  # doctest: +SKIP
         ResolvedPopulation(source=PosixPath('population.tif'), metadata=mappingproxy({}))
     """
+    # Imported here because the grid module imports this one.
+    from population_exposure.grid import PopulationGrid
+
+    if isinstance(population, PopulationGrid):
+        return population.resolved
     if isinstance(population, DatasetReader):
         return ResolvedPopulation(population, MappingProxyType({}))
     if isinstance(population, os.PathLike):

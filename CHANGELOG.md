@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Add `PopulationGrid`, for calling `assign_population` many times with the
+  same population file. It opens the file and checks every cell once, then you
+  pass it as `population` on every call. Before, an open Rasterio reader was
+  checked cell by cell on every call (about 7 seconds on the LandScan world
+  file), and each call also fingerprinted the file. A call with a grid and one
+  shape takes about 3 milliseconds less than a call with a file path. The
+  results and errors are the same. The docs now say that one call with many
+  shapes is the fastest way of all.
 - Add the `keep_polygon_parts` option for map-shape hazards. Some boundary
   files hold GeometryCollections, which mix polygons with lines or points.
   With the option on, only the polygon parts are counted and the lines and

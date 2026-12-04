@@ -185,7 +185,7 @@ inputs you give it.
 | Option | Meaning |
 | --- | --- |
 | `hazard` | A pandas table, a GeoPandas frame (a table with a column of map shapes), a map-shape file it can read, a GeoTIFF path, or an open Rasterio reader. |
-| `population` | For a hazard table, a pandas table. For map shapes and rasters, use a one-band GeoTIFF of population counts, an open Rasterio reader, or an exact registry selection. |
+| `population` | For a hazard table, a pandas table. For map shapes and rasters, use a one-band GeoTIFF of population counts, an open Rasterio reader, a `pe.PopulationGrid`, or an exact registry selection. |
 | `cell_columns` | The name of one key column, or a list of key columns, used to match table rows. Only used with tables. The default is `longitude` and `latitude`. |
 | `population_column` | The name of the new column that holds the population. It defaults to `population`. It cannot be the name of a column the hazard already has. |
 | `antimeridian` | What to do with a shape in longitude and latitude that crosses the antimeridian (the line at 180 degrees longitude, where the map wraps around) without being split in two. The safe default, `"error"`, stops with an error. `"split"` takes the short way across the line for the calculation only, and leaves the shapes in your result unchanged. Only used with map-shape hazards. |
@@ -621,6 +621,33 @@ step. If you give it an open Rasterio reader, you own that reader and the
 package never closes it. Keep your hazard and population readers open for as
 long as you use any `RasterAssignment` that refers to them.
 
+### Calling many times
+
+Each call has a small fixed cost: about 12 milliseconds for one shape on the
+LandScan world file, most of it spent on table handling, not on counting
+people. One call with many shapes costs far less per shape (about 0.6
+milliseconds each for 1,000 shapes). So the best way to process many shapes is
+to put them in one table and make one call.
+
+If your shapes arrive one at a time, make a `pe.PopulationGrid` once and pass
+it as `population` every time. It opens the file and checks every cell one
+time. An open Rasterio reader you pass in is checked in full on every call,
+because the file behind it could have been swapped. The grid removes that
+repeated check, which takes seconds on a world file, and saves a few
+milliseconds more on each call by not reopening the file.
+
+```python
+import population_exposure as pe
+
+with pe.PopulationGrid("landscan-global-2024.tif") as grid:
+    for hazard in hazards:
+        exposed = pe.assign_population(hazard, grid)
+```
+
+Close the grid when you finish (the `with` block does it). Do not replace the
+file while the grid is open. A grid takes a file path or a catalog choice, not
+an open reader.
+
 ## Bring your own population raster
 
 If you already have a good local dataset, use a one-band GeoTIFF of finite,
@@ -713,6 +740,9 @@ The public API is kept small on purpose.
 
 ```{eval-rst}
 .. autofunction:: population_exposure.assign_population
+
+.. autoclass:: population_exposure.PopulationGrid
+   :members: close, closed
 
 .. autoclass:: population_exposure.RasterAssignment
    :members: read, iter_blocks

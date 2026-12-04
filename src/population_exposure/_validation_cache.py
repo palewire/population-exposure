@@ -505,6 +505,8 @@ class PopulationCheck:
             10.0
         """
         raster.check_population_structure(reader)
+        if resolved.known_total is not None:
+            return resolved.known_total
         key = None
         if not isinstance(resolved.source, DatasetReader) and len(reader.files) == 1:
             receipt_total = resolved.receipt_total()

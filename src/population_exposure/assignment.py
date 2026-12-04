@@ -26,15 +26,13 @@ from population_exposure._validation import (
     require_complete_keys,
     require_unique_keys,
 )
-from population_exposure.raster import (
-    RasterAssignment,
-    RasterSource,
-    assign_raster_population,
-)
+from population_exposure.raster import RasterAssignment, assign_raster_population
 from population_exposure.vector import assign_vector_population
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+    from population_exposure.grid import PopulationSource
 
 _VECTOR_SUFFIXES = frozenset({".geojson", ".gpkg", ".json", ".shp"})
 _RASTER_SUFFIXES = frozenset({".tif", ".tiff"})
@@ -43,7 +41,7 @@ _RASTER_SUFFIXES = frozenset({".tif", ".tiff"})
 @overload
 def assign_population(
     hazard: gpd.GeoDataFrame,
-    population: RasterSource,
+    population: PopulationSource,
     *,
     cell_columns: str | Sequence[str] = ("longitude", "latitude"),
     population_column: str = "population",
@@ -91,7 +89,7 @@ def assign_population(
 @overload
 def assign_population(
     hazard: DatasetReader,
-    population: RasterSource,
+    population: PopulationSource,
     *,
     cell_columns: str | Sequence[str] = ("longitude", "latitude"),
     population_column: str = "population",
@@ -116,7 +114,7 @@ def assign_population(
 @overload
 def assign_population(
     hazard: str | PathLike[str],
-    population: RasterSource,
+    population: PopulationSource,
     *,
     cell_columns: str | Sequence[str] = ("longitude", "latitude"),
     population_column: str = "population",
@@ -141,7 +139,7 @@ def assign_population(
 
 def assign_population(
     hazard: pd.DataFrame | gpd.GeoDataFrame | str | PathLike[str] | DatasetReader,
-    population: pd.DataFrame | RasterSource,
+    population: pd.DataFrame | PopulationSource,
     *,
     cell_columns: str | Sequence[str] = ("longitude", "latitude"),
     population_column: str = "population",
@@ -220,7 +218,8 @@ def assign_population(
             path to a GeoTIFF, or an open Rasterio reader.
         population: For a table hazard, a pandas table. For a vector or
             raster hazard, a path to a population-count GeoTIFF, an open
-            Rasterio reader, or a catalog choice such as
+            Rasterio reader, a ``PopulationGrid`` (opened and checked once,
+            for many calls), or a catalog choice such as
             ``"worldpop-global-1km:2020"``.
         cell_columns: One key column, or a list of key columns, used only for
             table hazards.
