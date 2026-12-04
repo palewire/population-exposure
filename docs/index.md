@@ -1,6 +1,6 @@
 # population-exposure
 
-Add population counts to hazard tables, map shapes (polygons), and raster cells. A raster is a map made of a grid of square cells, each holding one number.
+Add population counts to footprint tables, map shapes (polygons), and raster cells. The footprint is the area you want a population count for, such as a storm's path, an alert zone or a county. It can be a table of rows, a set of map shapes, or a raster. A raster is a map made of a grid of square cells, each holding one number.
 
 ## Installation
 
@@ -25,7 +25,7 @@ file really came from the publisher.
 | Source | Population, years, and grid | How counts are placed | Choose it for | Access and main limitation |
 | --- | --- | --- | --- | --- |
 | [`worldpop-global-1km`](https://doi.org/10.5258/SOTON/WP00647) | **Residential**, modeled estimates.<br>2000-2020, yearly.<br>30 arc-seconds (about 1 km). | The archived, unconstrained Global 2000-2020 1 km mosaic, not its separately published UN-adjusted branch. | Annual residential estimates. | Automatic CC BY download (about 0.8-1.2 GB/year).<br>**Limitation:** annual model layers, not annual local census observations. |
-| [`ghsl-r2023a-mollweide-1km`](https://doi.org/10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE) | **Residential**, modeled and harmonized estimates.<br>1975-2020, five-year epochs.<br>1 km World Mollweide equal-area grid. | Census and administrative totals are distributed with built-up data. | Comparable historical residential snapshots and area-based work. | Automatic download under the [European Commission reuse notice](https://eur-lex.europa.eu/eli/dec/2011/833/oj).<br>**Limitation:** not independent of built-up hazards; nominal cell size is not source-total precision. |
+| [`ghsl-r2023a-mollweide-1km`](https://doi.org/10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE) | **Residential**, modeled and harmonized estimates.<br>1975-2020, five-year epochs.<br>1 km World Mollweide equal-area grid. | Census and administrative totals are distributed with built-up data. | Comparable historical residential snapshots and area-based work. | Automatic download under the [European Commission reuse notice](https://eur-lex.europa.eu/eli/dec/2011/833/oj).<br>**Limitation:** not independent of built-up footprints; nominal cell size is not source-total precision. |
 | [`gpwv4-r11-count`](https://doi.org/10.7927/H4JW8BX5) | **Residential** reference-year estimates.<br>2000-2020, five-year epochs.<br>30 arc-seconds (about 1 km). | Census and register totals are allocated proportionally from source units. | A transparent census-based baseline. | CC BY download with Earthdata authentication (about 405 MB/epoch).<br>**Limitation:** source units vary by place; 1 km cells are not 1 km enumeration. |
 | [`chambers-hybrid`](https://doi.org/10.5281/zenodo.6011021) | **Residential** counts.<br>1950-2020, yearly.<br>0.25 degrees. | Histsoc (1950-1999), GPWv4 (2000-2020), and UN World Population Prospects demographic data. | Long annual history, especially climate work aligned to ERA5. | Automatic CC BY download; 4.1 GB shared source.<br>**Limitation:** pre-2000 0.5-degree data were upscaled; treat local outliers as best-effort, and do not assume consistency across the 2000 seam. |
 | [`landscan-global`](https://doi.org/10.48690/1532445) | **Ambient**, un-warned average 24-hour presence.<br>2000-2024, yearly.<br>30 arc-seconds (about 1 km). | Ambient counts estimate where people may be present, rather than home residence. | Disaster response and presence-style exposure. | Manual licensed acquisition; no redistribution.<br>**Limitation:** not residents or event-time occupancy; annual releases can change methods and inputs. |
@@ -118,7 +118,7 @@ print(
 NWS information is public domain unless specifically noted otherwise; see the
 [NOAA/NWS use terms](https://www.weather.gov/disclaimer).
 
-## Raster hazard exposure
+## Raster footprint exposure
 
 The [M 7.1 Ridgecrest earthquake](https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511)
 struck near Searles Valley, California, on July 6, 2019. The official USGS
@@ -146,13 +146,13 @@ archive_url = (
     "atlas/1594160054783/download/raster.zip"
 )
 archive_path = Path("ridgecrest-shakemap-raster.zip")
-hazard_directory = Path("ridgecrest-shakemap")
+footprint_directory = Path("ridgecrest-shakemap")
 urlretrieve(archive_url, archive_path)
 with ZipFile(archive_path) as archive:
-    archive.extract("mmi_mean.flt", hazard_directory)
-    archive.extract("mmi_mean.hdr", hazard_directory)
+    archive.extract("mmi_mean.flt", footprint_directory)
+    archive.extract("mmi_mean.hdr", footprint_directory)
 
-with rasterio.open(hazard_directory / "mmi_mean.flt") as source:
+with rasterio.open(footprint_directory / "mmi_mean.flt") as source:
     profile = source.profile | {"driver": "GTiff", "crs": "EPSG:4326"}
     with rasterio.open("ridgecrest-mmi.tif", "w", **profile) as destination:
         destination.write(source.read(1), 1)
@@ -175,27 +175,27 @@ cells it covers) and from the exact table match shown below.
 
 ## `assign_population()` options
 
-`assign_population(hazard, population, *, cell_columns=("longitude",
+`assign_population(footprint, population, *, cell_columns=("longitude",
 "latitude"), population_column="population", antimeridian="error",
 allow_overlaps=False, keep_polygon_parts=False, allow_reprojection=False,
 allow_partial_coverage=False, allow_missing_population_data=False,
-hazard_band=None, conservation_tolerance=None)` picks the right method based on the kinds of
+footprint_band=None, conservation_tolerance=None)` picks the right method based on the kinds of
 inputs you give it.
 
 | Option | Meaning |
 | --- | --- |
-| `hazard` | A pandas table, a GeoPandas frame (a table with a column of map shapes), a map-shape file it can read, a GeoTIFF path, or an open Rasterio reader. |
-| `population` | For a hazard table, a pandas table. For map shapes and rasters, use a one-band GeoTIFF of population counts, an open Rasterio reader, a `pe.PopulationGrid`, or an exact registry selection. |
+| `footprint` | A pandas table, a GeoPandas frame (a table with a column of map shapes), a map-shape file it can read, a GeoTIFF path, or an open Rasterio reader. |
+| `population` | For a footprint table, a pandas table. For map shapes and rasters, use a one-band GeoTIFF of population counts, an open Rasterio reader, a `pe.PopulationGrid`, or an exact registry selection. |
 | `cell_columns` | The name of one key column, or a list of key columns, used to match table rows. Only used with tables. The default is `longitude` and `latitude`. |
-| `population_column` | The name of the new column that holds the population. It defaults to `population`. It cannot be the name of a column the hazard already has. |
-| `antimeridian` | What to do with a shape in longitude and latitude that crosses the antimeridian (the line at 180 degrees longitude, where the map wraps around) without being split in two. The safe default, `"error"`, stops with an error. `"split"` takes the short way across the line for the calculation only, and leaves the shapes in your result unchanged. Only used with map-shape hazards. |
-| `allow_overlaps` | Allows polygons that overlap each other. The default is `False`, because adding up separate totals for overlapping shapes would count the shared area more than once. Only used with map-shape hazards. |
-| `keep_polygon_parts` | Accepts a map shape that is a GeometryCollection (a bundle of mixed shape types, such as polygons plus stray lines or points, which some county boundary files contain) by keeping only its polygon parts. Lines and points are dropped for the calculation, never widened into areas. The default is `False`, so a collection stops with an error that points to this option. A collection with no polygon parts at all always stops with an error. Your result keeps the original shapes, and the rows that lost parts are listed under `rows_with_dropped_parts` in `result.attrs["population_assignment"]` (only when the option is on). Only used with map-shape hazards. |
-| `allow_reprojection` | Lets the package convert between coordinate systems for you. (A coordinate system, or CRS, is the way a map turns locations on the round Earth into flat numbers.) For map-shape hazards, the shapes are moved into the population raster's CRS. For raster hazards, the population raster is reshaped to fit the hazard's CRS and grid. The default is `False`, so a mismatch stops with an error. |
-| `allow_partial_coverage` | Allows a hazard that reaches past the outer edge of the population raster, and reports how much of it the raster covered. This includes a hazard entirely outside the raster, which gets zero coverage and no population (`NaN` for a map shape). The default is `False`, so a hazard only partly covered stops with an error. Used with map-shape and raster hazards. |
-| `allow_missing_population_data` | Allows a hazard where the population raster has no values anywhere. The default is `False`, so a hazard that sits only on no-data stops with an error. Map-shape features get `NaN` (not a number, meaning unknown), never `0`. This works row by row: if only some features have no values, only those rows are `NaN` and the rest are worked out as usual. A hazard with only some missing data needs no permission. It is always allowed and always reported. Used with map-shape and raster hazards. |
-| `hazard_band` | The number of the hazard band to use, counting from 1. Only used with hazard rasters that have more than one band (layer). A raster with one band uses band 1 automatically. |
-| `conservation_tolerance` | How far the totals may differ when a population raster is lined up with a hazard raster. This checks only the math of moving counts onto a new grid. Only used with raster hazards. It defaults to `1e-6` when both rasters use the same CRS, or `1e-3` when `allow_reprojection=True`. |
+| `population_column` | The name of the new column that holds the population. It defaults to `population`. It cannot be the name of a column the footprint already has. |
+| `antimeridian` | What to do with a shape in longitude and latitude that crosses the antimeridian (the line at 180 degrees longitude, where the map wraps around) without being split in two. The safe default, `"error"`, stops with an error. `"split"` takes the short way across the line for the calculation only, and leaves the shapes in your result unchanged. Only used with map-shape footprints. |
+| `allow_overlaps` | Allows polygons that overlap each other. The default is `False`, because adding up separate totals for overlapping shapes would count the shared area more than once. Only used with map-shape footprints. |
+| `keep_polygon_parts` | Accepts a map shape that is a GeometryCollection (a bundle of mixed shape types, such as polygons plus stray lines or points, which some county boundary files contain) by keeping only its polygon parts. Lines and points are dropped for the calculation, never widened into areas. The default is `False`, so a collection stops with an error that points to this option. A collection with no polygon parts at all always stops with an error. Your result keeps the original shapes, and the rows that lost parts are listed under `rows_with_dropped_parts` in `result.attrs["population_assignment"]` (only when the option is on). Only used with map-shape footprints. |
+| `allow_reprojection` | Lets the package convert between coordinate systems for you. (A coordinate system, or CRS, is the way a map turns locations on the round Earth into flat numbers.) For map-shape footprints, the shapes are moved into the population raster's CRS. For raster footprints, the population raster is reshaped to fit the footprint's CRS and grid. The default is `False`, so a mismatch stops with an error. |
+| `allow_partial_coverage` | Allows a footprint that reaches past the outer edge of the population raster, and reports how much of it the raster covered. This includes a footprint entirely outside the raster, which gets zero coverage and no population (`NaN` for a map shape). The default is `False`, so a footprint only partly covered stops with an error. Used with map-shape and raster footprints. |
+| `allow_missing_population_data` | Allows a footprint where the population raster has no values anywhere. The default is `False`, so a footprint that sits only on no-data stops with an error. Map-shape features get `NaN` (not a number, meaning unknown), never `0`. This works row by row: if only some features have no values, only those rows are `NaN` and the rest are worked out as usual. A footprint with only some missing data needs no permission. It is always allowed and always reported. Used with map-shape and raster footprints. |
+| `footprint_band` | The number of the footprint band to use, counting from 1. Only used with footprint rasters that have more than one band (layer). A raster with one band uses band 1 automatically. |
+| `conservation_tolerance` | How far the totals may differ when a population raster is lined up with a footprint raster. This checks only the math of moving counts onto a new grid. Only used with raster footprints. It defaults to `1e-6` when both rasters use the same CRS, or `1e-3` when `allow_reprojection=True`. |
 
 Some boundary files hold GeometryCollections, which mix polygons with lines or
 points. Pass `keep_polygon_parts=True` to count only the polygon parts. Check
@@ -211,7 +211,7 @@ share leaves behind. It does not round to whole people, because rounding hides
 real uncertainty. If you want whole people, round the column yourself:
 
 ```python
-exposed = pe.assign_population(hazard, population)
+exposed = pe.assign_population(footprint, population)
 exposed["population"] = exposed["population"].round()
 ```
 
@@ -219,14 +219,14 @@ exposed["population"] = exposed["population"].round()
 
 For tables, the key values must be filled in and must be unique in both inputs.
 The package never rounds them, trims spaces, or cleans them up in any other way.
-If a hazard row has no match, you get an error. The package does not guess a
+If a footprint row has no match, you get an error. The package does not guess a
 population or leave it blank.
 
 Map-shape inputs need a coordinate system. Their shapes must be valid, must not
 be empty, and must be a `Polygon` or `MultiPolygon`.
 
 Table keys must be complete and unique in both inputs. They are never rounded,
-trimmed, or otherwise normalized. An unmatched hazard row raises an error
+trimmed, or otherwise normalized. An unmatched footprint row raises an error
 rather than receiving a guessed or missing population value.
 
 Vector inputs must have a coordinate system and valid, non-empty `Polygon` or
@@ -234,39 +234,39 @@ Vector inputs must have a coordinate system and valid, non-empty `Polygon` or
 
 ## Coordinate systems
 
-The hazard and the population must use the same coordinate system. If they do
+The footprint and the population must use the same coordinate system. If they do
 not, the package stops and explains the problem. It does not quietly move your
 boundaries:
 
 ```text
-hazard and population coordinate systems do not match: hazard uses EPSG:4326
+footprint and population coordinate systems do not match: footprint uses EPSG:4326
 and population uses ESRI:54009. Matching coordinate systems are required by
 default because reprojection moves boundaries and can shift population into or
-out of the result. For a vector hazard, transform the hazard with
-hazard.to_crs("ESRI:54009"), or opt in to automatic reprojection with
-pe.assign_population(hazard, population, allow_reprojection=True), which adds
+out of the result. For a vector footprint, transform the footprint with
+footprint.to_crs("ESRI:54009"), or opt in to automatic reprojection with
+pe.assign_population(footprint, population, allow_reprojection=True), which adds
 enough points along every boundary to keep curves accurate. For a raster
-hazard, warp the population raster to the hazard grid instead.
+footprint, warp the population raster to the footprint grid instead.
 ```
 
 The package is strict here because switching coordinate systems really does
 change the result. It is not just a change of format. Pick the direction that
-fits your hazard:
+fits your footprint:
 
-- **Map-shape hazard:** move the hazard shapes into the population raster's CRS.
+- **Map-shape footprint:** move the footprint shapes into the population raster's CRS.
   A straight line in one coordinate system is usually a curve in another. If you
   move only the corners, you can cut off those curves and change the answer.
-- **Raster hazard:** reshape the population raster to fit the hazard's CRS and
+- **Raster footprint:** reshape the population raster to fit the footprint's CRS and
   grid. The package does this with sum resampling, a method that adds up the
   counts so no people are created or lost. It changes how the grid is laid out,
   and it can cause a very small difference in the totals.
 
-For map shapes, you can move the hazard yourself and keep full control:
+For map shapes, you can move the footprint yourself and keep full control:
 
 ```python
 import population_exposure as pe
 
-aligned = hazard.to_crs("ESRI:54009")
+aligned = footprint.to_crs("ESRI:54009")
 exposed = pe.assign_population(aligned, population)
 ```
 
@@ -275,7 +275,7 @@ Or ask the package to do it for you:
 ```python
 import population_exposure as pe
 
-exposed = pe.assign_population(hazard, population, allow_reprojection=True)
+exposed = pe.assign_population(footprint, population, allow_reprojection=True)
 ```
 
 When the package moves map shapes for you, it adds extra points along each
@@ -291,7 +291,7 @@ way around the world. Half a turn is 180 degrees, or 200 grads, depending on the
 units that coordinate system uses. You can split the shape yourself, or you can
 ask the package to take the shorter route:
 ```python
-exposed = pe.assign_population(hazard, population, antimeridian="split")
+exposed = pe.assign_population(footprint, population, antimeridian="split")
 ```
 
 When you ask for this, the package unwraps the rings that make up each shape,
@@ -304,19 +304,19 @@ support, and population. Your result keeps your original shapes. If a shape goes
 beyond the area that the population raster's projection can show, you still get
 an error.
 
-For rasters, automatic reprojection reshapes the population raster to fit the hazard grid:
+For rasters, automatic reprojection reshapes the population raster to fit the footprint grid:
 
 ```python
 import population_exposure as pe
 
 assignment = pe.assign_population(
-    "hazard.tif",
+    "footprint.tif",
     "population-counts.tif",
     allow_reprojection=True,
 )
 ```
 
-The reshaped raster uses coverage-weighted sum resampling. Each hazard cell gets
+The reshaped raster uses coverage-weighted sum resampling. Each footprint cell gets
 the counts from the parts of population cells that overlap it, in proportion to
 the overlap. The package then reports how far the totals drifted apart. That
 number checks the math only. It does not check the population data, and it is
@@ -329,13 +329,13 @@ applies to it.
 
 Before you trust a population number, two separate things must be true.
 
-1. **Coverage.** Does the population raster reach over the hazard? A polygon that
+1. **Coverage.** Does the population raster reach over the footprint? A polygon that
    hangs half off the edge of a national raster is not fully covered.
 2. **Data support.** Does the raster hold real values there? Where a grid's
    makers had nothing to say, such as over ocean or unmapped land, the grid
    usually records a no-data marker instead of a number.
 
-These are different questions, and the package treats them separately. A hazard
+These are different questions, and the package treats them separately. A footprint
 can sit well inside a raster's edge and still land entirely on no-data.
 
 A no-data cell does not mean zero people. It means there is no answer. It does
@@ -354,28 +354,28 @@ nothing to add up. You can allow that case on purpose.
 
 | Rule | Default | How to allow it |
 | --- | --- | --- |
-| Coverage: hazard reaches past the raster | Error | `allow_partial_coverage=True` |
+| Coverage: footprint reaches past the raster | Error | `allow_partial_coverage=True` |
 | Data support: some values missing | Allowed, and reported in every result | Nothing needed |
 | Data support: no values at all | Error | `allow_missing_population_data=True` |
 
 | Rule | Default | Opt-in |
 | --- | --- | --- |
-| Coverage: hazard reaches past the raster | Raises | `allow_partial_coverage=True` |
+| Coverage: footprint reaches past the raster | Raises | `allow_partial_coverage=True` |
 | Data support: some values missing | Allowed, reported in every result | none needed |
 | Data support: no values at all | Raises | `allow_missing_population_data=True` |
 
 ### Coverage
 
-A hazard must sit inside the population raster. If part of it reaches past the
+A footprint must sit inside the population raster. If part of it reaches past the
 raster's edge, the population total would quietly leave out everyone in the
 missing part. So the package stops:
 
 ```text
-1 hazard feature reaches outside the population raster: 'zone-a' covered 50.0%.
+1 footprint feature reaches outside the population raster: 'zone-a' covered 50.0%.
 Complete coverage is required by default because the returned population would
 otherwise leave out everyone in the part of the feature the raster does not
 reach. Clip or revise the geometry so it fits inside the raster, or opt in with
-pe.assign_population(hazard, population, allow_partial_coverage=True), which
+pe.assign_population(footprint, population, allow_partial_coverage=True), which
 returns the partial total plus the 'population_coverage_fraction' and
 'population_coverage_complete' columns.
 ```
@@ -385,7 +385,7 @@ Clip or redraw the shape, or choose to accept the partial answer:
 ```python
 import population_exposure as pe
 
-exposed = pe.assign_population(hazard, population, allow_partial_coverage=True)
+exposed = pe.assign_population(footprint, population, allow_partial_coverage=True)
 print(exposed[["population", "population_coverage_fraction"]])
 ```
 
@@ -400,19 +400,19 @@ complete one:
 | `population_coverage_fraction` | The share of the feature's **physical surface area on Earth** that sits inside the raster, from 0 to 1. It is measured along the curve of the Earth, using the WGS84 ellipsoid (the standard model of the Earth's shape). It is not the share of people counted. Do not use it to scale up or guess at the partial population total, because people are not spread evenly. A feature that is fully covered reports exactly `1.0`. |
 | `population_coverage_complete` | `True` when the whole feature sits inside the raster. It uses the population grid to decide, which is the same test the strict default uses. It is exactly the same as `population_coverage_fraction == 1.0`, so the two can never disagree. |
 
-A hazard that reaches past the raster's edge by a tiny **distance** still
+A footprint that reaches past the raster's edge by a tiny **distance** still
 counts as fully covered. The allowance is one ten-thousandth of the shorter side
 of one population cell, so it is about 0.09 meters for LandScan. It is measured
-as a distance along the edge, not as a share of the hazard's area. This matters
+as a distance along the edge, not as a share of the footprint's area. This matters
 because real world files often stop a hair short of the edge of the world. The
 LandScan file ends 1.4e-8 degrees short of 180 degrees east and 7e-10 degrees
-short of 90 degrees south. A hazard that reaches those edges is covered, and
-`population_coverage_fraction` is exactly `1.0`. A hazard that reaches past the
+short of 90 degrees south. A footprint that reaches those edges is covered, and
+`population_coverage_fraction` is exactly `1.0`. A footprint that reaches past the
 edge by more than the allowance is partial. Its fraction is the real share
 inside the raster, kept just under 1 if the share is that close to 1. The error
-names how far the hazard reaches past each side, and shows enough digits to
+names how far the footprint reaches past each side, and shows enough digits to
 tell, for example, `99.99%` from `100.0%`. The same allowance applies to
-vector hazards, to raster hazards, and to the population data check.
+vector footprints, to raster footprints, and to the population data check.
 
 For longitude-latitude coordinates, the package breaks
 each boundary edge into pieces no longer than 0.1 degrees. In the package's
@@ -439,7 +439,7 @@ raster that runs from -180 to 180, a polygon from 170 to 190 degrees is half
 outside the raster. The error says so. The raster has no wrapped edge that would
 hint at a shorter route.
 
-If the hazard also uses a different coordinate system, you get the
+If the footprint also uses a different coordinate system, you get the
 coordinate-system error first. With `allow_reprojection=True`, coverage is
 measured on the shape after it has been moved correctly.
 
@@ -494,12 +494,12 @@ A feature with no population data anywhere is different. There is nothing to add
 up. So the package stops instead of reporting a zero it cannot back up:
 
 ```text
-1 hazard feature has no population values anywhere the raster covers it:
+1 footprint feature has no population values anywhere the raster covers it:
 'zone-a' has population data for 0.0%. Every cell the raster supplies there is
 no-data. No-data records that the population source has nothing to say about a
 place, so it is not evidence that nobody lives there and is not reported as
 zero. Use a population raster with values there, or opt in with
-pe.assign_population(hazard, population, allow_missing_population_data=True),
+pe.assign_population(footprint, population, allow_missing_population_data=True),
 which returns NaN for those features alongside the
 'population_data_fraction' and 'population_data_complete' columns.
 ```
@@ -508,7 +508,7 @@ If you want the unknown answer, ask for it:
 
 ```python
 exposed = pe.assign_population(
-    hazard,
+    footprint,
     population,
     allow_missing_population_data=True,
 )
@@ -521,22 +521,22 @@ place with no data.
 
 ## Raster results
 
-`pe.RasterAssignment` records the hazard grid in `shape`, `crs`, `transform`,
-`bounds`, and `hazard_band`. Its `attrs` dictionary records the method used, the
+`pe.RasterAssignment` records the footprint grid in `shape`, `crs`, `transform`,
+`bounds`, and `footprint_band`. Its `attrs` dictionary records the method used, the
 population totals, the tolerance, and registry facts when they apply.
 
-- `read(window=None)` returns `(hazard, population)`. These are two masked NumPy
+- `read(window=None)` returns `(footprint, population)`. These are two masked NumPy
   arrays (arrays that can mark some cells as missing) covering the same cells.
   You can limit them to part of the raster with a Rasterio window.
-- `iter_blocks()` returns `(window, hazard, population)` one block at a time. A
+- `iter_blocks()` returns `(window, footprint, population)` one block at a time. A
   large raster does not need to be loaded all at once.
 
-The package lines the population up with the hazard's coordinate system and grid
+The package lines the population up with the footprint's coordinate system and grid
 using coverage-weighted sum resampling. This adds up counts. It does not
 estimate in-between values. The package then compares the total after lining up
-with the population covered by the hazard footprint. The footprint is the whole
-outer edge of the hazard grid. It includes cells that are no-data, and it
-includes cells a hazard threshold would leave out. It is not just the cells you
+with the population covered by the footprint. The footprint is the whole
+outer edge of the footprint grid. It includes cells that are no-data, and it
+includes cells a footprint threshold would leave out. It is not just the cells you
 selected. The package raises an error when the difference is bigger than:
 
 ```text
@@ -546,7 +546,7 @@ conservation_tolerance * max(1, covered_population)
 This check is about arithmetic. It asks whether moving the counts onto the new
 grid created or lost people. It uses only the population that the two rasters
 could provide in the first place. It cannot tell you whether the population
-raster reached over the whole hazard, or whether it had values there. For that,
+raster reached over the whole footprint, or whether it had values there. For that,
 read `population_coverage_complete` and `population_data_complete`. This
 difference is not a margin of error.
 
@@ -566,48 +566,48 @@ yourself. The error message tells you this.
 | Key | Meaning |
 | --- | --- |
 | `population_source_total` | The total of the valid population counts in the source raster. |
-| `population_covered_total` | The source population counted inside the hazard footprint, using coverage-weighted allocation. |
-| `population_aligned_total` | The population total after it was lined up with the hazard grid. |
+| `population_covered_total` | The source population counted inside the footprint, using coverage-weighted allocation. |
+| `population_aligned_total` | The population total after it was lined up with the footprint grid. |
 | `population_conservation_relative_difference` | The difference between the two totals caused by moving the counts to the new grid, as a share of the covered total. It is a check on the math. It does not measure completeness or margin of error. |
 | `population_conservation_tolerance` | The difference that was allowed. |
-| `population_coverage_fraction` | The share of the hazard grid that sits inside the population raster's outer edge, from 0 to 1. It is measured on the flat coordinate grid the population raster uses. |
-| `population_coverage_complete` | `True` when the whole hazard grid sits inside that edge. |
-| `population_data_fraction` | The share of the hazard footprint's area that has real population values, from 0 to 1. It is measured by adding up the area of the valid source cells on the flat coordinate grid the population raster uses. It is not physical surface area on Earth, and it is not a share of the population. No-data cells and area past the raster's edge both count against it. Map-shape features report the same measure. It counts as complete unless the gap is larger than about a billionth (`1e-9`) of one population cell. The test is against one cell, not against the whole footprint. |
-| `population_data_complete` | `True` when the population raster has values under the whole hazard footprint. |
+| `population_coverage_fraction` | The share of the footprint grid that sits inside the population raster's outer edge, from 0 to 1. It is measured on the flat coordinate grid the population raster uses. |
+| `population_coverage_complete` | `True` when the whole footprint grid sits inside that edge. |
+| `population_data_fraction` | The share of the footprint's area that has real population values, from 0 to 1. It is measured by adding up the area of the valid source cells on the flat coordinate grid the population raster uses. It is not physical surface area on Earth, and it is not a share of the population. No-data cells and area past the raster's edge both count against it. Map-shape features report the same measure. It counts as complete unless the gap is larger than about a billionth (`1e-9`) of one population cell. The test is against one cell, not against the whole footprint. |
+| `population_data_complete` | `True` when the population raster has values under the whole footprint. |
 | `population_reprojected` | `True` when the population was reshaped from a different coordinate system. |
-| `population_partial_coverage_allowed` | `True` when you chose to allow a hazard that reaches past the population raster. |
+| `population_partial_coverage_allowed` | `True` when you chose to allow a footprint that reaches past the population raster. |
 | `population_missing_data_allowed` | `True` when you chose to allow missing population data. |
 
-The same two rules apply as for map-shape hazards. By default, the hazard raster
+The same two rules apply as for map-shape footprints. By default, the footprint raster
 must sit entirely inside the population raster. Cells past its edge come back
 masked, which hides them instead of reporting them as unknown:
 
 ```text
-hazard raster reaches outside the population raster: 50.0% of its grid sits
+footprint raster reaches outside the population raster: 50.0% of its grid sits
 inside. Complete coverage is required by default because cells beyond the
 population raster are returned masked, which hides them rather than reporting
 them as unknown.
 ```
 
 Use `allow_partial_coverage=True` to accept this and read the two coverage keys.
-A hazard raster that is entirely outside the population raster is an error by
+A footprint raster that is entirely outside the population raster is an error by
 default, and the error lists the bounds of both. With
 `allow_partial_coverage=True` it is not an error. The coverage fraction is `0.0`,
 the data fraction is `0.0`, both "complete" keys are `False`, and every cell
 comes back without a population value. If the population raster has no
-values anywhere under the hazard grid, you get a `MissingPopulationDataError`,
+values anywhere under the footprint grid, you get a `MissingPopulationDataError`,
 unless you pass `allow_missing_population_data=True`.
 
-Population outside the hazard footprint is not part of the covered total, and
+Population outside the footprint is not part of the covered total, and
 neither are population no-data cells. Cells that really record zero people come
 back as `0`. Cells with no population data under them at all come back masked.
 So a truly empty place and a place with no data stay apart.
 
 Data support is measured on the population raster's own cells, not on the lined-up
-output. Sum resampling adds up whatever values a hazard cell overlaps, and it
+output. Sum resampling adds up whatever values a footprint cell overlaps, and it
 treats the rest as nothing. So an output cell that was only half covered by real
 data can still look like an ordinary number. `population_data_fraction` tells
-you when that happened. The usual cause is a hazard grid that is coarser than
+you when that happened. The usual cause is a footprint grid that is coarser than
 the population grid.
 
 Every valid population value must be a finite, non-negative **count per cell**.
@@ -618,7 +618,7 @@ package will not quietly treat them as counts.
 
 When you give the package a file path, it opens and closes the file for each
 step. If you give it an open Rasterio reader, you own that reader and the
-package never closes it. Keep your hazard and population readers open for as
+package never closes it. Keep your footprint and population readers open for as
 long as you use any `RasterAssignment` that refers to them.
 
 ### Calling many times
@@ -640,12 +640,12 @@ milliseconds more on each call by not reopening the file.
 import population_exposure as pe
 
 with pe.PopulationGrid("landscan-global-2024.tif") as grid:
-    for hazard in hazards:
-        exposed = pe.assign_population(hazard, grid)
+    for footprint in footprints:
+        exposed = pe.assign_population(footprint, grid)
 ```
 
 Close the grid when you finish (the `with` block does it). Do not replace the
-file while the grid is open. A raster hazard gives back a `RasterAssignment`
+file while the grid is open. A raster footprint gives back a `RasterAssignment`
 that keeps using the grid's open reader. Keep the grid open until you have
 finished calling `read()` or `iter_blocks()` on every raster result, not just
 until the `assign_population` calls return. After the grid closes, those calls
@@ -658,7 +658,7 @@ an open reader.
 If you already have a good local dataset, use a one-band GeoTIFF of finite,
 non-negative population counts. Write down its source or release, its reference
 year, and whether it counts residents or ambient (daily average) population. For
-map-shape hazards, pass the file path directly:
+map-shape footprints, pass the file path directly:
 its path directly:
 
 ```python
@@ -666,14 +666,14 @@ import geopandas as gpd
 
 import population_exposure as pe
 
-hazard = gpd.read_file("flood-zones.geojson")
-exposed = pe.assign_population(hazard, "population-counts.tif")
+footprint = gpd.read_file("flood-zones.geojson")
+exposed = pe.assign_population(footprint, "population-counts.tif")
 ```
 
 The result keeps your original shapes and coordinate system. When a population
 cell crosses a polygon's boundary, the package counts only the share of the
 cell that the polygon covers. So totals can include fractions of a person. Your
-raster must use the same coordinate system as the hazard, and it must reach past
+raster must use the same coordinate system as the footprint, and it must reach past
 every polygon. If it does not, you get an error that explains how to fix it by
 hand and which option to turn on instead. The raster's no-data marker matters
 too. The package treats no-data as a missing answer, never as zero people.
@@ -772,13 +772,13 @@ With each result, report:
 
 - the population source or release, the population year, and whether it counts
   residents or ambient (daily average) population;
-- the hazard date, and the threshold or rule you used to select the hazard;
+- the footprint date, and the threshold or rule you used to select the footprint;
 - the method used to assign population (coverage-weighted extraction, raster sum
   resampling, or exact table-key match);
 - whether you moved data between coordinate systems, and in which direction;
 - any gaps in population support and how you handled them. Use the coverage and
   data-support facts the result carries. `population_coverage_fraction` and
-  `population_coverage_complete` show how much of the hazard the grid reached
+  `population_coverage_complete` show how much of the footprint the grid reached
   over. `population_data_fraction` and `population_data_complete` show how much
   of it the grid had values for. Name any option you turned on to allow gaps;
   and

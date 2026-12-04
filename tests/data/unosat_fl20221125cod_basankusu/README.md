@@ -40,7 +40,7 @@ global mosaic. WorldPop licenses its datasets under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); retain the
 attribution and citation in `metadata.json` when reusing it.
 
-`hazard.geojson` is a derived test-only geometry, made by repairing the
+`footprint.geojson` is a derived test-only geometry, made by repairing the
 UNOSAT VIIRS water polygon and clipping it to the OCHA COD-AB boundary. The
 OCHA source record licenses the boundary under
 [CC BY-IGO 3.0](https://creativecommons.org/licenses/by/3.0/igo/legalcode);

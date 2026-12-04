@@ -3,7 +3,7 @@
 This is a real-data **conditional published-result reproduction** fixture.
 `mmi.tif` is a deterministic GeoTIFF derivative of the public USGS PAGER
 Ridgecrest `grid.xml` artifact. It checks that this package reads the published
-hazard grid with its documented grid transformation. It does not reproduce a
+footprint grid with its documented grid transformation. It does not reproduce a
 PAGER result by itself, validate PAGER's methods, or provide LandScan data.
 
 The opt-in live test compares PAGER's published exposure bands only when the

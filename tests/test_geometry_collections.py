@@ -59,10 +59,10 @@ LINE = LineString([(0, 0), (2, 2)])
 
 
 def test_polygon_and_line_keep_the_polygon_total(population: Path) -> None:
-    hazard = frame(GeometryCollection([box(0, 0, 2, 2), LINE, Point(1, 1)]))
+    footprint = frame(GeometryCollection([box(0, 0, 2, 2), LINE, Point(1, 1)]))
     plain = assign_population(frame(box(0, 0, 2, 2)), population)
 
-    result = assign_population(hazard, population, keep_polygon_parts=True)
+    result = assign_population(footprint, population, keep_polygon_parts=True)
 
     assert result["population"].item() == plain["population"].item() == 10.0
     assert result.attrs["population_assignment"]["rows_with_dropped_parts"] == [0]
@@ -70,13 +70,13 @@ def test_polygon_and_line_keep_the_polygon_total(population: Path) -> None:
 
 def test_returned_geometry_is_unchanged(population: Path) -> None:
     collection = GeometryCollection([box(0, 0, 2, 2), LINE])
-    hazard = frame(collection)
-    original = hazard.copy(deep=True)
+    footprint = frame(collection)
+    original = footprint.copy(deep=True)
 
-    result = assign_population(hazard, population, keep_polygon_parts=True)
+    result = assign_population(footprint, population, keep_polygon_parts=True)
 
     assert result.geometry.iloc[0].geom_type == "GeometryCollection"
-    assert_geodataframe_equal(hazard, original)
+    assert_geodataframe_equal(footprint, original)
     assert_geodataframe_equal(
         result[["name", "geometry"]], original[["name", "geometry"]]
     )
@@ -108,10 +108,10 @@ def test_nested_collections_are_flattened(population: Path) -> None:
 
 
 def test_collection_without_polygons_raises(population: Path) -> None:
-    hazard = frame(GeometryCollection([LINE, Point(1, 1)]))
+    footprint = frame(GeometryCollection([LINE, Point(1, 1)]))
 
     with pytest.raises(ValueError, match="no polygon parts"):
-        assign_population(hazard, population, keep_polygon_parts=True)
+        assign_population(footprint, population, keep_polygon_parts=True)
 
 
 def test_empty_collection_raises(population: Path) -> None:
@@ -122,10 +122,10 @@ def test_empty_collection_raises(population: Path) -> None:
 
 
 def test_default_rejects_collections_and_names_the_option(population: Path) -> None:
-    hazard = frame(GeometryCollection([box(0, 0, 2, 2), LINE]))
+    footprint = frame(GeometryCollection([box(0, 0, 2, 2), LINE]))
 
     with pytest.raises(ValueError, match="keep_polygon_parts=True"):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
 
 def test_other_shape_errors_do_not_mention_the_option(population: Path) -> None:
@@ -135,7 +135,7 @@ def test_other_shape_errors_do_not_mention_the_option(population: Path) -> None:
         assign_population(frame(LINE), population, keep_polygon_parts=True)
 
 
-def test_only_vector_hazards_accept_the_option(population: Path) -> None:
+def test_only_vector_footprints_accept_the_option(population: Path) -> None:
     import pandas as pd
 
     with pytest.raises(ValueError, match="applies only to vector"):
@@ -151,7 +151,7 @@ def test_only_vector_hazards_accept_the_option(population: Path) -> None:
 
 def test_option_works_with_overlaps_and_reprojection(tmp_path: Path) -> None:
     population = write_grid(tmp_path / "population.tif", [[1, 2], [3, 4]])
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         geometry=[
             GeometryCollection([box(0, 0, 2, 2), LINE]),
             box(1, 0, 2, 2),
@@ -160,9 +160,9 @@ def test_option_works_with_overlaps_and_reprojection(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ValueError, match="overlapping"):
-        assign_population(hazard, population, keep_polygon_parts=True)
+        assign_population(footprint, population, keep_polygon_parts=True)
     result = assign_population(
-        hazard, population, keep_polygon_parts=True, allow_overlaps=True
+        footprint, population, keep_polygon_parts=True, allow_overlaps=True
     )
     assert result["population"].tolist() == [10.0, 6.0]
 
@@ -200,9 +200,9 @@ def test_option_works_with_antimeridian_split(tmp_path: Path) -> None:
 
 def test_polygons_that_share_an_edge_are_counted_once(population: Path) -> None:
     pieces = [box(0, 0, 1, 2), box(1, 0, 2, 2)]
-    hazard = frame(GeometryCollection([*pieces, LINE]))
+    footprint = frame(GeometryCollection([*pieces, LINE]))
 
-    result = assign_population(hazard, population, keep_polygon_parts=True)
+    result = assign_population(footprint, population, keep_polygon_parts=True)
 
     assert result["population"].item() == 10.0
 
@@ -211,19 +211,19 @@ def test_overlapping_polygons_in_one_collection_are_not_double_counted(
     population: Path,
 ) -> None:
     pieces = [box(0, 0, 1.5, 2), box(0.5, 0, 2, 2)]
-    hazard = frame(GeometryCollection(pieces))
+    footprint = frame(GeometryCollection(pieces))
 
-    result = assign_population(hazard, population, keep_polygon_parts=True)
+    result = assign_population(footprint, population, keep_polygon_parts=True)
 
     assert result["population"].item() == 10.0
 
 
 def test_an_invalid_polygon_part_is_still_refused(population: Path) -> None:
     bowtie = Polygon([(0, 0), (2, 2), (2, 0), (0, 2)])
-    hazard = frame(GeometryCollection([bowtie, box(5, 5, 6, 6)]))
+    footprint = frame(GeometryCollection([bowtie, box(5, 5, 6, 6)]))
 
     with pytest.raises(ValueError, match="invalid"):
-        assign_population(hazard, population, keep_polygon_parts=True)
+        assign_population(footprint, population, keep_polygon_parts=True)
 
 
 def _world_grid(tmp_path: Path) -> Path:

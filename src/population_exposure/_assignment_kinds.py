@@ -1,7 +1,7 @@
-"""Check options and pick the code for each kind of hazard.
+"""Check options and pick the code for each kind of footprint.
 
 ``assign_population`` builds one options object, asks ``_pick_kind`` which kind
-of hazard it was given, lets that kind check the options, and then lets it do
+of footprint it was given, lets that kind check the options, and then lets it do
 the work. The three kinds are a table, map shapes (vector) and a raster.
 
 .. rubric:: Adding an option
@@ -9,7 +9,7 @@ the work. The three kinds are a table, map shapes (vector) and a raster.
 To add an option:
 
 1. Add one field to ``AssignmentOptions`` with ``_option(...)``. That one line
-   holds the default, the kinds of hazard it applies to (its ``Scope``) and
+   holds the default, the kinds of footprint it applies to (its ``Scope``) and
    how to check its value. The rule that rejects an option on the wrong kind,
    and the wording of its error message, are built from the scope.
 2. Add the keyword to the public ``assign_population`` function in
@@ -53,16 +53,16 @@ _Value = TypeVar("_Value")
 
 
 class Scope(Flag):
-    """The kinds of hazard that an option applies to.
+    """The kinds of footprint that an option applies to.
 
     Scopes can be combined, so ``Scope.VECTOR | Scope.RASTER`` means "map
     shapes and rasters".
 
     Examples:
         >>> (Scope.VECTOR | Scope.RASTER).describe()
-        'vector and raster hazards'
+        'vector and raster footprints'
         >>> Scope.RASTER.describe()
-        'raster hazards'
+        'raster footprints'
         >>> bool(Scope.VECTOR & Scope.RASTER)
         False
     """
@@ -75,19 +75,19 @@ class Scope(Flag):
         """Name the kinds in this scope in plain words.
 
         Returns:
-            Text such as ``"vector hazards"`` or ``"vector and raster
-            hazards"``, ready to use in an error message.
+            Text such as ``"vector footprints"`` or ``"vector and raster
+            footprints"``, ready to use in an error message.
 
         Examples:
             >>> Scope.VECTOR.describe()
-            'vector hazards'
+            'vector footprints'
             >>> (Scope.TABLE | Scope.VECTOR | Scope.RASTER).describe()
-            'table, vector and raster hazards'
+            'table, vector and raster footprints'
         """
         names = [str(member.name).lower() for member in Scope if member in self]
         if len(names) > 1:
-            return f"{', '.join(names[:-1])} and {names[-1]} hazards"
-        return f"{names[0]} hazards"
+            return f"{', '.join(names[:-1])} and {names[-1]} footprints"
+        return f"{names[0]} footprints"
 
 
 def _check_column_name(name: str, value: object) -> None:
@@ -166,11 +166,11 @@ def _check_band(name: str, value: object) -> None:
             False do not count.
 
     Examples:
-        >>> _check_band("hazard_band", 2)
-        >>> _check_band("hazard_band", 1.5)
+        >>> _check_band("footprint_band", 2)
+        >>> _check_band("footprint_band", 1.5)
         Traceback (most recent call last):
         ...
-        TypeError: hazard_band must be a whole band number or None.
+        TypeError: footprint_band must be a whole band number or None.
     """
     if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
         raise TypeError(f"{name} must be a whole band number or None.")
@@ -215,10 +215,10 @@ def _option(
 
     Args:
         default: The value used when the caller does not give one.
-        scope: The kinds of hazard the option applies to.
+        scope: The kinds of footprint the option applies to.
         check: A function that takes the option name and a value and raises
             an error if the value cannot be used. None for no check.
-        ignored_elsewhere: True if the other kinds of hazard quietly ignore
+        ignored_elsewhere: True if the other kinds of footprint quietly ignore
             this option instead of rejecting it.
         rejected_late: True if, when several options do not apply, this one
             is reported after the others. This keeps the order of the
@@ -250,23 +250,23 @@ class AssignmentOptions:
     value of the wrong type or an unusable value raises an error right away.
     The fields are checked in the order they are listed here. Each one is
     declared once with ``_option``, which holds its default, the kinds of
-    hazard it applies to and how to check it.
+    footprint it applies to and how to check it.
 
     Attributes:
         cell_columns: One key column, or a sequence of key columns, used only
-            for table hazards. Other kinds ignore it.
+            for table footprints. Other kinds ignore it.
         population_column: Name of the population column to add.
-        antimeridian: ``"error"`` or ``"split"``. Vector hazards only.
+        antimeridian: ``"error"`` or ``"split"``. Vector footprints only.
         allow_overlaps: True to allow overlapping vector polygons.
         keep_polygon_parts: True to keep only the polygon parts of collections.
         allow_reprojection: True to allow converting to a different CRS.
-        allow_partial_coverage: True to allow hazards that are only partly
+        allow_partial_coverage: True to allow footprints that are only partly
             covered.
-        allow_missing_population_data: True to allow hazards the population
+        allow_missing_population_data: True to allow footprints the population
             raster has no values for.
-        hazard_band: A one-based band number, or None. Raster hazards only.
+        footprint_band: A one-based band number, or None. Raster footprints only.
         conservation_tolerance: The allowed difference as a share of the
-            total, or None to use the default. Only raster hazards use it;
+            total, or None to use the default. Only raster footprints use it;
             other kinds ignore it.
 
     Raises:
@@ -304,7 +304,7 @@ class AssignmentOptions:
     allow_missing_population_data: bool = _option(
         False, Scope.VECTOR | Scope.RASTER, _check_flag
     )
-    hazard_band: int | None = _option(
+    footprint_band: int | None = _option(
         None, Scope.RASTER, _check_band, rejected_late=True
     )
     conservation_tolerance: float | None = _option(
@@ -359,11 +359,11 @@ _DEFAULTS = {item.name: item.default for item in fields(AssignmentOptions)}
 
 @dataclass(frozen=True)
 class _Kind(ABC):
-    """Shared behavior of the three kinds of hazard.
+    """Shared behavior of the three kinds of footprint.
 
     A kind knows which population it accepts, which options apply to it, and
     how to run the assignment by calling the worker function for its type.
-    Each subclass is a frozen dataclass with a ``hazard`` field.
+    Each subclass is a frozen dataclass with a ``footprint`` field.
 
     Attributes:
         scope: The scope that options must overlap with to apply to this kind.
@@ -389,15 +389,15 @@ class _Kind(ABC):
             options: The options given to ``assign_population``.
 
         Returns:
-            The hazard with population added. A ``TypeError`` is raised if the
+            The footprint with population added. A ``TypeError`` is raised if the
             population is the wrong type for this kind, and a ``ValueError``
             if an option that this kind does not use is turned on.
 
         Examples:
-            >>> hazard = pd.DataFrame({"cell": ["A"]})
+            >>> footprint = pd.DataFrame({"cell": ["A"]})
             >>> population = pd.DataFrame({"cell": ["A"], "population": [10.0]})
             >>> options = AssignmentOptions(cell_columns="cell")
-            >>> _TableKind(hazard).run(population, options)["population"].tolist()
+            >>> _TableKind(footprint).run(population, options)["population"].tolist()
             [10.0]
         """
         self.check_population(population)
@@ -421,7 +421,7 @@ class _Kind(ABC):
             >>> _VectorKind(Path("shapes.gpkg")).check_population(pd.DataFrame())
             Traceback (most recent call last):
             ...
-            TypeError: Vector hazards require a population raster, not a table.
+            TypeError: Vector footprints require a population raster, not a table.
         """
         given_a_table = isinstance(population, pd.DataFrame)
         if self.needs_table and not given_a_table:
@@ -450,7 +450,7 @@ class _Kind(ABC):
             >>> kind.check_options(AssignmentOptions(allow_overlaps=True))
             Traceback (most recent call last):
             ...
-            ValueError: allow_overlaps applies only to vector hazards.
+            ValueError: allow_overlaps applies only to vector footprints.
         """
         in_order = sorted(fields(options), key=lambda f: f.metadata["rejected_late"])
         for item in in_order:
@@ -468,30 +468,30 @@ class _Kind(ABC):
         population: pd.DataFrame | PopulationSource,
         options: AssignmentOptions,
     ) -> pd.DataFrame | gpd.GeoDataFrame | RasterAssignment:
-        """Add population to the hazard, after the checks have passed.
+        """Add population to the footprint, after the checks have passed.
 
         Args:
             population: The population given to ``assign_population``.
             options: The options given to ``assign_population``.
 
         Returns:
-            The hazard with population added.
+            The footprint with population added.
         """
 
 
 @dataclass(frozen=True)
 class _TableKind(_Kind):
-    """A plain table of hazard rows, matched to population by key values.
+    """A plain table of footprint rows, matched to population by key values.
 
     Attributes:
-        hazard: The table of hazard rows.
+        footprint: The table of footprint rows.
     """
 
-    hazard: pd.DataFrame
+    footprint: pd.DataFrame
     scope = Scope.TABLE
     needs_table = True
     population_message = (
-        "For a table hazard, population must also be a pandas DataFrame."
+        "For a table footprint, population must also be a pandas DataFrame."
     )
 
     def assign(
@@ -506,17 +506,17 @@ class _TableKind(_Kind):
             options: The options given to ``assign_population``.
 
         Returns:
-            The hazard table with the population column added.
+            The footprint table with the population column added.
 
         Examples:
-            >>> hazard = pd.DataFrame({"cell": ["A"]})
+            >>> footprint = pd.DataFrame({"cell": ["A"]})
             >>> population = pd.DataFrame({"cell": ["A"], "population": [10.0]})
             >>> options = AssignmentOptions(cell_columns="cell")
-            >>> _TableKind(hazard).assign(population, options)["population"].tolist()
+            >>> _TableKind(footprint).assign(population, options)["population"].tolist()
             [10.0]
         """
         return _assign_tabular_population(
-            self.hazard,
+            self.footprint,
             cast("pd.DataFrame", population),
             cell_columns=options.cell_columns,
             population_column=options.population_column,
@@ -528,16 +528,16 @@ class _VectorKind(_Kind):
     """Map shapes, given as a GeoDataFrame or the path of a vector file.
 
     Attributes:
-        hazard: The GeoDataFrame, or the path of the vector file.
+        footprint: The GeoDataFrame, or the path of the vector file.
         suffixes: File endings that mean a path is a vector file.
     """
 
-    hazard: gpd.GeoDataFrame | Path
+    footprint: gpd.GeoDataFrame | Path
     scope = Scope.VECTOR
     suffixes: ClassVar[frozenset[str]] = frozenset(
         {".geojson", ".gpkg", ".json", ".shp"}
     )
-    population_message = "Vector hazards require a population raster, not a table."
+    population_message = "Vector footprints require a population raster, not a table."
 
     def assign(
         self,
@@ -558,7 +558,7 @@ class _VectorKind(_Kind):
             True
         """
         return assign_vector_population(
-            self.hazard,
+            self.footprint,
             cast("PopulationSource", population),
             population_column=options.population_column,
             antimeridian=options.antimeridian,
@@ -575,14 +575,14 @@ class _RasterKind(_Kind):
     """A raster, given as an open reader or the path of a GeoTIFF.
 
     Attributes:
-        hazard: The open reader, or the path of the GeoTIFF.
+        footprint: The open reader, or the path of the GeoTIFF.
         suffixes: File endings that mean a path is a raster file.
     """
 
-    hazard: DatasetReader | Path
+    footprint: DatasetReader | Path
     scope = Scope.RASTER
     suffixes: ClassVar[frozenset[str]] = frozenset({".tif", ".tiff"})
-    population_message = "Raster hazards require a population raster, not a table."
+    population_message = "Raster footprints require a population raster, not a table."
 
     def assign(
         self,
@@ -596,17 +596,17 @@ class _RasterKind(_Kind):
             options: The options given to ``assign_population``.
 
         Returns:
-            A ``RasterAssignment`` with the population on the hazard grid.
+            A ``RasterAssignment`` with the population on the footprint grid.
 
         Examples:
             >>> ".tif" in _RasterKind.suffixes
             True
         """
         return assign_raster_population(
-            self.hazard,
+            self.footprint,
             cast("PopulationSource", population),
             population_column=options.population_column,
-            hazard_band=options.hazard_band,
+            footprint_band=options.footprint_band,
             conservation_tolerance=options.conservation_tolerance,
             allow_reprojection=options.allow_reprojection,
             allow_partial_coverage=options.allow_partial_coverage,
@@ -615,23 +615,23 @@ class _RasterKind(_Kind):
 
 
 @singledispatch
-def _pick_kind(hazard: object) -> _Kind:
-    """Choose the kind of hazard that matches what was passed in.
+def _pick_kind(footprint: object) -> _Kind:
+    """Choose the kind of footprint that matches what was passed in.
 
-    The choice is made by the type of the hazard, so the order of the handlers
+    The choice is made by the type of the footprint, so the order of the handlers
     below does not matter. A GeoDataFrame is also a pandas table, and it is
     sent to the map-shape kind because that type is the more specific one.
 
     Args:
-        hazard: A pandas table, a GeoDataFrame, a path to a vector file or a
+        footprint: A pandas table, a GeoDataFrame, a path to a vector file or a
             GeoTIFF, or an open Rasterio reader.
 
     Returns:
-        The kind that will handle this hazard. A path that does not point to
+        The kind that will handle this footprint. A path that does not point to
         a file, or that has an unsupported ending, raises a ``ValueError``.
 
     Raises:
-        TypeError: If the hazard is not one of the supported types.
+        TypeError: If the footprint is not one of the supported types.
 
     Examples:
         >>> type(_pick_kind(pd.DataFrame())).__name__
@@ -639,79 +639,79 @@ def _pick_kind(hazard: object) -> _Kind:
         >>> _pick_kind(42)
         Traceback (most recent call last):
         ...
-        TypeError: hazard must be a pandas DataFrame, a GeoDataFrame, a path to a vector file, a path to a GeoTIFF, or an open Rasterio DatasetReader.
+        TypeError: footprint must be a pandas DataFrame, a GeoDataFrame, a path to a vector file, a path to a GeoTIFF, or an open Rasterio DatasetReader.
     """
-    # Dispatch goes by ``hazard.__class__``, which a path wrapper may point at
-    # some other type. Anything that still acts as a path is read as a path.
-    if isinstance(hazard, (str, PathLike)):
-        return _pick_path(hazard)
+    # Dispatch goes by ``footprint.__class__``, which a path wrapper may point
+    # at some other type. Anything that still acts as a path is read as a path.
+    if isinstance(footprint, (str, PathLike)):
+        return _pick_path(footprint)
     raise TypeError(
-        "hazard must be a pandas DataFrame, a GeoDataFrame, a path to a vector "
+        "footprint must be a pandas DataFrame, a GeoDataFrame, a path to a vector "
         "file, a path to a GeoTIFF, or an open Rasterio DatasetReader."
     )
 
 
 @_pick_kind.register(pd.DataFrame)
-def _pick_table(hazard: pd.DataFrame) -> _Kind:
+def _pick_table(footprint: pd.DataFrame) -> _Kind:
     """Pick the table kind.
 
     A table that is also a file path (an unusual mix) is treated as a path,
     as it always has been.
 
     Args:
-        hazard: A pandas table.
+        footprint: A pandas table.
 
     Returns:
-        A table kind holding the hazard.
+        A table kind holding the footprint.
 
     Examples:
         >>> type(_pick_table(pd.DataFrame())).__name__
         '_TableKind'
     """
-    if isinstance(hazard, PathLike):
-        return _pick_path(hazard)
-    return _TableKind(hazard)
+    if isinstance(footprint, PathLike):
+        return _pick_path(footprint)
+    return _TableKind(footprint)
 
 
 @_pick_kind.register(gpd.GeoDataFrame)
-def _pick_vector_frame(hazard: gpd.GeoDataFrame) -> _Kind:
+def _pick_vector_frame(footprint: gpd.GeoDataFrame) -> _Kind:
     """Pick the map-shape kind.
 
     Args:
-        hazard: A GeoDataFrame.
+        footprint: A GeoDataFrame.
 
     Returns:
-        A map-shape kind holding the hazard.
+        A map-shape kind holding the footprint.
 
     Examples:
         >>> type(_pick_vector_frame(gpd.GeoDataFrame())).__name__
         '_VectorKind'
     """
-    return _VectorKind(hazard)
+    return _VectorKind(footprint)
 
 
 @_pick_kind.register(DatasetReader)
-def _pick_raster_reader(hazard: DatasetReader) -> _Kind:
+def _pick_raster_reader(footprint: DatasetReader) -> _Kind:
     """Pick the raster kind for an open reader.
 
     Args:
-        hazard: An open Rasterio reader.
+        footprint: An open Rasterio reader.
 
     Returns:
         A raster kind holding the reader.
     """
-    return _RasterKind(hazard)
+    return _RasterKind(footprint)
 
 
 @_pick_kind.register(str)
 @_pick_kind.register(PathLike)
-def _pick_path(hazard: str | PathLike[str]) -> _Kind:
+def _pick_path(footprint: str | PathLike[str]) -> _Kind:
     """Pick the map-shape or raster kind from the ending of a file name.
 
     Each file kind is asked, in turn, whether it owns the ending.
 
     Args:
-        hazard: A path to a vector file or a GeoTIFF.
+        footprint: A path to a vector file or a GeoTIFF.
 
     Returns:
         A map-shape or raster kind holding the path.
@@ -724,15 +724,15 @@ def _pick_path(hazard: str | PathLike[str]) -> _Kind:
         >>> _pick_path(__file__)
         Traceback (most recent call last):
         ...
-        ValueError: The hazard file must end in one of these: .geojson, .gpkg, .json, .shp, .tif, .tiff. Got '.py'.
+        ValueError: The footprint file must end in one of these: .geojson, .gpkg, .json, .shp, .tif, .tiff. Got '.py'.
     """
     # A map-shape table or an open reader that is also a path (an unusual mix)
     # is still a table or a reader, the same order the checks always had.
-    if isinstance(hazard, gpd.GeoDataFrame):
-        return _VectorKind(hazard)
-    if isinstance(hazard, DatasetReader):
-        return _RasterKind(hazard)
-    path = _existing_path(hazard, parameter="hazard")
+    if isinstance(footprint, gpd.GeoDataFrame):
+        return _VectorKind(footprint)
+    if isinstance(footprint, DatasetReader):
+        return _RasterKind(footprint)
+    path = _existing_path(footprint, parameter="footprint")
     suffix = path.suffix.lower()
     file_kinds = (_VectorKind, _RasterKind)
     for kind in file_kinds:
@@ -740,43 +740,46 @@ def _pick_path(hazard: str | PathLike[str]) -> _Kind:
             return kind(path)
     supported = ", ".join(sorted(set().union(*(kind.suffixes for kind in file_kinds))))
     raise ValueError(
-        f"The hazard file must end in one of these: {supported}. Got {suffix!r}."
+        f"The footprint file must end in one of these: {supported}. Got {suffix!r}."
     )
 
 
 def _assign_tabular_population(
-    hazard: pd.DataFrame,
+    footprint: pd.DataFrame,
     population: pd.DataFrame,
     *,
     cell_columns: str | Sequence[str],
     population_column: str,
 ) -> pd.DataFrame:
-    """Add population to table hazard rows by matching exact key values.
+    """Add population to table footprint rows by matching exact key values.
 
     Args:
-        hazard: Table of hazard rows. Each row has key values.
+        footprint: Table of footprint rows. Each row has key values.
         population: Table of population values. It has the same key columns.
         cell_columns: One key column, or a sequence of key columns, shared by
             both tables.
         population_column: Name of the population column to read from the
-            population table and add to the hazard table.
+            population table and add to the footprint table.
 
     Returns:
-        The hazard rows, in their original order, with the population column
+        The footprint rows, in their original order, with the population column
         added.
 
     Raises:
         ValueError: If the population column is also a key column, a column is
             missing, a key is empty or repeated, a population value is not a
-            normal number of zero or more, or a hazard row has no matching
+            normal number of zero or more, or a footprint row has no matching
             population row.
 
     Examples:
         >>> import pandas as pd
-        >>> hazard = pd.DataFrame({"cell": ["A"]})
+        >>> footprint = pd.DataFrame({"cell": ["A"]})
         >>> population = pd.DataFrame({"cell": ["A"], "population": [10.0]})
         >>> _assign_tabular_population(
-        ...     hazard, population, cell_columns="cell", population_column="population"
+        ...     footprint,
+        ...     population,
+        ...     cell_columns="cell",
+        ...     population_column="population",
         ... )["population"].tolist()
         [10.0]
     """
@@ -784,13 +787,13 @@ def _assign_tabular_population(
     if population_column in cells:
         raise ValueError("population_column cannot also be one of the cell_columns.")
 
-    require_columns(hazard, cells, frame_name="hazard")
+    require_columns(footprint, cells, frame_name="footprint")
     require_columns(population, (*cells, population_column), frame_name="population")
-    _require_new_population_column(hazard, population_column)
+    _require_new_population_column(footprint, population_column)
 
-    require_complete_keys(hazard, cells, frame_name="hazard")
+    require_complete_keys(footprint, cells, frame_name="footprint")
     require_complete_keys(population, cells, frame_name="population")
-    require_unique_keys(hazard, cells, frame_name="hazard")
+    require_unique_keys(footprint, cells, frame_name="footprint")
     require_unique_keys(population, cells, frame_name="population")
 
     population_values = numeric_values(
@@ -804,17 +807,17 @@ def _assign_tabular_population(
         raise ValueError("Population values cannot be negative.")
 
     cell_aliases = tuple(f"__cell_{index}" for index in range(len(cells)))
-    hazard_keys = hazard.loc[:, list(cells)].rename(
+    footprint_keys = footprint.loc[:, list(cells)].rename(
         columns=dict(zip(cells, cell_aliases, strict=True))
     )
-    hazard_keys["__row_order"] = np.arange(len(hazard), dtype=np.int64)
+    footprint_keys["__row_order"] = np.arange(len(footprint), dtype=np.int64)
 
     population_work = population.loc[:, list(cells)].rename(
         columns=dict(zip(cells, cell_aliases, strict=True))
     )
     population_work["__population"] = population_values
 
-    assigned = hazard_keys.merge(
+    assigned = footprint_keys.merge(
         population_work,
         how="left",
         on=list(cell_aliases),
@@ -827,10 +830,10 @@ def _assign_tabular_population(
         count = int(unmatched.sum())
         noun = "row" if count == 1 else "rows"
         raise ValueError(
-            f"{count} hazard {noun} had no population row with the same key values."
+            f"{count} footprint {noun} had no population row with the same key values."
         )
 
-    result = hazard.copy(deep=False)
+    result = footprint.copy(deep=False)
     result[population_column] = assigned["__population"].to_numpy(dtype=float)
     return result
 
@@ -849,7 +852,7 @@ def _existing_path(value: str | PathLike[str], *, parameter: str) -> Path:
         ValueError: If the path does not exist or is not a file.
 
     Examples:
-        >>> _existing_path(__file__, parameter="hazard").name
+        >>> _existing_path(__file__, parameter="footprint").name
         '_assignment_kinds.py'
     """
     path = Path(value)
@@ -861,24 +864,24 @@ def _existing_path(value: str | PathLike[str], *, parameter: str) -> Path:
 
 
 def _require_new_population_column(
-    hazard: pd.DataFrame,
+    footprint: pd.DataFrame,
     population_column: str,
 ) -> None:
-    """Make sure the new population column will not overwrite a hazard column.
+    """Make sure the new population column will not overwrite a footprint column.
 
     Args:
-        hazard: Table of hazard rows.
+        footprint: Table of footprint rows.
         population_column: Name of the column that will be added.
 
     Raises:
-        ValueError: If the hazard table already has a column with this name.
+        ValueError: If the footprint table already has a column with this name.
 
     Examples:
         >>> import pandas as pd
         >>> _require_new_population_column(pd.DataFrame({"a": [1]}), "population")
     """
-    if population_column in hazard.columns:
+    if population_column in footprint.columns:
         raise ValueError(
-            f"hazard already has a column named {population_column!r}. "
+            f"footprint already has a column named {population_column!r}. "
             "Choose a different population_column."
         )

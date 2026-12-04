@@ -5,9 +5,10 @@
 [![Python](https://img.shields.io/pypi/pyversions/population-exposure.svg)](https://pypi.org/project/population-exposure/)
 [![License](https://img.shields.io/pypi/l/population-exposure.svg)](https://github.com/palewire/population-exposure/blob/main/LICENSE)
 
-`population-exposure` adds population counts to your hazard data. A hazard can
-be a table of grid cells, a set of map shapes (polygons), or a raster, which is
-a map made of a grid of square cells.
+`population-exposure` adds population counts to your footprint data. The
+footprint is the area you want a population count for, such as a storm's path,
+an alert zone or a county. It can be a table of grid cells, a set of map shapes
+(polygons), or a raster, which is a map made of a grid of square cells.
 
 ## Install
 
@@ -26,10 +27,10 @@ import population_exposure as pe
 
 population_source = "illustrative counts"
 population_year = "not applicable"
-hazard = pd.DataFrame({"cell": ["A", "B"], "risk": ["high", "low"]})
+footprint = pd.DataFrame({"cell": ["A", "B"], "risk": ["high", "low"]})
 population = pd.DataFrame({"cell": ["A", "B"], "population": [100, 200]})
 
-exposed = pe.assign_population(hazard, population, cell_columns="cell")
+exposed = pe.assign_population(footprint, population, cell_columns="cell")
 print(f"{population_source} ({population_year}):")
 print(exposed)
 ```

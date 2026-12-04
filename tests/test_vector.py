@@ -90,13 +90,13 @@ def test_vector_assignment_preserves_features_and_fractional_coverage(
     tmp_path: Path,
 ) -> None:
     population = write_population(tmp_path / "population.tif")
-    hazard = polygon_frame()
-    original = hazard.copy(deep=True)
+    footprint = polygon_frame()
+    original = footprint.copy(deep=True)
 
-    result = assign_population(hazard, population)
+    result = assign_population(footprint, population)
 
     assert isinstance(result, gpd.GeoDataFrame)
-    assert result.index.equals(hazard.index)
+    assert result.index.equals(footprint.index)
     assert result.columns.tolist() == [
         "risk",
         "notes",
@@ -108,7 +108,7 @@ def test_vector_assignment_preserves_features_and_fractional_coverage(
     assert result["population"].tolist() == [7.0, 3.0]
     assert result["population_data_fraction"].tolist() == [1.0, 1.0]
     assert result["population_data_complete"].tolist() == [True, True]
-    assert result.crs == hazard.crs
+    assert result.crs == footprint.crs
     assert_geodataframe_equal(
         result.drop(
             columns=[
@@ -119,7 +119,7 @@ def test_vector_assignment_preserves_features_and_fractional_coverage(
         ),
         original,
     )
-    assert_geodataframe_equal(hazard, original)
+    assert_geodataframe_equal(footprint, original)
     assert result.attrs["population_assignment"] == {
         "method": "exactextract_sum",
         "population_crs": "EPSG:3857",
@@ -161,7 +161,7 @@ def test_exactextract_fractional_coverage_golden(tmp_path: Path) -> None:
         values=values,
         transform=transform,
     )
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         geometry=[box(0.5, 0.5, 2.5, 2.5)],
         crs="EPSG:3857",
     )
@@ -171,7 +171,7 @@ def test_exactextract_fractional_coverage_golden(tmp_path: Path) -> None:
     center_total = 5.0
     assert corner_total + edge_total + center_total == 20.0
 
-    result = pe.assign_population(hazard, population)
+    result = pe.assign_population(footprint, population)
 
     # This is far below one person and only accommodates floating-point addition.
     assert result["population"].item() == pytest.approx(20.0, rel=0, abs=1e-9)
@@ -196,18 +196,18 @@ def test_same_crs_unsplit_antimeridian_polygon_is_rejected(tmp_path: Path) -> No
         crs="EPSG:4326",
         transform=from_bounds(-180, -10, 180, 10, 4, 2),
     )
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         geometry=[
             Polygon([(170, -10), (-170, -10), (-170, 10), (170, 10), (170, -10)])
         ],
         crs="EPSG:4326",
     )
 
-    unsafe_total = exact_extract(population, hazard, "sum")[0]["properties"]["sum"]
+    unsafe_total = exact_extract(population, footprint, "sum")[0]["properties"]["sum"]
     assert unsafe_total == pytest.approx(8 * (340 / 360))
 
     with pytest.raises(ValueError, match="antimeridian") as caught:
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
     assert not isinstance(caught.value, pe.CrsMismatchError)
     message = str(caught.value)
@@ -253,17 +253,17 @@ def test_antimeridian_split_matches_explicit_geometry(
         transform=from_bounds(*bounds, 4, 2),
     )
     wrapped = Polygon([(170, -10), (-170, -10), (-170, 10), (170, 10), (170, -10)])
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         {"name": ["wrapped"]},
         geometry=[wrapped],
         crs="EPSG:4326",
         index=[7],
     )
-    original = hazard.copy(deep=True)
+    original = footprint.copy(deep=True)
 
-    automatic = assign_population(hazard, population, antimeridian="split")
+    automatic = assign_population(footprint, population, antimeridian="split")
     explicit = assign_population(
-        gpd.GeoDataFrame(geometry=[expected], crs=hazard.crs),
+        gpd.GeoDataFrame(geometry=[expected], crs=footprint.crs),
         population,
     )
 
@@ -282,7 +282,7 @@ def test_antimeridian_split_matches_explicit_geometry(
         ),
         original,
     )
-    assert_geodataframe_equal(hazard, original)
+    assert_geodataframe_equal(footprint, original)
 
 
 def test_antimeridian_split_preserves_holes_and_multipart_features(
@@ -309,7 +309,7 @@ def test_antimeridian_split_preserves_holes_and_multipart_features(
         [(170, -10), (-170, -10), (-170, 10), (170, 10), (170, -10)],
         [[(175, -5), (-175, -5), (-175, 5), (175, 5), (175, -5)]],
     )
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         geometry=[MultiPolygon([wrapped_with_hole, box(0, -2, 2, 2)])],
         crs="EPSG:4326",
     )
@@ -327,10 +327,10 @@ def test_antimeridian_split_preserves_holes_and_multipart_features(
                 ]
             )
         ],
-        crs=hazard.crs,
+        crs=footprint.crs,
     )
 
-    automatic = assign_population(hazard, population, antimeridian="split")
+    automatic = assign_population(footprint, population, antimeridian="split")
     expected = assign_population(explicit, population)
 
     assert automatic["population"].item() == pytest.approx(
@@ -356,20 +356,20 @@ def test_antimeridian_split_uses_grad_half_turn(tmp_path: Path) -> None:
         crs="EPSG:4807",
         transform=from_bounds(-200, -10, 200, 10, 4, 2),
     )
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         geometry=[
             Polygon([(190, -10), (-190, -10), (-190, 10), (190, 10), (190, -10)])
         ],
         crs="EPSG:4807",
     )
 
-    result = assign_population(hazard, population, antimeridian="split")
+    result = assign_population(footprint, population, antimeridian="split")
 
     assert result["population"].item() == pytest.approx(8 * (20 / 400))
 
 
 def test_antimeridian_split_rejects_unknown_or_non_vector_use(tmp_path: Path) -> None:
-    """Reject unsupported modes and vector-only use on other hazard types.
+    """Reject unsupported modes and vector-only use on other footprint types.
 
     Args:
         tmp_path: Temporary directory supplied by pytest.
@@ -382,21 +382,23 @@ def test_antimeridian_split_rejects_unknown_or_non_vector_use(tmp_path: Path) ->
     """
     population = write_population(tmp_path / "population.tif")
     projected = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:3857")
-    table_hazard = pd.DataFrame({"cell": ["A"]})
+    table_footprint = pd.DataFrame({"cell": ["A"]})
     table_population = pd.DataFrame({"cell": ["A"], "population": [1.0]})
 
     with pytest.raises(ValueError, match="must be 'error' or 'split'"):
         assign_population(projected, population, antimeridian="wrap")
-    with pytest.raises(ValueError, match="requires vector hazards in a geographic CRS"):
+    with pytest.raises(
+        ValueError, match="requires vector footprints in a geographic CRS"
+    ):
         assign_population(projected, population, antimeridian="split")
-    with pytest.raises(ValueError, match="applies only to vector hazards"):
+    with pytest.raises(ValueError, match="applies only to vector footprints"):
         assign_population(
-            table_hazard,
+            table_footprint,
             table_population,
             cell_columns="cell",
             antimeridian="split",
         )
-    with pytest.raises(ValueError, match="applies only to vector hazards"):
+    with pytest.raises(ValueError, match="applies only to vector footprints"):
         assign_population(population, population, antimeridian="split")
 
 
@@ -421,10 +423,10 @@ def test_antimeridian_split_rejects_empty_multipolygon_parts(tmp_path: Path) -> 
     geometry = shapely.from_wkt(
         "MULTIPOLYGON (EMPTY, ((170 -10, -170 -10, -170 10, 170 10, 170 -10)))"
     )
-    hazard = gpd.GeoDataFrame(geometry=[geometry], crs="EPSG:4326")
+    footprint = gpd.GeoDataFrame(geometry=[geometry], crs="EPSG:4326")
 
     with pytest.raises(ValueError, match="empty polygon parts"):
-        assign_population(hazard, population, antimeridian="split")
+        assign_population(footprint, population, antimeridian="split")
 
 
 def test_antimeridian_overlap_check_uses_normalized_geometry(tmp_path: Path) -> None:
@@ -445,7 +447,7 @@ def test_antimeridian_overlap_check_uses_normalized_geometry(tmp_path: Path) -> 
         crs="EPSG:4326",
         transform=from_bounds(-180, -10, 180, 10, 4, 2),
     )
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         geometry=[
             Polygon([(170, -10), (-170, -10), (-170, 10), (170, 10), (170, -10)]),
             box(-5, -5, 5, 5),
@@ -453,7 +455,7 @@ def test_antimeridian_overlap_check_uses_normalized_geometry(tmp_path: Path) -> 
         crs="EPSG:4326",
     )
 
-    result = assign_population(hazard, population, antimeridian="split")
+    result = assign_population(footprint, population, antimeridian="split")
 
     assert len(result) == 2
     assert result["population"].gt(0).all()
@@ -494,10 +496,10 @@ def test_valid_antimeridian_representations_are_preserved(
         crs="EPSG:4326",
         transform=from_bounds(*bounds, 4, 2),
     )
-    hazard = gpd.GeoDataFrame(geometry=[geometry], crs="EPSG:4326")
+    footprint = gpd.GeoDataFrame(geometry=[geometry], crs="EPSG:4326")
 
-    result = assign_population(hazard, population)
-    opted_in = assign_population(hazard, population, antimeridian="split")
+    result = assign_population(footprint, population)
+    opted_in = assign_population(footprint, population, antimeridian="split")
 
     assert result["population"].item() == pytest.approx(8 * (20 / 360))
     assert opted_in["population"].item() == pytest.approx(result["population"].item())
@@ -525,7 +527,7 @@ def test_wrapped_geographic_source_is_rejected_before_reprojection(
         crs="EPSG:3857",
         transform=from_bounds(-20_000_000, -1_000_000, 20_000_000, 1_000_000, 4, 2),
     )
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         geometry=[Polygon([(170, -5), (-170, -5), (-170, 5), (170, 5), (170, -5)])],
         crs="EPSG:4326",
     )
@@ -536,7 +538,7 @@ def test_wrapped_geographic_source_is_rejected_before_reprojection(
     monkeypatch.setattr(vector, "transform_geometries", transform)
 
     with pytest.raises(ValueError, match="antimeridian") as caught:
-        assign_population(hazard, population, allow_reprojection=True)
+        assign_population(footprint, population, allow_reprojection=True)
 
     assert not isinstance(caught.value, pe.CrsMismatchError)
     transform.assert_not_called()
@@ -608,9 +610,9 @@ def test_geographic_wrap_limit_uses_crs_angular_units(
         crs="EPSG:4807",
         transform=from_bounds(0, 0, 200, 10, 4, 2),
     )
-    hazard = gpd.GeoDataFrame(geometry=[box(0, 0, right, 10)], crs="EPSG:4807")
+    footprint = gpd.GeoDataFrame(geometry=[box(0, 0, right, 10)], crs="EPSG:4807")
 
-    result = assign_population(hazard, population)
+    result = assign_population(footprint, population)
 
     assert result["population"].item() == pytest.approx(8 * right / 200)
 
@@ -621,19 +623,19 @@ def test_opted_in_reprojection_does_not_mutate_the_input(tmp_path: Path) -> None
         tmp_path / "population.tif",
         transform=from_bounds(*bounds, 2, 2),
     )
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         {"risk": ["west", "east"]},
         geometry=[box(0, 0, 1, 2), box(1, 0, 2, 2)],
         crs="EPSG:4326",
     )
-    original = hazard.copy(deep=True)
+    original = footprint.copy(deep=True)
 
-    result = assign_population(hazard, population, allow_reprojection=True)
+    result = assign_population(footprint, population, allow_reprojection=True)
 
     assert result["population"].tolist() == pytest.approx([4.0, 6.0])
-    assert result.crs == hazard.crs
+    assert result.crs == footprint.crs
     assert result.attrs["population_assignment"]["reprojected"] is True
-    assert_geodataframe_equal(hazard, original)
+    assert_geodataframe_equal(footprint, original)
 
 
 @pytest.mark.parametrize(
@@ -649,7 +651,7 @@ def test_common_vector_paths_are_supported(
     suffix: str,
     driver: str,
 ) -> None:
-    vector_path = tmp_path / f"hazard{suffix}"
+    vector_path = tmp_path / f"footprint{suffix}"
     polygon_frame().reset_index(drop=True).to_file(vector_path, driver=driver)
     population = write_population(tmp_path / "population.tif")
 
@@ -664,9 +666,9 @@ def test_population_nodata_is_excluded(tmp_path: Path) -> None:
         tmp_path / "population.tif",
         values=np.array([[1.0, -9999.0], [3.0, 4.0]]),
     )
-    hazard = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:3857")
+    footprint = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:3857")
 
-    result = assign_population(hazard, population)
+    result = assign_population(footprint, population)
 
     assert result["population"].item() == 8.0
 
@@ -675,16 +677,16 @@ def test_overlapping_polygons_fail_by_default_and_can_be_allowed(
     tmp_path: Path,
 ) -> None:
     population = write_population(tmp_path / "population.tif")
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         {"name": ["all", "right"]},
         geometry=[box(0, 0, 2, 2), box(1, 0, 2, 2)],
         crs="EPSG:3857",
     )
 
     with pytest.raises(ValueError, match="overlapping polygons"):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
-    result = assign_population(hazard, population, allow_overlaps=True)
+    result = assign_population(footprint, population, allow_overlaps=True)
 
     assert result["population"].tolist() == [10.0, 6.0]
     assert result.attrs["population_assignment"]["overlaps_allowed"] is True
@@ -705,10 +707,10 @@ def test_bad_vector_geometry_fails(
     message: str,
 ) -> None:
     population = write_population(tmp_path / "population.tif")
-    hazard = gpd.GeoDataFrame(geometry=[geometry], crs="EPSG:3857")
+    footprint = gpd.GeoDataFrame(geometry=[geometry], crs="EPSG:3857")
 
     with pytest.raises(ValueError, match=message):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
 
 def test_empty_vector_and_missing_crs_fail(tmp_path: Path) -> None:
@@ -724,21 +726,21 @@ def test_empty_vector_and_missing_crs_fail(tmp_path: Path) -> None:
 
 def test_polygon_outside_population_coverage_fails(tmp_path: Path) -> None:
     population = write_population(tmp_path / "population.tif")
-    hazard = gpd.GeoDataFrame(geometry=[box(10, 10, 11, 11)], crs="EPSG:3857")
+    footprint = gpd.GeoDataFrame(geometry=[box(10, 10, 11, 11)], crs="EPSG:3857")
 
     with pytest.raises(
         pe.PartialCoverageError, match="entirely outside the population raster"
     ):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
 
 def test_existing_population_column_fails(tmp_path: Path) -> None:
     population = write_population(tmp_path / "population.tif")
-    hazard = polygon_frame()
-    hazard["people"] = 0
+    footprint = polygon_frame()
+    footprint["people"] = 0
 
     with pytest.raises(ValueError, match="already has a column"):
-        assign_population(hazard, population, population_column="people")
+        assign_population(footprint, population, population_column="people")
 
 
 @pytest.mark.parametrize(
@@ -785,31 +787,31 @@ def test_vector_rejects_tabular_population_and_raster_band(tmp_path: Path) -> No
 
     with pytest.raises(TypeError, match="require a population raster"):
         assign_population(polygon_frame(), tabular_population)
-    with pytest.raises(ValueError, match="hazard_band applies only to raster"):
-        assign_population(polygon_frame(), population, hazard_band=1)
+    with pytest.raises(ValueError, match="footprint_band applies only to raster"):
+        assign_population(polygon_frame(), population, footprint_band=1)
 
 
 def test_vector_path_rejects_tabular_population_and_raster_band(
     tmp_path: Path,
 ) -> None:
-    hazard_path = tmp_path / "hazard.geojson"
-    polygon_frame().to_file(hazard_path, driver="GeoJSON")
+    footprint_path = tmp_path / "footprint.geojson"
+    polygon_frame().to_file(footprint_path, driver="GeoJSON")
     population = write_population(tmp_path / "population.tif")
     tabular_population = pd.DataFrame({"population": [1]})
 
     with pytest.raises(TypeError, match="require a population raster"):
-        assign_population(hazard_path, tabular_population)
-    with pytest.raises(ValueError, match="hazard_band applies only to raster"):
-        assign_population(hazard_path, population, hazard_band=1)
+        assign_population(footprint_path, tabular_population)
+    with pytest.raises(ValueError, match="footprint_band applies only to raster"):
+        assign_population(footprint_path, population, footprint_band=1)
 
 
 def test_unreadable_vector_fails_clearly(tmp_path: Path) -> None:
-    hazard_path = tmp_path / "hazard.geojson"
-    hazard_path.write_text("not geojson")
+    footprint_path = tmp_path / "footprint.geojson"
+    footprint_path.write_text("not geojson")
     population = write_population(tmp_path / "population.tif")
 
-    with pytest.raises(ValueError, match="hazard vector could not be read"):
-        assign_population(hazard_path, population)
+    with pytest.raises(ValueError, match="footprint vector could not be read"):
+        assign_population(footprint_path, population)
 
 
 @pytest.mark.parametrize(

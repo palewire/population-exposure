@@ -303,7 +303,7 @@ GHSL = SourceSpec(
         "The catalog includes modeled, harmonized residential epochs through 2020; "
         "publisher projections for 2025 and 2030 are intentionally excluded.",
         "GHS-POP disaggregates census or administrative totals with built-up data; "
-        "do not treat it as independent of a hazard model using built-up area.",
+        "do not treat it as independent of a footprint model using built-up area.",
         "Its nominal 1 km cells do not establish the precision of their source totals.",
     ),
     filename_template="GHS_POP_E{year}_GLOBE_R2023A_54009_1000_V1_0.tif",

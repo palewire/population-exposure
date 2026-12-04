@@ -47,10 +47,10 @@ def test_assignment_preserves_rows_and_matches_keys(
     seed: int,
 ) -> None:
     cells = list(range(len(weights)))
-    hazard = pd.DataFrame(
+    footprint = pd.DataFrame(
         {
             "cell": cells[::-1],
-            "hazard": [None if cell % 2 else cell for cell in cells],
+            "footprint": [None if cell % 2 else cell for cell in cells],
         }
     )
     population = pd.DataFrame({"cell": cells, "population": weights}).sample(
@@ -58,10 +58,10 @@ def test_assignment_preserves_rows_and_matches_keys(
         random_state=seed,
     )
 
-    result = assign_population(hazard, population, cell_columns="cell")
+    result = assign_population(footprint, population, cell_columns="cell")
 
     assert result["cell"].tolist() == cells[::-1]
-    pd.testing.assert_series_equal(result["hazard"], hazard["hazard"])
+    pd.testing.assert_series_equal(result["footprint"], footprint["footprint"])
     assert result["population"].tolist() == list(reversed(weights))
 
 
@@ -79,7 +79,7 @@ def test_no_data_is_never_reported_as_a_number(
     if not any(present):
         # A raster with nothing in it at all is rejected earlier.
         return
-    hazard = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:3857")
+    footprint = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:3857")
 
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "population.tif"
@@ -98,7 +98,7 @@ def test_no_data_is_never_reported_as_a_number(
             dataset.write(values, 1)
 
         result = pe.assign_population(
-            hazard,
+            footprint,
             path,
             allow_missing_population_data=True,
         )

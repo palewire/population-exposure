@@ -1,18 +1,18 @@
 {
   "citation": "Center for International Earth Science Information Network (CIESIN), Columbia University. (2018). Gridded Population of the World, Version 4 (GPWv4): Population Count, Revision 11. NASA SEDAC. https://doi.org/10.7927/H4JW8BX5",
   "derivation": {
-    "hazard_cells.csv": "Pixel-center coordinates and parent one-degree labels for each finite cell in the 30-arc-second crop; it is not a hazard dataset.",
+    "footprint_cells.csv": "Pixel-center coordinates and parent one-degree labels for each finite cell in the 30-arc-second crop; it is not a footprint dataset.",
     "population_1_deg.tif": "Lossless GeoTIFF window of four complete one-degree source cells; compression changes storage, not raster values.",
     "population_30_sec.tif": "Lossless GeoTIFF window of the aligned 240 by 240 native source cells; compression changes storage, not raster values."
   },
   "evidence": {
     "category": "same-product cross-resolution consistency",
-    "does_not_prove": "The two GPW grids are separately published outputs of one product, not independent population sources. This fixture does not validate a hazard or exposure result.",
+    "does_not_prove": "The two GPW grids are separately published outputs of one product, not independent population sources. This fixture does not validate a footprint or exposure result.",
     "proves": "Exact-coordinate tabular assignment preserves row order and matches native GPW cells, while the grouped native values agree with separately published GPW one-degree cells within the recorded source-precision bound."
   },
   "fixture": "GPWv4 Revision 11 Iceland 2020 tabular cross-resolution",
   "fixture_files": {
-    "hazard_cells.csv": "6a2c440ed7b4c37f83a0140e1f25c5c4fe37a4ceb3e4e91710199cbf128a0728",
+    "footprint_cells.csv": "6a2c440ed7b4c37f83a0140e1f25c5c4fe37a4ceb3e4e91710199cbf128a0728",
     "population_1_deg.tif": "59803a02d49aa1a95bb859d9864a1bcef8f3290829365d08a97a5e8da28ed5df",
     "population_30_sec.tif": "d09a5ca71d7b36e05757174565e9e6e1f25156cc883c4890c391282e71dcde02"
   },
@@ -63,7 +63,7 @@
       -0.00833333333333333,
       64.99999999999993
     ],
-    "hazard_rows": 23183
+    "footprint_rows": 23183
   },
   "license": "Creative Commons Attribution 4.0 International (CC BY 4.0)",
   "reuse": {
@@ -105,7 +105,7 @@
     "resolution": "1 degree",
     "tolerance_basis": "Half of each published float32 cell's ULP plus the standard float64 summation roundoff bound for up to 14,400 valid fine values; relative tolerance is zero."
   },
-  "purpose": "Exact-coordinate tabular population assignment validation; not a hazard or exposure result.",
+  "purpose": "Exact-coordinate tabular population assignment validation; not a footprint or exposure result.",
   "source_archives": {
     "population_1_deg": {
       "archive": "gpw-v4-population-count-rev11_2020_1_deg_tif.zip",

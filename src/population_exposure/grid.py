@@ -31,7 +31,7 @@ class PopulationGrid:
     raises the same error as a closed reader. Do not replace the file while
     the grid is open.
 
-    A raster hazard gives back a ``RasterAssignment`` that keeps using the
+    A raster footprint gives back a ``RasterAssignment`` that keeps using the
     grid's open reader. Keep the grid open until you have finished calling
     ``read()`` or ``iter_blocks()`` on every raster result, not just until the
     ``assign_population`` calls return.
@@ -48,8 +48,8 @@ class PopulationGrid:
 
     Examples:
         >>> with PopulationGrid("population.tif") as grid:  # doctest: +SKIP
-        ...     for hazard in hazards:
-        ...         assign_population(hazard, grid)
+        ...     for footprint in footprints:
+        ...         assign_population(footprint, grid)
     """
 
     def __init__(self, population: str | PathLike[str]) -> None:

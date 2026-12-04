@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -12,7 +13,7 @@ import population_exposure
 from population_exposure import assign_population
 
 
-def hazard_frame() -> pd.DataFrame:
+def footprint_frame() -> pd.DataFrame:
     return pd.DataFrame(
         {
             "longitude": [12.0, 10.0, 11.0],
@@ -35,6 +36,13 @@ def population_frame() -> pd.DataFrame:
     )
 
 
+def test_the_old_hazard_keyword_is_rejected() -> None:
+    old_call: Any = assign_population
+
+    with pytest.raises(TypeError, match="unexpected keyword argument 'hazard'"):
+        old_call(hazard=footprint_frame(), population=population_frame())
+
+
 def test_public_api_is_limited_to_documented_symbols() -> None:
     assert population_exposure.__all__ == [
         "CrsMismatchError",
@@ -54,7 +62,7 @@ def test_tabular_parameters_remain_in_the_public_signature() -> None:
     parameters = inspect.signature(assign_population).parameters
 
     assert list(parameters)[:4] == [
-        "hazard",
+        "footprint",
         "population",
         "cell_columns",
         "population_column",
@@ -62,13 +70,13 @@ def test_tabular_parameters_remain_in_the_public_signature() -> None:
     assert parameters["cell_columns"].default == ("longitude", "latitude")
     assert parameters["cell_columns"].annotation == "str | Sequence[str]"
     assert parameters["population_column"].default == "population"
-    assert "gpd.GeoDataFrame" in parameters["hazard"].annotation
+    assert "gpd.GeoDataFrame" in parameters["footprint"].annotation
 
 
 def test_assigns_population_and_preserves_input_structure() -> None:
-    hazard = hazard_frame()
+    footprint = footprint_frame()
 
-    result = assign_population(hazard, population_frame())
+    result = assign_population(footprint, population_frame())
 
     assert result.columns.tolist() == [
         "longitude",
@@ -77,14 +85,14 @@ def test_assigns_population_and_preserves_input_structure() -> None:
         "county",
         "population",
     ]
-    assert result.index.equals(hazard.index)
+    assert result.index.equals(footprint.index)
     assert result["population"].tolist() == [300.5, 100.0, 200.25]
-    pd.testing.assert_frame_equal(result.drop(columns="population"), hazard)
+    pd.testing.assert_frame_equal(result.drop(columns="population"), footprint)
     assert result["severity"].isna().tolist() == [False, True, False]
 
 
 def test_custom_keys_and_population_column() -> None:
-    hazard = pd.DataFrame(
+    footprint = pd.DataFrame(
         {
             "grid_x": [2, 1],
             "grid_y": [4, 3],
@@ -100,7 +108,7 @@ def test_custom_keys_and_population_column() -> None:
     )
 
     result = assign_population(
-        hazard,
+        footprint,
         population,
         cell_columns=("grid_x", "grid_y"),
         population_column="people",
@@ -114,10 +122,10 @@ def test_custom_keys_and_population_column() -> None:
 
 
 def test_single_string_cell_column_and_sparse_input() -> None:
-    hazard = pd.DataFrame({"cell": ["C", "A"], "value": [np.inf, np.nan]})
+    footprint = pd.DataFrame({"cell": ["C", "A"], "value": [np.inf, np.nan]})
     population = pd.DataFrame({"cell": ["A", "B", "C"], "population": [10, 20, 30]})
 
-    result = assign_population(hazard, population, cell_columns="cell")
+    result = assign_population(footprint, population, cell_columns="cell")
 
     assert result["cell"].tolist() == ["C", "A"]
     assert result["value"].isna().tolist() == [False, True]
@@ -125,46 +133,46 @@ def test_single_string_cell_column_and_sparse_input() -> None:
 
 
 def test_inputs_are_not_mutated() -> None:
-    hazard = hazard_frame()
+    footprint = footprint_frame()
     population = population_frame()
-    original_hazard = hazard.copy(deep=True)
+    original_footprint = footprint.copy(deep=True)
     original_population = population.copy(deep=True)
 
-    assign_population(hazard, population)
+    assign_population(footprint, population)
 
-    pd.testing.assert_frame_equal(hazard, original_hazard)
+    pd.testing.assert_frame_equal(footprint, original_footprint)
     pd.testing.assert_frame_equal(population, original_population)
 
 
 def test_population_order_does_not_change_output() -> None:
-    hazard = hazard_frame()
+    footprint = footprint_frame()
     population = population_frame()
 
-    forward = assign_population(hazard, population)
+    forward = assign_population(footprint, population)
     reversed_population = assign_population(
-        hazard,
+        footprint,
         population.iloc[::-1].reset_index(drop=True),
     )
 
     pd.testing.assert_frame_equal(forward, reversed_population)
 
 
-def test_empty_hazard_returns_empty_float_population_column() -> None:
-    hazard = hazard_frame().iloc[:0]
+def test_empty_footprint_returns_empty_float_population_column() -> None:
+    footprint = footprint_frame().iloc[:0]
 
-    result = assign_population(hazard, population_frame())
+    result = assign_population(footprint, population_frame())
 
     assert result.empty
-    assert result.columns.tolist() == [*hazard.columns, "population"]
+    assert result.columns.tolist() == [*footprint.columns, "population"]
     assert result["population"].dtype == float
-    assert result.index.equals(hazard.index)
+    assert result.index.equals(footprint.index)
 
 
-def test_empty_hazard_and_population_use_an_empty_numeric_array() -> None:
-    hazard = hazard_frame().iloc[:0]
+def test_empty_footprint_and_population_use_an_empty_numeric_array() -> None:
+    footprint = footprint_frame().iloc[:0]
     population = population_frame().iloc[:0]
 
-    result = assign_population(hazard, population)
+    result = assign_population(footprint, population)
 
     assert result.empty
     assert result["population"].dtype == float
@@ -173,7 +181,11 @@ def test_empty_hazard_and_population_use_an_empty_numeric_array() -> None:
 @pytest.mark.parametrize(
     ("target", "column", "message"),
     [
-        ("hazard", "longitude", "hazard is missing required columns: 'longitude'"),
+        (
+            "footprint",
+            "longitude",
+            "footprint is missing required columns: 'longitude'",
+        ),
         (
             "population",
             "latitude",
@@ -187,72 +199,72 @@ def test_empty_hazard_and_population_use_an_empty_numeric_array() -> None:
     ],
 )
 def test_missing_columns_fail(target: str, column: str, message: str) -> None:
-    hazard = hazard_frame()
+    footprint = footprint_frame()
     population = population_frame()
-    selected = hazard if target == "hazard" else population
+    selected = footprint if target == "footprint" else population
     selected.drop(columns=column, inplace=True)
 
     with pytest.raises(ValueError, match=message):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
 
-@pytest.mark.parametrize("target", ["hazard", "population"])
+@pytest.mark.parametrize("target", ["footprint", "population"])
 def test_null_keys_fail(target: str) -> None:
-    hazard = hazard_frame()
+    footprint = footprint_frame()
     population = population_frame()
-    selected = hazard if target == "hazard" else population
+    selected = footprint if target == "footprint" else population
     selected.loc[selected.index[0], "longitude"] = np.nan
 
     with pytest.raises(
         ValueError, match=rf"{target} has missing values in key columns"
     ):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
 
-@pytest.mark.parametrize("target", ["hazard", "population"])
+@pytest.mark.parametrize("target", ["footprint", "population"])
 def test_duplicate_keys_fail(target: str) -> None:
-    hazard = hazard_frame()
+    footprint = footprint_frame()
     population = population_frame()
-    selected = hazard if target == "hazard" else population
+    selected = footprint if target == "footprint" else population
     duplicate = selected.iloc[[0]].copy()
     selected.loc[selected.index[-1], ["longitude", "latitude"]] = duplicate.loc[
         duplicate.index[0], ["longitude", "latitude"]
     ].to_numpy()
 
     with pytest.raises(ValueError, match=rf"{target} has repeated rows"):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
 
-def test_unmatched_hazard_cells_fail() -> None:
-    hazard = hazard_frame()
-    hazard.loc[7, "longitude"] = 99.0
-    hazard.loc[5, "longitude"] = 98.0
-
-    with pytest.raises(
-        ValueError,
-        match="2 hazard rows had no population row with the same key values",
-    ):
-        assign_population(hazard, population_frame())
-
-
-def test_single_unmatched_hazard_cell_uses_singular_message() -> None:
-    hazard = hazard_frame()
-    hazard.loc[7, "longitude"] = 99.0
+def test_unmatched_footprint_cells_fail() -> None:
+    footprint = footprint_frame()
+    footprint.loc[7, "longitude"] = 99.0
+    footprint.loc[5, "longitude"] = 98.0
 
     with pytest.raises(
         ValueError,
-        match="1 hazard row had no population row with the same key values",
+        match="2 footprint rows had no population row with the same key values",
     ):
-        assign_population(hazard, population_frame())
+        assign_population(footprint, population_frame())
+
+
+def test_single_unmatched_footprint_cell_uses_singular_message() -> None:
+    footprint = footprint_frame()
+    footprint.loc[7, "longitude"] = 99.0
+
+    with pytest.raises(
+        ValueError,
+        match="1 footprint row had no population row with the same key values",
+    ):
+        assign_population(footprint, population_frame())
 
 
 def test_cell_keys_are_not_rounded() -> None:
-    hazard = hazard_frame().iloc[[0]].copy()
+    footprint = footprint_frame().iloc[[0]].copy()
     population = population_frame()
-    hazard.iloc[0, hazard.columns.get_loc("longitude")] += 1e-12
+    footprint.iloc[0, footprint.columns.get_loc("longitude")] += 1e-12
 
     with pytest.raises(ValueError, match="had no population row"):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
 
 @pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
@@ -261,7 +273,7 @@ def test_population_values_must_be_finite(value: float) -> None:
     population.loc[0, "population"] = value
 
     with pytest.raises(ValueError, match="Population values must be real numbers"):
-        assign_population(hazard_frame(), population)
+        assign_population(footprint_frame(), population)
 
 
 def test_population_values_must_be_non_negative() -> None:
@@ -269,7 +281,7 @@ def test_population_values_must_be_non_negative() -> None:
     population.loc[0, "population"] = -0.01
 
     with pytest.raises(ValueError, match="Population values cannot be negative"):
-        assign_population(hazard_frame(), population)
+        assign_population(footprint_frame(), population)
 
 
 @pytest.mark.parametrize("value", [["bad"] * 4, [True] * 4])
@@ -281,7 +293,7 @@ def test_population_values_must_be_numeric(value: list[object]) -> None:
         ValueError,
         match="population column 'population' must be numeric",
     ):
-        assign_population(hazard_frame(), population)
+        assign_population(footprint_frame(), population)
 
 
 @pytest.mark.parametrize(
@@ -299,7 +311,7 @@ def test_population_values_must_be_numeric(value: list[object]) -> None:
             "population_column must be a column name that is not empty",
         ),
         ({"allow_overlaps": True}, "allow_overlaps applies only to vector"),
-        ({"hazard_band": 1}, "hazard_band applies only to raster"),
+        ({"footprint_band": 1}, "footprint_band applies only to raster"),
         (
             {"conservation_tolerance": -1},
             "conservation_tolerance must be a real number of zero or more",
@@ -311,15 +323,23 @@ def test_invalid_column_options_fail(
     message: str,
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        assign_population(hazard_frame(), population_frame(), **kwargs)
+        assign_population(footprint_frame(), population_frame(), **kwargs)
 
 
 @pytest.mark.parametrize(
     ("kwargs", "error", "message"),
     [
         ({"allow_overlaps": 1}, TypeError, "allow_overlaps must be a boolean"),
-        ({"hazard_band": True}, TypeError, "hazard_band must be a whole band number"),
-        ({"hazard_band": "1"}, TypeError, "hazard_band must be a whole band number"),
+        (
+            {"footprint_band": True},
+            TypeError,
+            "footprint_band must be a whole band number",
+        ),
+        (
+            {"footprint_band": "1"},
+            TypeError,
+            "footprint_band must be a whole band number",
+        ),
         (
             {"conservation_tolerance": np.inf},
             ValueError,
@@ -338,22 +358,22 @@ def test_invalid_shared_options_fail(
     message: str,
 ) -> None:
     with pytest.raises(error, match=message):
-        assign_population(hazard_frame(), population_frame(), **kwargs)
+        assign_population(footprint_frame(), population_frame(), **kwargs)
 
 
 def test_existing_output_column_fails() -> None:
-    hazard = hazard_frame()
-    hazard["population"] = 0
+    footprint = footprint_frame()
+    footprint["population"] = 0
 
-    with pytest.raises(ValueError, match="hazard already has a column named"):
-        assign_population(hazard, population_frame())
+    with pytest.raises(ValueError, match="footprint already has a column named"):
+        assign_population(footprint, population_frame())
 
 
 def test_public_parameters_require_data_frames() -> None:
-    with pytest.raises(TypeError, match="hazard must be a pandas DataFrame"):
+    with pytest.raises(TypeError, match="footprint must be a pandas DataFrame"):
         assign_population([], population_frame())  # type: ignore[arg-type]
     with pytest.raises(
         TypeError,
-        match="For a table hazard, population must also be a pandas DataFrame",
+        match="For a table footprint, population must also be a pandas DataFrame",
     ):
-        assign_population(hazard_frame(), [])  # type: ignore[arg-type]
+        assign_population(footprint_frame(), [])  # type: ignore[arg-type]

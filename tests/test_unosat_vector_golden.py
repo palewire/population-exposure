@@ -70,7 +70,7 @@ def test_unosat_basankusu_exactextract_golden() -> None:
     metadata = json.loads(
         (FIXTURE_DIRECTORY / "metadata.json").read_text(encoding="utf-8")
     )
-    hazard_path = FIXTURE_DIRECTORY / "hazard.geojson"
+    footprint_path = FIXTURE_DIRECTORY / "footprint.geojson"
     population_path = FIXTURE_DIRECTORY / "population.tif"
     assert metadata["evidence"]["category"] == "real-data method comparison"
     assert "plausible comparator" in metadata["evidence"]["does_not_prove"]
@@ -80,22 +80,22 @@ def test_unosat_basankusu_exactextract_golden() -> None:
     )
 
     assert (
-        hashlib.sha256(hazard_path.read_bytes()).hexdigest()
-        == metadata["fixture_files"]["hazard.geojson"]
+        hashlib.sha256(footprint_path.read_bytes()).hexdigest()
+        == metadata["fixture_files"]["footprint.geojson"]
     )
     assert (
         hashlib.sha256(population_path.read_bytes()).hexdigest()
         == metadata["fixture_files"]["population.tif"]
     )
 
-    hazard = gpd.read_file(hazard_path, engine="pyogrio")
-    assert len(hazard) == 1
-    assert hazard.crs.to_string() == "EPSG:4326"
-    assert hazard.geometry.is_valid.all()
-    assert not hazard.geometry.is_empty.any()
-    assert hazard["district"].tolist() == ["Basankusu"]
-    assert hazard["pcode"].tolist() == ["CD4107"]
-    assert hazard.to_crs(6933).area.item() / 1_000_000 == pytest.approx(
+    footprint = gpd.read_file(footprint_path, engine="pyogrio")
+    assert len(footprint) == 1
+    assert footprint.crs.to_string() == "EPSG:4326"
+    assert footprint.geometry.is_valid.all()
+    assert not footprint.geometry.is_empty.any()
+    assert footprint["district"].tolist() == ["Basankusu"]
+    assert footprint["pcode"].tolist() == ["CD4107"]
+    assert footprint.to_crs(6933).area.item() / 1_000_000 == pytest.approx(
         metadata["measured"]["area_sqkm"],
         abs=1e-4,
     )
@@ -106,7 +106,7 @@ def test_unosat_basankusu_exactextract_golden() -> None:
     assert metadata["source_layer"]["geometry_valid_before_repair"] is False
     assert metadata["source_layer"]["repair"] == "shapely.make_valid"
 
-    result = assign_population(hazard, population_path)
+    result = assign_population(footprint, population_path)
 
     assigned = result["population"].item()
     assert assigned == pytest.approx(
@@ -122,7 +122,7 @@ def test_unosat_basankusu_exactextract_golden() -> None:
     assert population_assignment["population_crs"] == "EPSG:4326"
     assert population_assignment["population_band"] == 1
     assert population_assignment["overlaps_allowed"] is False
-    assert result.crs == hazard.crs
+    assert result.crs == footprint.crs
     assert 0 < assigned < metadata["measured"]["crop_population"]
     assert assigned - metadata["measured"]["full_source_exactextract_population"] == (
         pytest.approx(
@@ -138,12 +138,12 @@ def test_unosat_basankusu_cell_center_reference_is_pinned() -> None:
     metadata = json.loads(
         (FIXTURE_DIRECTORY / "metadata.json").read_text(encoding="utf-8")
     )
-    hazard = gpd.read_file(FIXTURE_DIRECTORY / "hazard.geojson", engine="pyogrio")
+    footprint = gpd.read_file(FIXTURE_DIRECTORY / "footprint.geojson", engine="pyogrio")
 
     with rasterio.open(FIXTURE_DIRECTORY / "population.tif") as population:
         values = population.read(1, masked=True)
         included = geometry_mask(
-            hazard.geometry,
+            footprint.geometry,
             out_shape=values.shape,
             transform=population.transform,
             invert=True,

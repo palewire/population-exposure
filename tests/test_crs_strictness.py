@@ -141,14 +141,14 @@ def write_population(
     return path
 
 
-def write_hazard_raster(
+def write_footprint_raster(
     path: Path,
     *,
     bounds: tuple[float, float, float, float],
     crs: str,
     size: int,
 ) -> Path:
-    """Write a tiny one-band hazard raster covering explicit bounds.
+    """Write a tiny one-band footprint raster covering explicit bounds.
 
     Args:
         path: Where to write the raster.
@@ -160,8 +160,8 @@ def write_hazard_raster(
         pathlib.Path: The raster path.
 
     Examples:
-        >>> write_hazard_raster(  # doctest: +SKIP
-        ...     tmp_path / "hazard.tif",
+        >>> write_footprint_raster(  # doctest: +SKIP
+        ...     tmp_path / "footprint.tif",
         ...     bounds=(0, 0, 2, 2),
         ...     crs="EPSG:4326",
         ...     size=2,
@@ -187,16 +187,16 @@ def test_vector_crs_mismatch_raises_and_explains_both_choices(
     tmp_path: Path,
 ) -> None:
     population = write_population(tmp_path / "population.tif", crs="EPSG:4326")
-    hazard = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:3857")
+    footprint = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:3857")
 
     with pytest.raises(pe.CrsMismatchError) as caught:
-        pe.assign_population(hazard, population)
+        pe.assign_population(footprint, population)
 
     message = str(caught.value)
-    assert "hazard uses EPSG:3857" in message
+    assert "footprint uses EPSG:3857" in message
     assert "population uses EPSG:4326" in message
     assert "By default" in message
-    assert 'hazard.to_crs("EPSG:4326")' in message
+    assert 'footprint.to_crs("EPSG:4326")' in message
     assert "allow_reprojection=True" in message
 
 
@@ -204,18 +204,18 @@ def test_raster_crs_mismatch_raises_and_explains_both_choices(
     tmp_path: Path,
 ) -> None:
     population = write_population(tmp_path / "population.tif", crs="EPSG:4326")
-    hazard = write_hazard_raster(
-        tmp_path / "hazard.tif",
+    footprint = write_footprint_raster(
+        tmp_path / "footprint.tif",
         bounds=transform_bounds("EPSG:4326", "EPSG:3857", 0, 0, 2, 2),
         crs="EPSG:3857",
         size=2,
     )
 
     with pytest.raises(pe.CrsMismatchError) as caught:
-        pe.assign_population(hazard, population)
+        pe.assign_population(footprint, population)
 
     message = str(caught.value)
-    assert "hazard uses EPSG:3857" in message
+    assert "footprint uses EPSG:3857" in message
     assert "population uses EPSG:4326" in message
     assert "By default" in message
     assert "rasterio.warp.reproject or gdalwarp" in message
@@ -226,31 +226,31 @@ def test_cross_crs_outside_raster_requires_opt_in_then_raises_coverage_error(
     tmp_path: Path,
 ) -> None:
     population = write_population(tmp_path / "population.tif", crs="EPSG:4326")
-    hazard = write_hazard_raster(
-        tmp_path / "hazard.tif",
+    footprint = write_footprint_raster(
+        tmp_path / "footprint.tif",
         bounds=transform_bounds("EPSG:4326", "EPSG:3857", 10, 10, 12, 12),
         crs="EPSG:3857",
         size=2,
     )
 
     with pytest.raises(pe.CrsMismatchError):
-        pe.assign_population(hazard, population)
+        pe.assign_population(footprint, population)
     with pytest.raises(pe.PartialCoverageError, match="entirely outside"):
-        pe.assign_population(hazard, population, allow_reprojection=True)
+        pe.assign_population(footprint, population, allow_reprojection=True)
 
 
 def test_matching_coordinate_systems_need_no_flag(tmp_path: Path) -> None:
     population = write_population(tmp_path / "population.tif")
-    hazard = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:3857")
-    hazard_raster = write_hazard_raster(
-        tmp_path / "hazard.tif",
+    footprint = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:3857")
+    footprint_raster = write_footprint_raster(
+        tmp_path / "footprint.tif",
         bounds=(0, 0, 2, 2),
         crs="EPSG:3857",
         size=2,
     )
 
-    vector_result = pe.assign_population(hazard, population)
-    raster_result = pe.assign_population(hazard_raster, population)
+    vector_result = pe.assign_population(footprint, population)
+    raster_result = pe.assign_population(footprint_raster, population)
 
     assert vector_result["population"].item() == pytest.approx(10.0)
     assert vector_result.attrs["population_assignment"]["reprojected"] is False
@@ -263,9 +263,9 @@ def test_manual_transformation_is_an_equal_alternative(tmp_path: Path) -> None:
     population, cell_area = write_mollweide_population(
         tmp_path / "population.tif", degrees=20, size=240
     )
-    hazard = gpd.GeoDataFrame(geometry=[box(-20, -20, 20, 20)], crs="EPSG:4326")
+    footprint = gpd.GeoDataFrame(geometry=[box(-20, -20, 20, 20)], crs="EPSG:4326")
 
-    manual = hazard.copy()
+    manual = footprint.copy()
     manual["geometry"] = manual.geometry.segmentize(max_segment_length=0.1)
     manual = manual.to_crs(MOLLWEIDE)
 
@@ -289,18 +289,18 @@ def test_opted_in_vector_reprojection_keeps_curved_boundaries(
     population, cell_area = write_mollweide_population(
         tmp_path / "population.tif", degrees=20, size=240
     )
-    hazard = gpd.GeoDataFrame(geometry=[box(-20, -20, 20, 20)], crs="EPSG:4326")
+    footprint = gpd.GeoDataFrame(geometry=[box(-20, -20, 20, 20)], crs="EPSG:4326")
     expected = mollweide_box_area(20) / cell_area
 
-    result = pe.assign_population(hazard, population, allow_reprojection=True)
+    result = pe.assign_population(footprint, population, allow_reprojection=True)
 
     assert result["population"].item() == pytest.approx(
         expected, rel=REPROJECTION_TOLERANCE
     )
-    assert result.crs == hazard.crs
+    assert result.crs == footprint.crs
     assert result.attrs["population_assignment"]["reprojected"] is True
 
-    corners_only = pe.assign_population(hazard.to_crs(MOLLWEIDE), population)
+    corners_only = pe.assign_population(footprint.to_crs(MOLLWEIDE), population)
     shortfall = (expected - corners_only["population"].item()) / expected
     assert shortfall > VERTEX_ONLY_ERROR
 
@@ -316,7 +316,7 @@ def test_opted_in_reprojection_handles_multipolygon_and_holes(
         [tuple(box(-10, -10, 10, 10).exterior.coords)],
     )
     island = box(-28, 22, -22, 28)
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         geometry=[MultiPolygon([ring, island])],
         crs="EPSG:4326",
     )
@@ -326,7 +326,7 @@ def test_opted_in_reprojection_handles_multipolygon_and_holes(
         + _mollweide_area(-28, 22, -22, 28)
     ) / cell_area
 
-    result = pe.assign_population(hazard, population, allow_reprojection=True)
+    result = pe.assign_population(footprint, population, allow_reprojection=True)
 
     assert result["population"].item() == pytest.approx(
         expected, rel=REPROJECTION_TOLERANCE
@@ -363,13 +363,13 @@ def test_reprojection_rejects_geometry_that_wraps_the_antimeridian(
         transform=from_bounds(-180, -10, 180, 10, 2, 2),
     )
     crossing = transform_bounds("EPSG:4326", "EPSG:3857", 170, -5, 179.9, 5)
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         geometry=[box(crossing[0], crossing[1], crossing[2] * 1.02, crossing[3])],
         crs="EPSG:3857",
     )
 
     with pytest.raises(pe.CrsMismatchError, match="antimeridian"):
-        pe.assign_population(hazard, population, allow_reprojection=True)
+        pe.assign_population(footprint, population, allow_reprojection=True)
 
 
 def test_reprojection_rejects_geometry_outside_the_projection(
@@ -381,31 +381,31 @@ def test_reprojection_rejects_geometry_outside_the_projection(
         crs="EPSG:4326",
         transform=from_bounds(-180, -10, 180, 10, 2, 2),
     )
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         geometry=[box(2.0e7, -1.0e6, 3.0e7, 1.0e6)],
         crs=MOLLWEIDE,
     )
 
     with pytest.raises(pe.CrsMismatchError, match="outside the area"):
-        pe.assign_population(hazard, population, allow_reprojection=True)
+        pe.assign_population(footprint, population, allow_reprojection=True)
 
 
 def test_opted_in_raster_reprojection_uses_the_transformed_footprint(
     tmp_path: Path,
 ) -> None:
-    """The hazard footprint curves in Mollweide, and the check must see that."""
+    """The footprint curves in Mollweide, and the check must see that."""
     population, cell_area = write_mollweide_population(
         tmp_path / "population.tif", degrees=20, size=400
     )
-    hazard = write_hazard_raster(
-        tmp_path / "hazard.tif",
+    footprint = write_footprint_raster(
+        tmp_path / "footprint.tif",
         bounds=(-20, -20, 20, 20),
         crs="EPSG:4326",
         size=40,
     )
     expected = mollweide_box_area(20) / cell_area
 
-    result = pe.assign_population(hazard, population, allow_reprojection=True)
+    result = pe.assign_population(footprint, population, allow_reprojection=True)
 
     covered = result.attrs["population_covered_total"]
     relative = result.attrs["population_conservation_relative_difference"]
@@ -450,8 +450,8 @@ def test_conservation_failure_names_the_relative_difference(
     population, _ = write_mollweide_population(
         tmp_path / "population.tif", degrees=20, size=400
     )
-    hazard = write_hazard_raster(
-        tmp_path / "hazard.tif",
+    footprint = write_footprint_raster(
+        tmp_path / "footprint.tif",
         bounds=(-20, -20, 20, 20),
         crs="EPSG:4326",
         size=40,
@@ -459,7 +459,7 @@ def test_conservation_failure_names_the_relative_difference(
 
     with pytest.raises(ValueError, match="difference as a share") as caught:
         pe.assign_population(
-            hazard,
+            footprint,
             population,
             allow_reprojection=True,
             conservation_tolerance=0.0,
@@ -472,21 +472,21 @@ def test_dispatch_forwards_the_flag_for_vector_and_raster_paths(
     tmp_path: Path,
 ) -> None:
     population = write_population(tmp_path / "population.tif", crs="EPSG:4326")
-    vector_path = tmp_path / "hazard.geojson"
+    vector_path = tmp_path / "footprint.geojson"
     bounds = transform_bounds("EPSG:4326", "EPSG:3857", 0.2, 0.2, 1.8, 1.8)
     gpd.GeoDataFrame(geometry=[box(*bounds)], crs="EPSG:3857").to_file(
         vector_path, driver="GeoJSON"
     )
-    raster_path = write_hazard_raster(
-        tmp_path / "hazard.tif",
+    raster_path = write_footprint_raster(
+        tmp_path / "footprint.tif",
         bounds=transform_bounds("EPSG:4326", "EPSG:3857", 0, 0, 2, 2),
         crs="EPSG:3857",
         size=2,
     )
 
-    for hazard in (vector_path, raster_path):
+    for footprint in (vector_path, raster_path):
         with pytest.raises(pe.CrsMismatchError):
-            pe.assign_population(hazard, population)
+            pe.assign_population(footprint, population)
 
     assert (
         pe.assign_population(vector_path, population, allow_reprojection=True)[
@@ -516,13 +516,13 @@ def test_dispatch_forwards_the_flag_for_registered_selections(
         tmp_path / "worldpop-global-1km-2020.tif",
     )
     bounds = transform_bounds("EPSG:4326", "EPSG:3857", 0.2, 0.2, 1.8, 1.8)
-    hazard = gpd.GeoDataFrame(geometry=[box(*bounds)], crs="EPSG:3857")
+    footprint = gpd.GeoDataFrame(geometry=[box(*bounds)], crs="EPSG:3857")
 
     with pytest.raises(pe.CrsMismatchError):
-        pe.assign_population(hazard, "worldpop-global-1km:2020")
+        pe.assign_population(footprint, "worldpop-global-1km:2020")
 
     result = pe.assign_population(
-        hazard,
+        footprint,
         "worldpop-global-1km:2020",
         allow_reprojection=True,
     )
@@ -536,12 +536,12 @@ def test_dispatch_forwards_the_flag_for_registered_selections(
 def test_reprojection_does_not_apply_to_tables() -> None:
     import pandas as pd
 
-    hazard = pd.DataFrame({"cell": ["A"]})
+    footprint = pd.DataFrame({"cell": ["A"]})
     population = pd.DataFrame({"cell": ["A"], "population": [1.0]})
 
-    with pytest.raises(ValueError, match="only to vector and raster hazards"):
+    with pytest.raises(ValueError, match="only to vector and raster footprints"):
         pe.assign_population(
-            hazard,
+            footprint,
             population,
             cell_columns="cell",
             allow_reprojection=True,
@@ -550,7 +550,7 @@ def test_reprojection_does_not_apply_to_tables() -> None:
 
 def test_flags_must_be_booleans(tmp_path: Path) -> None:
     population = write_population(tmp_path / "population.tif")
-    hazard = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:3857")
+    footprint = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:3857")
 
     with pytest.raises(TypeError, match="allow_reprojection must be a boolean"):
-        pe.assign_population(hazard, population, allow_reprojection="yes")
+        pe.assign_population(footprint, population, allow_reprojection="yes")

@@ -1,10 +1,10 @@
 # GPWv4 Revision 11 Iceland 2020 tabular cross-resolution
 
 This is a network-free, real-data **same-product cross-resolution consistency**
-fixture. It is not a hazard or exposure result, and its two grids are not
+fixture. It is not a footprint or exposure result, and its two grids are not
 independent population sources. It verifies that
 `population_exposure.assign_population` matches native GPW Population Count
-values to exact coordinate rows, preserves hazard-row ordering, and reproduces
+values to exact coordinate rows, preserves footprint-row ordering, and reproduces
 separately published one-degree CIESIN values after grouping by
 `parent_1_degree_cell`.
 

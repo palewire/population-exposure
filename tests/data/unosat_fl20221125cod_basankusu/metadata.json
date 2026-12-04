@@ -4,8 +4,8 @@
     "pcode": "CD4107"
   },
   "derivation": {
-    "hazard.geojson": "Select the one UNOSAT VIIRS layer, repair its invalid geometry with shapely.make_valid, intersect it with OCHA COD-AB district CD4107, then write the resulting valid geometry as GeoJSON.",
-    "population.tif": "Read the registry WorldPop 2020 mosaic in the hazard bounding window with one-cell padding, preserve cell values and georeferencing, then write a DEFLATE-compressed GeoTIFF crop."
+    "footprint.geojson": "Select the one UNOSAT VIIRS layer, repair its invalid geometry with shapely.make_valid, intersect it with OCHA COD-AB district CD4107, then write the resulting valid geometry as GeoJSON.",
+    "population.tif": "Read the registry WorldPop 2020 mosaic in the footprint bounding window with one-cell padding, preserve cell values and georeferencing, then write a DEFLATE-compressed GeoTIFF crop."
   },
   "evidence": {
     "category": "real-data method comparison",
@@ -14,7 +14,7 @@
   },
   "fixture": "UNOSAT FL20221125COD Basankusu 2022 maximum surface water",
   "fixture_files": {
-    "hazard.geojson": "6cb4d271e8938458ee6d722d9ed46907f698a556978b34a7fbafe5afb90e0245",
+    "footprint.geojson": "97cfc44b409d16a6bf4cb6b41b3b1d05e985181b748c06dc443ab8dea2fa91d9",
     "population.tif": "623285515abc1a93bf4552b7919816bc9f34cc9f4db0285f618d876176a7079e"
   },
   "measured": {
