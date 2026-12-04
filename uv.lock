@@ -1381,6 +1381,7 @@ name = "population-exposure"
 version = "0.1.0rc2"
 source = { editable = "." }
 dependencies = [
+    { name = "affine" },
     { name = "exactextract" },
     { name = "filelock" },
     { name = "geopandas" },
@@ -1430,6 +1431,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "affine", specifier = ">=3.0" },
     { name = "exactextract", specifier = ">=0.3.0" },
     { name = "filelock", specifier = ">=3.16" },
     { name = "geopandas", specifier = ">=1.1.0" },

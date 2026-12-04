@@ -7,6 +7,7 @@ name = "population-exposure"
 version = "0.1.0rc2"
 requires-python = ">=3.11"
 dependencies = [
+    "affine>=3.0",
     "exactextract>=0.3.0",
     "filelock>=3.16",
     "geopandas>=1.1.0",
@@ -202,6 +203,9 @@ known_first_party = ["population_exposure"]
 [tool.deptry.per_rule_ignores]
 # The scripts/ helpers run only in development, so a dev dependency is enough.
 DEP004 = ["click"]
+# Affine is only imported under TYPE_CHECKING, and Deptry does not count those imports.
+# It is declared so that installs get affine 3.0 or newer, which the corner math needs.
+DEP002 = ["affine"]
 
 [tool.ty.environment]
 python-version = "3.11"

@@ -25,6 +25,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   call went from about 7 seconds to about 12 milliseconds. The library now
   depends on `pydantic` (2.7 or newer), which checks the saved records and
   receipt totals.
+- The library now requires affine 3.0 or newer. Older versions (such as 2.4.0,
+  which Rasterio still allows) crashed with a `TypeError` when the library
+  worked out a raster's corners.
+
 - Accept Rasterio 1.5 and newer. The old upper limit (below 1.5) was removed,
   and the lock file now uses the latest release, Rasterio 1.5.2. The lowest
   supported version is still 1.4.4.
