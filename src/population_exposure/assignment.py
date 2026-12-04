@@ -264,9 +264,11 @@ def assign_population(
 
     Note:
         A ``TypeError`` is raised if the hazard and population types do not go
-        together, or if an option is not a boolean, a whole number or a
-        string where it should be. A ``ValueError`` is raised if an option
-        does not apply to this type of hazard, or if an input cannot be used.
+        together, if a true-or-false option is not a boolean, or if
+        ``hazard_band`` is not a whole number. A ``ValueError`` is raised if
+        ``population_column``, ``antimeridian`` or ``conservation_tolerance``
+        has a value that cannot be used, if an option does not apply to this
+        type of hazard, or if an input cannot be used.
         The spatial code this function calls can raise three more errors.
         ``population_exposure.CrsMismatchError`` is raised if the CRS values
         differ and reprojection was not allowed.

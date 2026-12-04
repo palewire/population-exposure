@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import os
 from typing import TYPE_CHECKING, Any
 
 import geopandas as gpd
@@ -25,9 +26,11 @@ from population_exposure._assignment_kinds import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.unit
+
 TABLE_POPULATION = pd.DataFrame({"cell": ["A"], "population": [1.0]})
 
-# Option name -> a turned-on value and the words the error should contain.
+# Option name -> a turned-on value for it.
 TURNED_ON = {
     "antimeridian": "split",
     "allow_overlaps": True,
@@ -37,7 +40,28 @@ TURNED_ON = {
     "allow_reprojection": True,
     "hazard_band": 1,
 }
-WHO = dict(_RESTRICTED_OPTIONS)
+VECTOR_ONLY = ("antimeridian", "allow_overlaps", "keep_polygon_parts")
+SPATIAL_ONLY = ("allow_partial_coverage", "allow_missing_population_data")
+VECTOR_AND_RASTER = (*SPATIAL_ONLY, "allow_reprojection")
+# The rejections that have always existed, written out by hand: the kind of
+# hazard, the option, and the exact message.
+REJECTIONS = (
+    [("table", name, f"{name} applies only to vector hazards.") for name in VECTOR_ONLY]
+    + [
+        ("table", name, f"{name} applies only to vector and raster hazards.")
+        for name in VECTOR_AND_RASTER
+    ]
+    + [("table", "hazard_band", "hazard_band applies only to raster hazards.")]
+    + [
+        (kind, name, f"{name} applies only to vector hazards.")
+        for kind in ("raster path",)
+        for name in VECTOR_ONLY
+    ]
+    + [
+        (kind, "hazard_band", "hazard_band applies only to raster hazards.")
+        for kind in ("frame", "vector path")
+    ]
+)
 
 
 def empty_file(tmp_path: Path, name: str) -> Path:
@@ -71,31 +95,14 @@ def hazards(tmp_path: Path) -> dict[str, Any]:
     }
 
 
-def applicable_to(kind: str) -> frozenset[str]:
-    return {
-        "table": _TableKind,
-        "frame": _VectorKind,
-        "vector path": _VectorKind,
-        "raster path": _RasterKind,
-    }[kind].applicable
-
-
-@pytest.mark.parametrize(
-    ("kind", "option"),
-    [
-        (kind, option)
-        for kind in ("table", "frame", "vector path", "raster path")
-        for option in TURNED_ON
-        if option not in applicable_to(kind)
-    ],
-)
+@pytest.mark.parametrize(("kind", "option", "message"), REJECTIONS)
 def test_an_option_that_does_not_apply_is_rejected_with_its_own_message(
-    tmp_path: Path, kind: str, option: str
+    tmp_path: Path, kind: str, option: str, message: str
 ) -> None:
     hazard = hazards(tmp_path)[kind]
     population = TABLE_POPULATION if kind == "table" else tmp_path / "population.tif"
 
-    with pytest.raises(ValueError, match=f"^{option} applies only to {WHO[option]}.$"):
+    with pytest.raises(ValueError, match=f"^{message}$"):
         pe.assign_population(
             hazard,
             population,
@@ -203,6 +210,18 @@ def test_each_input_type_gets_its_kind(tmp_path: Path) -> None:
     assert isinstance(pick_kind(found["raster path"]), _RasterKind)
     with rasterio.open(raster) as reader:
         assert isinstance(pick_kind(reader), _RasterKind)
+
+
+def test_a_table_that_is_also_a_file_path_is_read_as_a_path(tmp_path: Path) -> None:
+    path = empty_file(tmp_path, "mixed.tif")
+
+    class PathTable(pd.DataFrame):
+        def __fspath__(self) -> str:
+            return str(path)
+
+    os.PathLike.register(PathTable)
+
+    assert type(pick_kind(PathTable())) is _RasterKind
 
 
 def test_a_geodataframe_goes_to_the_vector_kind_not_the_table_kind() -> None:

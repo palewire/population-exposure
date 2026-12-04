@@ -136,15 +136,9 @@ class AssignmentOptions:
             "split",
         }:
             raise ValueError("antimeridian must be 'error' or 'split'.")
-        for name in (
-            "allow_overlaps",
-            "keep_polygon_parts",
-            "allow_reprojection",
-            "allow_partial_coverage",
-            "allow_missing_population_data",
-        ):
-            if not isinstance(getattr(self, name), bool):
-                raise TypeError(f"{name} must be a boolean (True or False).")
+        for field in fields(self):
+            if field.type == "bool" and not isinstance(getattr(self, field.name), bool):
+                raise TypeError(f"{field.name} must be a boolean (True or False).")
         band = self.hazard_band
         if band is not None and (isinstance(band, bool) or not isinstance(band, int)):
             raise TypeError("hazard_band must be a whole band number or None.")
@@ -466,6 +460,9 @@ def pick_kind(hazard: object) -> _Kind[Any]:
 def _pick_table(hazard: pd.DataFrame) -> _Kind[Any]:
     """Pick the table kind.
 
+    A table that is also a file path (an unusual mix) is treated as a path,
+    as it always has been.
+
     Args:
         hazard: A pandas table.
 
@@ -476,6 +473,8 @@ def _pick_table(hazard: pd.DataFrame) -> _Kind[Any]:
         >>> type(_pick_table(pd.DataFrame())).__name__
         '_TableKind'
     """
+    if isinstance(hazard, PathLike):
+        return _pick_path(hazard)
     return _TableKind(hazard)
 
 
