@@ -264,11 +264,9 @@ def test_each_input_type_gets_its_kind(tmp_path: Path) -> None:
 def test_a_table_that_is_also_a_file_path_is_read_as_a_path(tmp_path: Path) -> None:
     path = empty_file(tmp_path, "mixed.tif")
 
-    class PathTable(pd.DataFrame):
+    class PathTable(pd.DataFrame, os.PathLike):
         def __fspath__(self) -> str:
             return str(path)
-
-    os.PathLike.register(PathTable)
 
     assert type(_pick_kind(PathTable())) is _RasterKind
 
@@ -312,3 +310,26 @@ def test_a_missing_file_is_a_value_error(tmp_path: Path) -> None:
 def test_unsupported_types_are_a_type_error(value: Any) -> None:
     with pytest.raises(TypeError, match="hazard must be a pandas DataFrame"):
         _pick_kind(value)
+
+
+def test_a_table_reports_the_first_option_that_does_not_apply_in_the_old_order() -> (
+    None
+):
+    options = AssignmentOptions(allow_reprojection=True, allow_partial_coverage=True)
+
+    with pytest.raises(ValueError, match=r"^allow_partial_coverage applies only"):
+        _TableKind(pd.DataFrame()).check_options(options)
+
+
+def test_two_bad_flags_report_reprojection_before_the_coverage_flags() -> None:
+    with pytest.raises(TypeError, match=r"^allow_reprojection must be a boolean"):
+        AssignmentOptions(allow_reprojection=1, allow_partial_coverage=1)
+
+    with pytest.raises(TypeError, match=r"^allow_reprojection must be a boolean"):
+        pe.assign_population(
+            pd.DataFrame({"cell": ["A"]}),
+            TABLE_POPULATION,
+            cell_columns="cell",
+            allow_reprojection=1,
+            allow_partial_coverage=1,
+        )

@@ -6,11 +6,17 @@ the work. The three kinds are a table, map shapes (vector) and a raster.
 
 .. rubric:: Adding an option
 
-Add one field to ``AssignmentOptions`` with ``_option(...)``. That one line
-holds the default, the kinds of hazard it applies to (its ``Scope``) and how
-to check its value. The rule that rejects an option on the wrong kind, and
-the wording of its error message, are built from the scope, so nothing else
-needs to change except the call to the worker function that uses it.
+To add an option:
+
+1. Add one field to ``AssignmentOptions`` with ``_option(...)``. That one line
+   holds the default, the kinds of hazard it applies to (its ``Scope``) and
+   how to check its value. The rule that rejects an option on the wrong kind,
+   and the wording of its error message, are built from the scope.
+2. Add the keyword to the public ``assign_population`` function in
+   ``assignment.py``: to the real signature, to each of the four overload
+   signatures, to the ``Args`` section of its docstring, and to the
+   ``AssignmentOptions(...)`` call in its body.
+3. Pass the value on in the ``assign`` method of each kind that uses it.
 """
 
 from __future__ import annotations
@@ -203,6 +209,7 @@ def _option(
     check: Callable[[str, object], None] | None = None,
     *,
     ignored_elsewhere: bool = False,
+    rejected_late: bool = False,
 ) -> _Value:
     """Declare one option of ``AssignmentOptions`` in a single place.
 
@@ -213,6 +220,9 @@ def _option(
             an error if the value cannot be used. None for no check.
         ignored_elsewhere: True if the other kinds of hazard quietly ignore
             this option instead of rejecting it.
+        rejected_late: True if, when several options do not apply, this one
+            is reported after the others. This keeps the order of the
+            messages the same as it has always been.
 
     Returns:
         A dataclass field that carries the default and the facts above.
@@ -227,6 +237,7 @@ def _option(
             "scope": scope,
             "check": check,
             "ignored_elsewhere": ignored_elsewhere,
+            "rejected_late": rejected_late,
         },
     )
 
@@ -248,11 +259,11 @@ class AssignmentOptions:
         antimeridian: ``"error"`` or ``"split"``. Vector hazards only.
         allow_overlaps: True to allow overlapping vector polygons.
         keep_polygon_parts: True to keep only the polygon parts of collections.
+        allow_reprojection: True to allow converting to a different CRS.
         allow_partial_coverage: True to allow hazards that are only partly
             covered.
         allow_missing_population_data: True to allow hazards the population
             raster has no values for.
-        allow_reprojection: True to allow converting to a different CRS.
         hazard_band: A one-based band number, or None. Raster hazards only.
         conservation_tolerance: The allowed difference as a share of the
             total, or None to use the default. Only raster hazards use it;
@@ -284,14 +295,18 @@ class AssignmentOptions:
     )
     allow_overlaps: bool = _option(False, Scope.VECTOR, _check_flag)
     keep_polygon_parts: bool = _option(False, Scope.VECTOR, _check_flag)
+    allow_reprojection: bool = _option(
+        False, Scope.VECTOR | Scope.RASTER, _check_flag, rejected_late=True
+    )
     allow_partial_coverage: bool = _option(
         False, Scope.VECTOR | Scope.RASTER, _check_flag
     )
     allow_missing_population_data: bool = _option(
         False, Scope.VECTOR | Scope.RASTER, _check_flag
     )
-    allow_reprojection: bool = _option(False, Scope.VECTOR | Scope.RASTER, _check_flag)
-    hazard_band: int | None = _option(None, Scope.RASTER, _check_band)
+    hazard_band: int | None = _option(
+        None, Scope.RASTER, _check_band, rejected_late=True
+    )
     conservation_tolerance: float | None = _option(
         None, Scope.RASTER, _check_tolerance, ignored_elsewhere=True
     )
@@ -412,7 +427,8 @@ class _Kind(ABC):
         """Reject any option that is turned on but does not apply to this kind.
 
         The options are looked at in the order they are listed on
-        ``AssignmentOptions``, and the first problem is reported.
+        ``AssignmentOptions``, except that the options marked as rejected late
+        come last. The first problem is reported.
 
         Args:
             options: The options given to ``assign_population``.
@@ -430,7 +446,8 @@ class _Kind(ABC):
             ...
             ValueError: allow_overlaps applies only to vector hazards.
         """
-        for item in fields(options):
+        in_order = sorted(fields(options), key=lambda f: f.metadata["rejected_late"])
+        for item in in_order:
             option_scope = item.metadata["scope"]
             if item.metadata["ignored_elsewhere"] or option_scope & self.scope:
                 continue
