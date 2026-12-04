@@ -253,8 +253,8 @@ def assign_population(
         footprint_band: The band number to use, starting at 1, for a footprint
             raster with more than one band.
         conservation_tolerance: How far apart two totals may be, as a share
-            of the total. The two totals are the population under the footprint
-            footprint, and the population after it is lined up with the
+            of the total. The two totals are the population under the footprint,
+            and the population after it is lined up with the
             footprint grid. This only checks the math of moving population onto
             a new grid. It does not measure how complete or how uncertain the
             data is. It applies only to raster footprints. The default is

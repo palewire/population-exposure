@@ -247,8 +247,8 @@ def assign_raster_population(
         footprint_band: The footprint band number, starting at 1, or None for a
             footprint raster with one band.
         conservation_tolerance: How far apart the two population totals may be, as a
-            share of the total. The totals are the population under the footprint
-            footprint, and the population after it is moved onto the footprint
+            share of the total. The totals are the population under the footprint,
+            and the population after it is moved onto the footprint
             grid. None uses the default.
         allow_reprojection: True to automatically convert the population raster from another
             coordinate system onto the footprint coordinate system and grid.
