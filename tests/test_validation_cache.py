@@ -356,12 +356,15 @@ def test_saved_answer_always_matches_a_fresh_check(values: list[float]) -> None:
 
     with tempfile.TemporaryDirectory() as folder:
         path = write_population(Path(folder) / "pop.tif", [values[:2], values[2:]])
+        resolved = ResolvedPopulation(path, {})
         outcomes = []
         for _ in range(2):
             with rasterio.open(path) as dataset:
                 try:
                     outcomes.append(
-                        PopulationCheck().total(dataset, ResolvedPopulation(path, {}))
+                        PopulationCheck().total(
+                            dataset, resolved, FileKey.from_path(path)
+                        )
                     )
                 except ValueError as error:
                     outcomes.append(str(error))
@@ -371,19 +374,6 @@ def test_saved_answer_always_matches_a_fresh_check(values: list[float]) -> None:
             except ValueError as error:
                 fresh = str(error)
         assert outcomes == [fresh, fresh]
-
-
-def _spoil(change) -> dict:
-    """Return a saved record's fields after applying one change to them."""
-    fields = {
-        "path": "/x.tif",
-        "size_bytes": 1,
-        "mtime_ns": 2,
-        "population_total": 10.0,
-        "sha256": "a" * 64,
-    }
-    change(fields)
-    return fields
 
 
 @pytest.mark.parametrize(
@@ -403,6 +393,10 @@ def _spoil(change) -> dict:
         lambda f: f.pop("path"),
         lambda f: f.pop("size_bytes"),
         lambda f: f.pop("mtime_ns"),
+        lambda f: f.pop("ctime_ns"),
+        lambda f: f.update(inode=f["inode"] + 1),
+        lambda f: f.update(device=f["device"] + 1),
+        lambda f: f.update(ctime_ns=f["ctime_ns"] + 1),
     ],
 )
 def test_bad_saved_record_is_ignored_and_the_file_is_read_again(
@@ -439,3 +433,31 @@ def test_a_cache_with_its_own_folder_keeps_its_own_records(tmp_path: Path) -> No
     other = ValidationCache(tmp_path / "records")
     assert other.lookup(key) == {"population_total": 3.0, "sha256": "b" * 64}
     assert ValidationCache(tmp_path / "elsewhere").lookup(key) == {}
+
+
+def test_same_size_rewrite_with_the_old_modified_time_is_read_again(
+    tmp_path: Path, scans: list[int]
+) -> None:
+    path = write_population(tmp_path / "pop.tif")
+    assign_population(hazard(), path)
+    before = path.stat()
+    write_population(path, [[1.0, 1.0], [1.0, 1.0]])
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    result = assign_population(hazard(), path)
+    assert result["population"].iloc[0] == 4.0
+    assert len(scans) == 2
+
+
+def test_file_replaced_after_it_was_identified_is_not_recorded(
+    tmp_path: Path, scans: list[int]
+) -> None:
+    path = write_population(tmp_path / "pop.tif")
+    resolved = ResolvedPopulation(path, {})
+    seen = PopulationCheck.identify(resolved)
+    write_population(path, [[1.0, 1.0], [1.0, 1.0]])
+    bump_time(path)
+    check = PopulationCheck()
+    for _ in range(2):
+        with rasterio.open(path) as dataset:
+            assert check.total(dataset, resolved, seen) == 4.0
+    assert len(scans) == 2

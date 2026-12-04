@@ -44,11 +44,18 @@ class FileKey:
         path: The full path with links and ``..`` resolved.
         size_bytes: The file size.
         mtime_ns: The last-modified time in nanoseconds.
+        ctime_ns: The time the file's details last changed, in nanoseconds.
+            Unlike the modified time, a program cannot set it back.
+        device: The number of the disk the file is on.
+        inode: The file's number on that disk. A replaced file gets a new one.
     """
 
     path: str
     size_bytes: int
     mtime_ns: int
+    ctime_ns: int = 0
+    device: int = 0
+    inode: int = 0
 
     @classmethod
     def from_path(cls, path: str | os.PathLike[str]) -> FileKey | None:
@@ -72,7 +79,14 @@ class FileKey:
             return None
         if not resolved.is_file():
             return None
-        return cls(str(resolved), stat.st_size, stat.st_mtime_ns)
+        return cls(
+            str(resolved),
+            stat.st_size,
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+            stat.st_dev,
+            stat.st_ino,
+        )
 
     @property
     def record_name(self) -> str:
@@ -101,11 +115,14 @@ class ValidationRecord(BaseModel):
         path: The full path the facts were saved for.
         size_bytes: The file size when the facts were saved.
         mtime_ns: The last-modified time in nanoseconds when they were saved.
+        ctime_ns: The time the file's details last changed, when saved.
+        device: The disk number when saved.
+        inode: The file's number on that disk when saved.
         population_total: The total of the population values, if known.
         sha256: The file's SHA-256 fingerprint, if known.
 
     Examples:
-        >>> ValidationRecord(path="/a.tif", size_bytes=1, mtime_ns=2).sha256 is None
+        >>> ValidationRecord.for_key(FileKey("/a.tif", 1, 2), {}).sha256 is None
         True
     """
 
@@ -114,6 +131,9 @@ class ValidationRecord(BaseModel):
     path: str
     size_bytes: int
     mtime_ns: int
+    ctime_ns: int
+    device: int
+    inode: int
     population_total: PopulationTotal | None = None
     sha256: Annotated[str, Field(pattern=_SHA256_PATTERN)] | None = None
 
@@ -163,6 +183,9 @@ class ValidationRecord(BaseModel):
                 "path": key.path,
                 "size_bytes": key.size_bytes,
                 "mtime_ns": key.mtime_ns,
+                "ctime_ns": key.ctime_ns,
+                "device": key.device,
+                "inode": key.inode,
                 **facts,
             }
         )
@@ -174,7 +197,7 @@ class ValidationRecord(BaseModel):
             A dictionary that may hold ``population_total`` and ``sha256``.
 
         Examples:
-            >>> ValidationRecord(path="/a", size_bytes=1, mtime_ns=2).facts()
+            >>> ValidationRecord.for_key(FileKey("/a", 1, 2), {}).facts()
             {}
         """
         found = {"population_total": self.population_total, "sha256": self.sha256}
@@ -354,10 +377,20 @@ class ValidationCache:
             record = ValidationRecord.model_validate_json(text)
         except (OSError, ValueError):
             return {}
-        if (record.path, record.size_bytes, record.mtime_ns) != (
+        if (
+            record.path,
+            record.size_bytes,
+            record.mtime_ns,
+            record.ctime_ns,
+            record.device,
+            record.inode,
+        ) != (
             key.path,
             key.size_bytes,
             key.mtime_ns,
+            key.ctime_ns,
+            key.device,
+            key.inode,
         ):
             return {}
         return record.facts()
@@ -420,7 +453,36 @@ class PopulationCheck:
         """
         self.cache = cache if cache is not None else ValidationCache.default()
 
-    def total(self, reader: DatasetReader, resolved: ResolvedPopulation) -> float:
+    @staticmethod
+    def identify(resolved: ResolvedPopulation) -> FileKey | None:
+        """Describe the population file just before it is opened.
+
+        Call this before opening the raster and hand the answer to ``total``.
+        That way a file replaced between the two steps is noticed.
+
+        Args:
+            resolved: The result of ``resolve_for_assignment``.
+
+        Returns:
+            The key of the local file, or None for an open reader or anything
+            that is not a regular file.
+
+        Examples:
+            >>> from population_exposure.populations._api import ResolvedPopulation
+            >>> missing = ResolvedPopulation(Path("/none.tif"), {})
+            >>> PopulationCheck.identify(missing) is None
+            True
+        """
+        if isinstance(resolved.source, DatasetReader):
+            return None
+        return FileKey.from_path(resolved.source)
+
+    def total(
+        self,
+        reader: DatasetReader,
+        resolved: ResolvedPopulation,
+        seen: FileKey | None = None,
+    ) -> float:
         """Check a population raster for an assignment and return its total.
 
         Args:
@@ -429,6 +491,9 @@ class PopulationCheck:
                 is neither used nor recorded when the caller opened the
                 reader, because the file on disk may have been replaced while
                 the reader stayed open.
+            seen: The file's key from ``identify``, taken before the raster
+                was opened. A saved total is neither used nor recorded unless
+                the file still has this key.
 
         Returns:
             The sum of all the population values that are not no-data. A raster
@@ -436,7 +501,7 @@ class PopulationCheck:
             ``ValueError`` that ``validate_population_raster`` does.
 
         Examples:
-            >>> PopulationCheck().total(reader, resolved)  # doctest: +SKIP
+            >>> PopulationCheck().total(reader, resolved, seen)  # doctest: +SKIP
             10.0
         """
         raster.check_population_structure(reader)
@@ -445,8 +510,10 @@ class PopulationCheck:
             receipt_total = resolved.receipt_total()
             if receipt_total is not None:
                 return receipt_total
-            if reader.driver == "GTiff":
+            if reader.driver == "GTiff" and seen is not None:
                 key = FileKey.from_path(reader.name)
+                if key != seen:
+                    key = None
         if key is not None:
             saved = self.cache.lookup(key).get("population_total")
             if isinstance(saved, float):

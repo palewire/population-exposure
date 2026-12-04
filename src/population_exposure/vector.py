@@ -175,6 +175,8 @@ def assign_vector_population(
         resolved_population.source,
         parameter="population",
     )
+    check = PopulationCheck()
+    seen = check.identify(resolved_population)
     with open_raster(population_source, parameter="population") as population_reader:
         validate_raster_grid(population_reader, name="population")
         reprojecting = require_matching_crs(
@@ -195,9 +197,7 @@ def assign_vector_population(
             raise ValueError("The hazard vector contains invalid geometry.")
         if not allow_overlaps:
             _reject_overlaps(geometries)
-        population_total = PopulationCheck().total(
-            population_reader, resolved_population
-        )
+        population_total = check.total(population_reader, resolved_population, seen)
         population_metadata = metadata_for_reader(
             resolved_population,
             population_reader,
