@@ -678,6 +678,53 @@ every polygon. If it does not, you get an error that explains how to fix it by
 hand and which option to turn on instead. The raster's no-data marker matters
 too. The package treats no-data as a missing answer, never as zero people.
 
+## Sum population onto a grid
+
+A population raster often has much smaller cells than you want to map. For
+example, the LandScan file has cells about one kilometer wide, and a map or a
+model may want quarter-degree cells instead. `sum_population_to_grid()` adds up
+the people in each larger cell. A small cell that straddles two larger cells is
+split between them in proportion to how much of it each one covers, so the
+grand total does not change. The shares are measured on the flat grid of
+longitude and latitude degrees, not on the ground. Degree-wide cells are
+smaller on the ground near the poles, so this is a share of the grid, not of
+the physical surface area. Weighting by true ground area is not supported:
+the raster must be in longitude and latitude degrees, and a raster in an
+equal-area or other projected system is refused.
+
+```python
+import population_exposure as pe
+
+cells = pe.sum_population_to_grid("landscan-global-2024.tif", cell_size=0.25)
+cells.head()
+```
+
+The result has one row per cell, from north to south and from west to east:
+
+- `longitude` and `latitude` are the center of the cell.
+- `population` is the number of people in the cell.
+- `data_fraction` is the share of the cell's area that has population data. It is measured over the part of the cell that lies inside the raster, so a cell at the edge, such as one centered on a pole, is not marked down for the part that sticks out past the edge.
+
+Some choices matter when you compare the result with another grid:
+
+- By default the cells are centered on multiples of the cell size, so the
+  0.25 degree cell at longitude 0.0 and latitude 0.0 covers -0.125 to 0.125.
+  Pass `centers_on_multiples=False` to put the cell edges on multiples
+  instead.
+- With centered cells on a world raster, the first column is centered on -180
+  degrees, and half of it is past the raster's western edge. By default that
+  half is filled from the raster's eastern end, as the line at -180 and 180
+  degrees is one place. Pass `wrap_seam=False` to give the eastern sliver its
+  own column centered on 180 degrees.
+- Cells next to the poles are cut off at the raster, so they are shorter.
+- A cell with no population data is `NaN`, never zero. Pass `fill_value=0.0` if
+  you want zeros. Check `data_fraction` to find cells that are only partly
+  covered by data.
+
+The raster is read a few rows of cells at a time (`rows_per_chunk`), so a world
+file never has to be loaded whole. The function raises an error if the people
+in the grid do not match the people in the raster.
+
 ## Tabular heat exposure
 
 ERA5 temperature data (a widely used global weather dataset) and the Chambers
@@ -748,6 +795,8 @@ The public API is kept small on purpose.
 
 .. autoclass:: population_exposure.PopulationGrid
    :members: close, closed
+
+.. autofunction:: population_exposure.sum_population_to_grid
 
 .. autoclass:: population_exposure.RasterAssignment
    :members: read, iter_blocks

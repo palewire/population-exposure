@@ -44,6 +44,7 @@ def test_public_api_is_limited_to_documented_symbols() -> None:
         "RasterAssignment",
         "assign_population",
         "populations",
+        "sum_population_to_grid",
     ]
     assert population_exposure.assign_population is assign_population
     assert population_exposure.populations is not None
