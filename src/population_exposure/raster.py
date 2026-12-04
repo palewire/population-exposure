@@ -129,7 +129,9 @@ class RasterAssignment:
             area: Window | None = whole
         else:
             try:
-                area = window.intersection(whole)
+                # Round the way Rasterio does, so the same cells are read
+                # from the hazard and from the population.
+                area = window.round_offsets().round_lengths().intersection(whole)
             except WindowError:
                 area = None
         with open_raster(self._hazard, parameter="hazard") as hazard:
@@ -139,7 +141,9 @@ class RasterAssignment:
         population_values = np.ma.masked_all(hazard_values.shape, dtype="float64")
         if area is None:
             return hazard_values, population_values
-        (area_row, _), (area_col, _) = area.toranges()
+        (area_row, _), (area_col, _) = (
+            (round(low), round(high)) for low, high in area.toranges()
+        )
         with open_raster(self._population, parameter="population") as population:
             for block in _split_window(area, self._block_shape):
                 with _aligned_population_reader(
@@ -149,7 +153,9 @@ class RasterAssignment:
                     window=block,
                 ) as aligned:
                     values = aligned.read(1, masked=True)
-                (row_start, row_stop), (col_start, col_stop) = block.toranges()
+                (row_start, row_stop), (col_start, col_stop) = (
+                    (round(low), round(high)) for low, high in block.toranges()
+                )
                 population_values[
                     row_start - area_row : row_stop - area_row,
                     col_start - area_col : col_stop - area_col,

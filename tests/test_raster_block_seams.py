@@ -169,3 +169,46 @@ def test_a_window_wholly_off_the_grid_reads_nothing(tmp_path: Path) -> None:
     hazard, people = result.read(Window(700, 0, 20, 10))
 
     assert hazard.shape == people.shape
+
+
+@pytest.mark.parametrize(
+    "window",
+    [
+        Window(0.25, 0.25, 4, 4),
+        Window(1.0, 1.0, 4.0, 4.0),
+        Window(0.6, 0.6, 3.5, 3.5),
+        Window(1.5, 1.5, 3.2, 3.2),
+        Window(594.5, 295.5, 20.4, 10.7),
+    ],
+)
+def test_fractional_windows_read_the_same_cells_as_the_hazard(
+    tmp_path: Path, window: Window
+) -> None:
+    """Windows with fractions are rounded once, so both arrays line up."""
+    rng = np.random.default_rng(5)
+    values = rng.integers(1, 1000, size=(600, 1200))
+    population = write_tiled(tmp_path / "population.tif", values, 0.3, 256, "int32")
+    # Each hazard cell holds its own number, so a read shows which cells it got.
+    numbered = np.arange(300 * 600).reshape(300, 600)
+    hazard = write_tiled(tmp_path / "hazard.tif", numbered, 0.6, 256, "float64")
+    result = assign_raster_population(
+        hazard,
+        population,
+        population_column="population",
+        hazard_band=None,
+        conservation_tolerance=None,
+        allow_reprojection=False,
+        allow_partial_coverage=False,
+        allow_missing_population_data=False,
+    )
+    _, whole = result.read()
+
+    cells, people = result.read(window)
+
+    assert cells.shape == people.shape
+    first = int(cells[0, 0])
+    row, column = divmod(first, 600)
+    np.testing.assert_allclose(
+        people.filled(0),
+        whole[row : row + cells.shape[0], column : column + cells.shape[1]].filled(0),
+    )
