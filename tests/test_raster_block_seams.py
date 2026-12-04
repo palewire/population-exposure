@@ -1,0 +1,116 @@
+"""Tests that moving population onto a hazard grid loses nothing at block seams."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pytest
+import rasterio
+from rasterio.transform import from_origin
+from rasterio.windows import Window
+
+from population_exposure.raster import assign_raster_population
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def write_tiled(
+    path: Path, values: np.ndarray, resolution: float, block: int, dtype: str
+) -> Path:
+    """Write a world-anchored GeoTIFF read in tiles of ``block`` cells."""
+    height, width = values.shape
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=height,
+        width=width,
+        count=1,
+        dtype=dtype,
+        crs="EPSG:4326",
+        transform=from_origin(-180, 90, resolution, resolution),
+        tiled=True,
+        blockxsize=block,
+        blockysize=block,
+        nodata=-1,
+    ) as dataset:
+        dataset.write(values.astype(dtype), 1)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("hazard_resolution", "hazard_block"),
+    [(0.6, 256), (0.9, 128), (1.5, 64)],
+)
+def test_every_block_seam_keeps_all_population(
+    tmp_path: Path, hazard_resolution: float, hazard_block: int
+) -> None:
+    """Every person is kept, including those in cells beside block seams."""
+    rng = np.random.default_rng(70)
+    population_values = rng.integers(1, 1000, size=(600, 1200))
+    population = write_tiled(
+        tmp_path / "population.tif", population_values, 0.3, 512, "int32"
+    )
+    width = round(360 / hazard_resolution)
+    height = round(180 / hazard_resolution)
+    hazard = write_tiled(
+        tmp_path / "hazard.tif",
+        np.ones((height, width)),
+        hazard_resolution,
+        hazard_block,
+        "float32",
+    )
+
+    result = assign_raster_population(
+        hazard,
+        population,
+        population_column="population",
+        hazard_band=None,
+        conservation_tolerance=1e-12,
+        allow_reprojection=False,
+        allow_partial_coverage=False,
+        allow_missing_population_data=False,
+    )
+
+    expected = float(population_values.sum())
+    assert result.attrs["population_aligned_total"] == pytest.approx(expected, abs=1)
+
+    # Add up every block read the way a user would, and check each column.
+    columns = np.zeros(width)
+    for window, _, people in result.iter_blocks():
+        columns[window.col_off : window.col_off + window.width] += people.filled(0).sum(
+            axis=0
+        )
+    ratio = round(hazard_resolution / 0.3)
+    by_column = population_values.sum(axis=0).reshape(width, ratio).sum(axis=1)
+    np.testing.assert_allclose(columns, by_column, atol=1e-3)
+    assert columns.sum() == pytest.approx(expected, abs=1)
+
+
+def test_reading_a_window_across_a_seam_matches_the_whole_grid(
+    tmp_path: Path,
+) -> None:
+    """A window that straddles a block seam has the same values as a full read."""
+    rng = np.random.default_rng(7)
+    values = rng.integers(1, 1000, size=(600, 1200))
+    population = write_tiled(tmp_path / "population.tif", values, 0.3, 256, "int32")
+    hazard = write_tiled(
+        tmp_path / "hazard.tif", np.ones((300, 600)), 0.6, 256, "float32"
+    )
+    result = assign_raster_population(
+        hazard,
+        population,
+        population_column="population",
+        hazard_band=None,
+        conservation_tolerance=None,
+        allow_reprojection=False,
+        allow_partial_coverage=False,
+        allow_missing_population_data=False,
+    )
+
+    _, whole = result.read()
+    _, strip = result.read(Window(250, 0, 12, 300))
+
+    np.testing.assert_allclose(strip.filled(0), whole[:, 250:262].filled(0))
