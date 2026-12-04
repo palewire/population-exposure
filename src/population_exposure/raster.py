@@ -34,7 +34,8 @@ from population_exposure._errors import MissingPopulationDataError, PartialCover
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator, Mapping
 
-    from rasterio import CRS, Affine
+    from affine import Affine
+    from rasterio import CRS
     from rasterio.coords import BoundingBox
     from shapely.geometry.base import BaseGeometry
 
