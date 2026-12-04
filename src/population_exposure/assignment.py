@@ -2,31 +2,10 @@
 
 The main function here looks at the type of hazard and sends it to the right code.
 
-.. rubric:: Why this function has several signatures
-
-What ``assign_population`` returns depends on what you give it. A map-shape
-table comes back as a map-shape table, a plain table comes back as a plain
-table, and a raster comes back as a ``RasterAssignment``. To say so, the
-function is declared several times, once per kind of input. Editors and type
-checkers (tools that read your code and warn about mistakes before you run it)
-use these declarations to know which result you will get, so they can offer
-the right completions and catch misuse early. The declarations change nothing
-when the code runs.
-
-===============================  ==================================
-What you pass as the hazard      What you get back
-===============================  ==================================
-A GeoDataFrame (map shapes)      A GeoDataFrame
-A table and a population table   A pandas table (DataFrame)
-An open raster reader            A ``RasterAssignment``
-A file path                      A GeoDataFrame for a map-shape
-                                 file, or a ``RasterAssignment``
-                                 for a GeoTIFF
-===============================  ==================================
-
-A file path is routed by its ending. ``.geojson``, ``.gpkg``, ``.json`` and
-``.shp`` files are read as map shapes. ``.tif`` and ``.tiff`` files are read as
-rasters.
+The function is declared several times, once per kind of input, so that editors
+and type checkers know which result you will get. See the
+:func:`assign_population` documentation for the full explanation and the table
+of what comes back for each kind of input.
 """
 
 from __future__ import annotations
@@ -216,20 +195,25 @@ def assign_population(
     code and warn about mistakes before you run it) know which result to
     expect. Nothing changes when the code runs.
 
-    ===============================  ==================================
-    What you pass as the hazard      What you get back
-    ===============================  ==================================
-    A GeoDataFrame (map shapes)      A GeoDataFrame
-    A table and a population table   A pandas table (DataFrame)
-    An open raster reader            A ``RasterAssignment``
-    A file path                      A GeoDataFrame for a map-shape
-                                     file, or a ``RasterAssignment``
-                                     for a GeoTIFF
-    ===============================  ==================================
+    .. list-table::
+       :header-rows: 1
 
-    A file path is routed by its ending. ``.geojson``, ``.gpkg``, ``.json`` and
-    ``.shp`` files are read as map shapes. ``.tif`` and ``.tiff`` files are
-    read as rasters.
+       * - What you pass as the hazard
+         - What you get back
+       * - A GeoDataFrame (map shapes)
+         - A GeoDataFrame
+       * - A table and a population table
+         - A pandas table (DataFrame)
+       * - An open raster reader
+         - A ``RasterAssignment``
+       * - A file path
+         - A GeoDataFrame for a map-shape file, or a ``RasterAssignment``
+           for a GeoTIFF
+
+    A file path is routed by its ending. ``.geojson``, ``.gpkg`` and ``.shp``
+    files are read as map shapes. A ``.json`` file is read as GeoJSON, so it
+    must hold GeoJSON and not some other kind of JSON. ``.tif`` and ``.tiff``
+    files are read as rasters.
 
     Args:
         hazard: A pandas table, a GeoDataFrame, a path to a vector file, a
