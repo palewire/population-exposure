@@ -1,4 +1,4 @@
-"""Tests that a wide hazard grid loses no population in the raster path.
+"""Tests that a wide footprint grid loses no population in the raster path.
 
 Some GDAL builds (the one inside Rasterio 1.4.x) drop part of the last source
 column when one very large view is warped in a single step. The raster path
@@ -21,18 +21,18 @@ if TYPE_CHECKING:
 
 
 def write_world_rasters(tmp_path: Path) -> tuple[Path, Path, np.ndarray]:
-    """Write a fine population raster and a wide, aligned 0.25-degree hazard raster.
+    """Write a fine population raster and a wide, aligned 0.25-degree footprint raster.
 
     Args:
         tmp_path: The folder to write both files into.
 
     Returns:
-        tuple[pathlib.Path, pathlib.Path, numpy.ndarray]: The hazard path, the
+        tuple[pathlib.Path, pathlib.Path, numpy.ndarray]: The footprint path, the
         population path, and the population values.
 
     Examples:
         >>> write_world_rasters(tmp_path)  # doctest: +SKIP
-        (PosixPath('hazard.tif'), PosixPath('population.tif'), array(...))
+        (PosixPath('footprint.tif'), PosixPath('population.tif'), array(...))
     """
     rng = np.random.default_rng(70)
     values = rng.integers(0, 50, size=(2880, 5760)).astype("float32")
@@ -56,9 +56,9 @@ def write_world_rasters(tmp_path: Path) -> tuple[Path, Path, np.ndarray]:
         zlevel=1,
     ) as dataset:
         dataset.write(values, 1)
-    hazard = tmp_path / "hazard.tif"
+    footprint = tmp_path / "footprint.tif"
     with rasterio.open(
-        hazard,
+        footprint,
         "w",
         driver="GTiff",
         height=720,
@@ -69,15 +69,15 @@ def write_world_rasters(tmp_path: Path) -> tuple[Path, Path, np.ndarray]:
         transform=from_origin(-180, 90, 0.25, 0.25),
     ) as dataset:
         dataset.write(np.zeros((720, 1440), dtype="float32"), 1)
-    return hazard, population, np.where(values == -9999, 0, values)
+    return footprint, population, np.where(values == -9999, 0, values)
 
 
-def test_wide_hazard_grid_keeps_every_person(tmp_path: Path) -> None:
+def test_wide_footprint_grid_keeps_every_person(tmp_path: Path) -> None:
     """The population total and every column survive the move to a wide grid."""
-    hazard_path, population_path, values = write_world_rasters(tmp_path)
+    footprint_path, population_path, values = write_world_rasters(tmp_path)
 
-    with rasterio.open(hazard_path) as hazard:
-        result = assign_population(hazard, population_path)
+    with rasterio.open(footprint_path) as footprint:
+        result = assign_population(footprint, population_path)
 
         expected = float(values.sum(dtype="float64"))
         assert result.attrs["population_aligned_total"] == pytest.approx(

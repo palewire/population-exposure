@@ -70,14 +70,14 @@ def test_pager_bands_use_half_open_boundaries_and_sum_resampling(
     tmp_path: Path,
 ) -> None:
     """Pin PAGER intervals and coverage-weighted population alignment."""
-    hazard_path = tmp_path / "hazard.tif"
+    footprint_path = tmp_path / "footprint.tif"
     population_path = tmp_path / "population.tif"
-    hazard = np.array(
+    footprint = np.array(
         [[0.5, 1.5, 2.5, 3.5, 4.5], [5.5, 6.5, 7.5, 8.5, 9.5]],
         dtype=np.float32,
     )
     population = np.arange(1, 41, dtype=np.float32).reshape(4, 10)
-    _write_raster(hazard_path, hazard, from_origin(0, 2, 1, 1))
+    _write_raster(footprint_path, footprint, from_origin(0, 2, 1, 1))
     _write_raster(
         population_path,
         population,
@@ -85,7 +85,7 @@ def test_pager_bands_use_half_open_boundaries_and_sum_resampling(
         population=True,
     )
 
-    result = assign_population(hazard_path, population_path)
+    result = assign_population(footprint_path, population_path)
 
     assert aggregate_pager_exposure(result) == pytest.approx(
         (26, 34, 42, 50, 58, 106, 114, 122, 130, 138)
@@ -163,14 +163,14 @@ def test_pager_raster_reproduces_published_exposure(
     grid = parse_pager_grid(grid_xml)
     assert grid.event_id == PAGER_EVENT_ID
     assert grid.process_timestamp == "2019-07-06T15:13:28"
-    hazard_path = write_pager_geotiff(grid_xml, tmp_path / "pager-mmi.tif")
+    footprint_path = write_pager_geotiff(grid_xml, tmp_path / "pager-mmi.tif")
     registered = register(
         "landscan-global:2017",
         population_path,
         cache_dir=tmp_path / "cache",
     )
 
-    result = assign_population(hazard_path, registered)
+    result = assign_population(footprint_path, registered)
     observed = aggregate_pager_exposure(result)
     expected = np.asarray(PUBLISHED_EXPOSURE, dtype=np.float64)
     differences = np.abs(np.asarray(observed) - expected)
@@ -192,7 +192,7 @@ def _write_raster(
     *,
     population: bool = False,
 ) -> None:
-    """Write one small EPSG:4326 count or hazard raster for a test.
+    """Write one small EPSG:4326 count or footprint raster for a test.
 
     Args:
         path: Destination GeoTIFF path.

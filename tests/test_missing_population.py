@@ -1,8 +1,8 @@
 """Tests that missing and partial population support is reported honestly.
 
 Five situations must stay apart from one another: a real count of zero, no
-population data at all, some population data, a hazard that reaches past the
-population raster, and a hazard entirely outside it.
+population data at all, some population data, a footprint that reaches past the
+population raster, and a footprint entirely outside it.
 """
 
 from __future__ import annotations
@@ -72,14 +72,14 @@ def write_population(
     return path
 
 
-def write_hazard(
+def write_footprint(
     path: Path,
     shape: tuple[int, int],
     *,
     transform=None,
     crs: str = "EPSG:3857",
 ) -> Path:
-    """Write a tiny one-band hazard raster of ones.
+    """Write a tiny one-band footprint raster of ones.
 
     Args:
         path: Where to write the raster.
@@ -92,7 +92,7 @@ def write_hazard(
         pathlib.Path: The raster path.
 
     Examples:
-        >>> write_hazard(tmp_path / "hazard.tif", (2, 2))  # doctest: +SKIP
+        >>> write_footprint(tmp_path / "footprint.tif", (2, 2))  # doctest: +SKIP
     """
     with rasterio.open(
         path,
@@ -111,7 +111,7 @@ def write_hazard(
 
 
 def polygons(*geometries, crs: str = "EPSG:3857") -> gpd.GeoDataFrame:
-    """Return a labeled hazard frame built from the given boxes.
+    """Return a labeled footprint frame built from the given boxes.
 
     Args:
         *geometries: One or more Shapely polygons.
@@ -135,7 +135,7 @@ def polygons(*geometries, crs: str = "EPSG:3857") -> gpd.GeoDataFrame:
 
 
 class TestVectorSupport:
-    """The five situations, for polygon hazards."""
+    """The five situations, for polygon footprints."""
 
     def test_a_real_zero_count_stays_zero(self, tmp_path: Path) -> None:
         population = write_population(tmp_path / "population.tif", TOP_ROW_ZERO)
@@ -239,7 +239,7 @@ class TestVectorSupport:
             )
 
         message = str(caught.value)
-        assert "1 hazard feature" in message
+        assert "1 footprint feature" in message
         assert "'zone-0'" in message
         assert "'zone-1'" not in message
 
@@ -310,16 +310,16 @@ class TestVectorSupport:
             DATA_COMPLETE,
         ]
 
-    def test_the_data_support_columns_never_overwrite_hazard_columns(
+    def test_the_data_support_columns_never_overwrite_footprint_columns(
         self,
         tmp_path: Path,
     ) -> None:
         population = write_population(tmp_path / "population.tif", MIXED)
-        hazard = polygons(box(0, 0, 1, 1))
-        hazard[DATA_FRACTION] = 0.5
+        footprint = polygons(box(0, 0, 1, 1))
+        footprint[DATA_FRACTION] = 0.5
 
         with pytest.raises(ValueError, match=DATA_FRACTION):
-            pe.assign_population(hazard, population)
+            pe.assign_population(footprint, population)
 
     @pytest.mark.parametrize(
         ("name", "options"),
@@ -398,24 +398,24 @@ class TestVectorSupport:
         tmp_path: Path,
     ) -> None:
         population = write_population(tmp_path / "population.tif", TOP_ROW_MISSING)
-        hazard = polygons(box(0, 1, 2, 2)).to_crs("EPSG:4326")
+        footprint = polygons(box(0, 1, 2, 2)).to_crs("EPSG:4326")
 
         with pytest.raises(pe.CrsMismatchError):
-            pe.assign_population(hazard, population)
+            pe.assign_population(footprint, population)
 
 
 class TestRasterSupport:
-    """The five situations, for raster hazards."""
+    """The five situations, for raster footprints."""
 
     def test_a_real_zero_count_stays_zero(self, tmp_path: Path) -> None:
         population = write_population(tmp_path / "population.tif", TOP_ROW_ZERO)
-        hazard = write_hazard(
-            tmp_path / "hazard.tif",
+        footprint = write_footprint(
+            tmp_path / "footprint.tif",
             (1, 2),
             transform=from_origin(0, 2, 1, 1),
         )
 
-        result = pe.assign_population(hazard, population)
+        result = pe.assign_population(footprint, population)
         _, aligned = result.read()
 
         assert result.attrs[DATA_FRACTION] == pytest.approx(1.0)
@@ -425,30 +425,30 @@ class TestRasterSupport:
 
     def test_no_population_data_is_refused_by_default(self, tmp_path: Path) -> None:
         population = write_population(tmp_path / "population.tif", TOP_ROW_MISSING)
-        hazard = write_hazard(
-            tmp_path / "hazard.tif",
+        footprint = write_footprint(
+            tmp_path / "footprint.tif",
             (1, 2),
             transform=from_origin(0, 2, 1, 1),
         )
 
         with pytest.raises(pe.MissingPopulationDataError) as caught:
-            pe.assign_population(hazard, population)
+            pe.assign_population(footprint, population)
 
         message = str(caught.value)
-        assert "no values anywhere it covers the hazard grid" in message
+        assert "no values anywhere it covers the footprint grid" in message
         assert "not proof that nobody lives there" in message
         assert "allow_missing_population_data=True" in message
 
     def test_no_population_data_is_reported_when_allowed(self, tmp_path: Path) -> None:
         population = write_population(tmp_path / "population.tif", TOP_ROW_MISSING)
-        hazard = write_hazard(
-            tmp_path / "hazard.tif",
+        footprint = write_footprint(
+            tmp_path / "footprint.tif",
             (1, 2),
             transform=from_origin(0, 2, 1, 1),
         )
 
         result = pe.assign_population(
-            hazard,
+            footprint,
             population,
             allow_missing_population_data=True,
         )
@@ -465,17 +465,17 @@ class TestRasterSupport:
     ) -> None:
         """Half the grid is off the raster, so not every masked cell is no-data."""
         population = write_population(tmp_path / "population.tif", TOP_ROW_MISSING)
-        hazard = write_hazard(
-            tmp_path / "hazard.tif",
+        footprint = write_footprint(
+            tmp_path / "footprint.tif",
             (1, 4),
             transform=from_origin(0, 2, 1, 1),
         )
 
         with pytest.raises(pe.MissingPopulationDataError) as caught:
-            pe.assign_population(hazard, population, allow_partial_coverage=True)
+            pe.assign_population(footprint, population, allow_partial_coverage=True)
 
         message = str(caught.value)
-        assert "no values anywhere it covers the hazard grid" in message
+        assert "no values anywhere it covers the footprint grid" in message
         assert "Every cell it has there is no-data" in message
 
     def test_a_half_missing_cell_is_not_reported_as_complete(
@@ -488,13 +488,13 @@ class TestRasterSupport:
             np.array([[5.0, NODATA]]),
             transform=from_origin(0, 1, 1, 1),
         )
-        hazard = write_hazard(
-            tmp_path / "hazard.tif",
+        footprint = write_footprint(
+            tmp_path / "footprint.tif",
             (1, 1),
             transform=from_origin(0, 1, 2, 1),
         )
 
-        result = pe.assign_population(hazard, population)
+        result = pe.assign_population(footprint, population)
         _, aligned = result.read()
 
         # The aligned cell reads as a plain 5.0 with nothing masked, so support
@@ -503,30 +503,30 @@ class TestRasterSupport:
         assert result.attrs[DATA_FRACTION] == pytest.approx(0.5)
         assert result.attrs[DATA_COMPLETE] is False
 
-    def test_a_coarse_hazard_grid_over_only_nodata_is_refused(
+    def test_a_coarse_footprint_grid_over_only_nodata_is_refused(
         self,
         tmp_path: Path,
     ) -> None:
-        """The raster has values, just not under this hazard."""
+        """The raster has values, just not under this footprint."""
         population = write_population(
             tmp_path / "population.tif",
             np.array([[NODATA, NODATA, 5.0]]),
             transform=from_origin(0, 1, 1, 1),
         )
-        hazard = write_hazard(
-            tmp_path / "hazard.tif",
+        footprint = write_footprint(
+            tmp_path / "footprint.tif",
             (1, 1),
             transform=from_origin(0, 1, 2, 1),
         )
 
         with pytest.raises(pe.MissingPopulationDataError, match="no values anywhere"):
-            pe.assign_population(hazard, population)
+            pe.assign_population(footprint, population)
 
     def test_some_population_data_reports_its_share(self, tmp_path: Path) -> None:
         population = write_population(tmp_path / "population.tif", MIXED)
-        hazard = write_hazard(tmp_path / "hazard.tif", (2, 2))
+        footprint = write_footprint(tmp_path / "footprint.tif", (2, 2))
 
-        result = pe.assign_population(hazard, population)
+        result = pe.assign_population(footprint, population)
 
         assert result.attrs[DATA_FRACTION] == pytest.approx(0.75)
         assert result.attrs[DATA_COMPLETE] is False
@@ -537,7 +537,7 @@ class TestRasterSupport:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """An unsupported hazard should not pay for warping before it fails."""
+        """An unsupported footprint should not pay for warping before it fails."""
         from population_exposure import raster as raster_module
 
         population = write_population(
@@ -545,8 +545,8 @@ class TestRasterSupport:
             np.array([[NODATA, NODATA, 5.0]]),
             transform=from_origin(0, 1, 1, 1),
         )
-        hazard = write_hazard(
-            tmp_path / "hazard.tif",
+        footprint = write_footprint(
+            tmp_path / "footprint.tif",
             (1, 1),
             transform=from_origin(0, 1, 2, 1),
         )
@@ -557,7 +557,7 @@ class TestRasterSupport:
         monkeypatch.setattr(raster_module, "_aligned_population_total", fail)
 
         with pytest.raises(pe.MissingPopulationDataError):
-            pe.assign_population(hazard, population)
+            pe.assign_population(footprint, population)
 
     def test_a_missing_cell_is_never_rounded_away_on_a_large_grid(
         self,
@@ -567,9 +567,9 @@ class TestRasterSupport:
         values = np.ones((64, 64))
         values[0, 0] = NODATA
         population = write_population(tmp_path / "population.tif", values)
-        hazard = write_hazard(tmp_path / "hazard.tif", (64, 64))
+        footprint = write_footprint(tmp_path / "footprint.tif", (64, 64))
 
-        result = pe.assign_population(hazard, population)
+        result = pe.assign_population(footprint, population)
 
         assert result.attrs[DATA_COMPLETE] is False
         assert result.attrs[DATA_FRACTION] < 1.0
@@ -580,10 +580,10 @@ class TestRasterSupport:
         tmp_path: Path,
     ) -> None:
         population = write_population(tmp_path / "population.tif", np.ones((2, 2)))
-        hazard = write_hazard(tmp_path / "hazard.tif", (2, 4))
+        footprint = write_footprint(tmp_path / "footprint.tif", (2, 4))
 
         with pytest.raises(pe.PartialCoverageError) as caught:
-            pe.assign_population(hazard, population)
+            pe.assign_population(footprint, population)
 
         message = str(caught.value)
         assert "reaches outside the population raster" in message
@@ -595,10 +595,10 @@ class TestRasterSupport:
         tmp_path: Path,
     ) -> None:
         population = write_population(tmp_path / "population.tif", np.ones((2, 2)))
-        hazard = write_hazard(tmp_path / "hazard.tif", (2, 4))
+        footprint = write_footprint(tmp_path / "footprint.tif", (2, 4))
 
         result = pe.assign_population(
-            hazard,
+            footprint,
             population,
             allow_partial_coverage=True,
         )
@@ -618,30 +618,30 @@ class TestRasterSupport:
         ],
         ids=["strict", "missing"],
     )
-    def test_a_hazard_entirely_outside_is_an_error_without_partial_coverage(
+    def test_a_footprint_entirely_outside_is_an_error_without_partial_coverage(
         self,
         tmp_path: Path,
         options: dict[str, bool],
     ) -> None:
         population = write_population(tmp_path / "population.tif", MIXED)
-        hazard = write_hazard(
-            tmp_path / "hazard.tif",
+        footprint = write_footprint(
+            tmp_path / "footprint.tif",
             (2, 2),
             transform=from_origin(20, 22, 1, 1),
         )
 
         with pytest.raises(pe.PartialCoverageError, match="entirely outside"):
-            pe.assign_population(hazard, population, **options)
+            pe.assign_population(footprint, population, **options)
 
     def test_partial_coverage_still_reads_lazily_in_blocks(
         self,
         tmp_path: Path,
     ) -> None:
         population = write_population(tmp_path / "population.tif", np.ones((2, 2)))
-        hazard = write_hazard(tmp_path / "hazard.tif", (2, 4))
+        footprint = write_footprint(tmp_path / "footprint.tif", (2, 4))
 
         result = pe.assign_population(
-            hazard,
+            footprint,
             population,
             allow_partial_coverage=True,
         )
@@ -659,10 +659,10 @@ class TestRasterSupport:
     ) -> None:
         """The conservation check is arithmetic; only the shares show coverage."""
         population = write_population(tmp_path / "population.tif", np.ones((2, 2)))
-        hazard = write_hazard(tmp_path / "hazard.tif", (2, 4))
+        footprint = write_footprint(tmp_path / "footprint.tif", (2, 4))
 
         result = pe.assign_population(
-            hazard,
+            footprint,
             population,
             allow_partial_coverage=True,
         )
@@ -694,21 +694,23 @@ class TestOptionDispatch:
         "option",
         ["allow_partial_coverage", "allow_missing_population_data"],
     )
-    def test_table_hazards_reject_the_raster_backed_options(self, option: str) -> None:
-        hazard = pd.DataFrame({"cell": ["A"]})
+    def test_table_footprints_reject_the_raster_backed_options(
+        self, option: str
+    ) -> None:
+        footprint = pd.DataFrame({"cell": ["A"]})
         population = pd.DataFrame({"cell": ["A"], "population": [1.0]})
 
-        with pytest.raises(ValueError, match="only to vector and raster hazards"):
+        with pytest.raises(ValueError, match="only to vector and raster footprints"):
             pe.assign_population(
-                hazard,
+                footprint,
                 population,
                 cell_columns="cell",
                 **{option: True},
             )
 
-    def test_a_vector_path_hazard_accepts_both_opt_ins(self, tmp_path: Path) -> None:
+    def test_a_vector_path_footprint_accepts_both_opt_ins(self, tmp_path: Path) -> None:
         population = write_population(tmp_path / "population.tif", TOP_ROW_MISSING)
-        vector_path = tmp_path / "hazard.geojson"
+        vector_path = tmp_path / "footprint.geojson"
         polygons(box(1, 1, 3, 2)).to_file(vector_path, driver="GeoJSON")
 
         result = pe.assign_population(
@@ -722,15 +724,17 @@ class TestOptionDispatch:
         assert result[DATA_FRACTION].item() == pytest.approx(0.0)
         assert result[COVERAGE_FRACTION].item() == pytest.approx(0.5)
 
-    def test_an_open_reader_hazard_accepts_both_opt_ins(self, tmp_path: Path) -> None:
+    def test_an_open_reader_footprint_accepts_both_opt_ins(
+        self, tmp_path: Path
+    ) -> None:
         population = write_population(tmp_path / "population.tif", TOP_ROW_MISSING)
-        hazard = write_hazard(
-            tmp_path / "hazard.tif",
+        footprint = write_footprint(
+            tmp_path / "footprint.tif",
             (1, 4),
             transform=from_origin(0, 2, 1, 1),
         )
 
-        with rasterio.open(hazard) as reader:
+        with rasterio.open(footprint) as reader:
             result = pe.assign_population(
                 reader,
                 population,

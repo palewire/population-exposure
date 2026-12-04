@@ -1,7 +1,7 @@
-"""Coordinate system checks and shape conversion for all hazard types.
+"""Coordinate system checks and shape conversion for all footprint types.
 
 A coordinate system (also called a CRS) is the map system that gives
-coordinates their meaning. By default, hazard and population data must use the
+coordinates their meaning. By default, footprint and population data must use the
 same one. This module checks that rule, writes the error that explains it, and
 carefully converts shapes to another coordinate system when the caller allows
 it.
@@ -25,28 +25,28 @@ if TYPE_CHECKING:
     from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
 
-HazardKind = Literal["vector", "raster"]
+FootprintKind = Literal["vector", "raster"]
 
 _MAX_REFINEMENTS = 16
 _CELL_FRACTION = 0.1
 
-_MANUAL_GUIDANCE: dict[HazardKind, str] = {
+_MANUAL_GUIDANCE: dict[FootprintKind, str] = {
     "vector": (
-        "Convert the hazard yourself with "
-        'hazard.to_crs("{population}") before assigning population'
+        "Convert the footprint yourself with "
+        'footprint.to_crs("{population}") before assigning population'
     ),
     "raster": (
         "Convert one raster to the other's coordinate system yourself with "
         "rasterio.warp.reproject or gdalwarp before assigning population"
     ),
 }
-_AUTOMATIC_GUIDANCE: dict[HazardKind, str] = {
+_AUTOMATIC_GUIDANCE: dict[FootprintKind, str] = {
     "vector": (
         "which adds enough points along every boundary to keep curves smooth "
         "when the map system changes"
     ),
     "raster": (
-        "which moves the population onto the hazard grid by adding up source "
+        "which moves the population onto the footprint grid by adding up source "
         "cells, so the total stays the same, and reports any small difference"
     ),
 }
@@ -59,7 +59,7 @@ def as_crs(value: object, *, parameter: str) -> CRS:
         value: A coordinate system from GeoPandas, Rasterio or PROJ, or
             any text that PROJ accepts, such as ``"EPSG:4326"``.
         parameter: The name of the input, used in the error message, such
-            as ``"hazard"``.
+            as ``"footprint"``.
 
     Returns:
         pyproj.CRS: The same coordinate system, in a form that can be compared.
@@ -69,7 +69,7 @@ def as_crs(value: object, *, parameter: str) -> CRS:
             system.
 
     Examples:
-        >>> as_crs("EPSG:4326", parameter="hazard").to_epsg()
+        >>> as_crs("EPSG:4326", parameter="footprint").to_epsg()
         4326
     """
     if value is None:
@@ -81,18 +81,18 @@ def as_crs(value: object, *, parameter: str) -> CRS:
 
 
 def require_matching_crs(
-    hazard_crs: object,
+    footprint_crs: object,
     population_crs: object,
     *,
-    hazard_kind: HazardKind,
+    footprint_kind: FootprintKind,
     allow_reprojection: bool,
 ) -> bool:
-    """Check that the hazard and population use the same coordinate system.
+    """Check that the footprint and population use the same coordinate system.
 
     Args:
-        hazard_crs: The coordinate system of the hazard.
+        footprint_crs: The coordinate system of the footprint.
         population_crs: The coordinate system of the population raster.
-        hazard_kind: Either ``"vector"`` or ``"raster"``. It picks which
+        footprint_kind: Either ``"vector"`` or ``"raster"``. It picks which
             do-it-yourself advice goes in the error message.
         allow_reprojection: True when the caller asked for automatic
             conversion (reprojection).
@@ -109,28 +109,28 @@ def require_matching_crs(
         >>> require_matching_crs(
         ...     "EPSG:4326",
         ...     "EPSG:4326",
-        ...     hazard_kind="vector",
+        ...     footprint_kind="vector",
         ...     allow_reprojection=False,
         ... )
         False
     """
-    hazard = as_crs(hazard_crs, parameter="hazard")
+    footprint = as_crs(footprint_crs, parameter="footprint")
     population = as_crs(population_crs, parameter="population")
-    if hazard == population:
+    if footprint == population:
         return False
     if allow_reprojection:
         return True
-    hazard_name = _crs_name(hazard)
+    footprint_name = _crs_name(footprint)
     population_name = _crs_name(population)
-    manual = _MANUAL_GUIDANCE[hazard_kind].format(population=population_name)
-    automatic = _AUTOMATIC_GUIDANCE[hazard_kind]
+    manual = _MANUAL_GUIDANCE[footprint_kind].format(population=population_name)
+    automatic = _AUTOMATIC_GUIDANCE[footprint_kind]
     raise CrsMismatchError(
-        "The hazard and population coordinate systems do not match. The hazard "
-        f"uses {hazard_name} and the population uses {population_name}. By "
+        "The footprint and population coordinate systems do not match. The footprint "
+        f"uses {footprint_name} and the population uses {population_name}. By "
         "default they must match, because converting moves boundaries a "
         "little, and that can move population into or out of the result. "
         f"{manual}. Or allow automatic conversion with "
-        "pe.assign_population(hazard, population, allow_reprojection=True), "
+        "pe.assign_population(footprint, population, allow_reprojection=True), "
         f"{automatic}."
     )
 
@@ -235,13 +235,13 @@ def transform_geometries(
 def reject_wrapped_geometries(
     geometries: Iterable[BaseGeometry],
     *,
-    hazard_crs: object,
+    footprint_crs: object,
 ) -> None:
     """Reject polygon outlines that cross the antimeridian without being split.
 
     Args:
-        geometries: ``Polygon`` or ``MultiPolygon`` hazard shapes.
-        hazard_crs: The coordinate system of the hazard shapes.
+        geometries: ``Polygon`` or ``MultiPolygon`` footprint shapes.
+        footprint_crs: The coordinate system of the footprint shapes.
 
     Note:
         A helper raises ``ValueError`` if a polygon outline in longitude and
@@ -253,11 +253,11 @@ def reject_wrapped_geometries(
         >>> from shapely.geometry import box
         >>> reject_wrapped_geometries(
         ...     [box(0, 0, 1, 1)],
-        ...     hazard_crs="EPSG:4326",
+        ...     footprint_crs="EPSG:4326",
         ... )
     """
-    crs = as_crs(hazard_crs, parameter="hazard")
-    half_turn = _longitude_half_turn(crs, parameter="hazard")
+    crs = as_crs(footprint_crs, parameter="footprint")
+    half_turn = _longitude_half_turn(crs, parameter="footprint")
     if half_turn is None:
         return
     for geometry in geometries:
@@ -281,14 +281,14 @@ def reject_wrapped_geometries(
 def split_wrapped_geometries(
     geometries: Iterable[BaseGeometry],
     *,
-    hazard_crs: object,
+    footprint_crs: object,
     target_longitude_bounds: tuple[float, float] | None,
 ) -> list[BaseGeometry]:
     """Split polygons that cross the antimeridian so each piece stays in one range of longitude.
 
     Args:
-        geometries: ``Polygon`` or ``MultiPolygon`` hazard shapes.
-        hazard_crs: The longitude and latitude coordinate system of the hazard
+        geometries: ``Polygon`` or ``MultiPolygon`` footprint shapes.
+        footprint_crs: The longitude and latitude coordinate system of the footprint
             shapes.
         target_longitude_bounds: The left and right edges of the population
             raster in the same coordinate system, or None to use a range of
@@ -308,17 +308,17 @@ def split_wrapped_geometries(
         >>> wrapped = Polygon([(170, -1), (-170, -1), (-170, 1), (170, 1), (170, -1)])
         >>> normalized = split_wrapped_geometries(
         ...     [wrapped],
-        ...     hazard_crs="EPSG:4326",
+        ...     footprint_crs="EPSG:4326",
         ...     target_longitude_bounds=(-180, 180),
         ... )
         >>> normalized[0].geom_type
         'MultiPolygon'
     """
-    crs = as_crs(hazard_crs, parameter="hazard")
-    half_turn = _longitude_half_turn(crs, parameter="hazard")
+    crs = as_crs(footprint_crs, parameter="footprint")
+    half_turn = _longitude_half_turn(crs, parameter="footprint")
     if half_turn is None:
         raise ValueError(
-            'antimeridian="split" requires vector hazards in a geographic CRS (longitude and latitude).'
+            'antimeridian="split" requires vector footprints in a geographic CRS (longitude and latitude).'
         )
     period = 2.0 * half_turn
     domain_center = _longitude_domain_center(
@@ -334,7 +334,7 @@ def split_wrapped_geometries(
         )
         for geometry in geometries
     ]
-    reject_wrapped_geometries(normalized, hazard_crs=crs)
+    reject_wrapped_geometries(normalized, footprint_crs=crs)
     return normalized
 
 
@@ -410,7 +410,7 @@ def _split_wrapped_geometry(
         else [geometry]
     )
     if any(polygon.is_empty for polygon in polygons):
-        raise ValueError("The hazard vector contains empty polygon parts.")
+        raise ValueError("The footprint vector contains empty polygon parts.")
     unwrapped = [
         _unwrap_polygon(polygon, period=period)
         for polygon in polygons
@@ -622,9 +622,9 @@ def _longitude_half_turn(crs: CRS, *, parameter: str) -> float | None:
             one usable longitude axis and angle unit.
 
     Examples:
-        >>> _longitude_half_turn(CRS.from_epsg(4326), parameter="hazard")
+        >>> _longitude_half_turn(CRS.from_epsg(4326), parameter="footprint")
         180.0
-        >>> round(_longitude_half_turn(CRS.from_epsg(4807), parameter="hazard"), 6)
+        >>> round(_longitude_half_turn(CRS.from_epsg(4807), parameter="footprint"), 6)
         200.0
     """
     if not crs.is_geographic:
@@ -853,8 +853,8 @@ def _transform_ring(
             error_type=CrsMismatchError,
         )
         raise CrsMismatchError(
-            "The hazard boundary could not be converted accurately enough for "
-            "the population grid. Convert the hazard yourself, or simplify "
+            "The footprint boundary could not be converted accurately enough for "
+            "the population grid. Convert the footprint yourself, or simplify "
             "shapes that touch the edge of the map system."
         )
     _reject_wrapped(
@@ -894,8 +894,8 @@ def _transform_points(points: np.ndarray, transformer: Transformer) -> np.ndarra
     )
     if not np.isfinite(transformed).all():
         raise CrsMismatchError(
-            "The hazard geometry reaches outside the area the population "
-            "coordinate system can represent. Clip the hazard to that area, or "
+            "The footprint geometry reaches outside the area the population "
+            "coordinate system can represent. Clip the footprint to that area, or "
             "convert it yourself."
         )
     return transformed
@@ -932,7 +932,7 @@ def _reject_wrapped(
     steps = np.abs(np.diff(points[:, 0]))
     if (steps > math.nextafter(half_turn, math.inf)).any():
         raise error_type(
-            "The hazard geometry has an edge that crosses the antimeridian "
+            "The footprint geometry has an edge that crosses the antimeridian "
             "without being split, so it would wrap the long way around the world. "
             "Split the geometry at the antimeridian before assigning population, "
             'or pass antimeridian="split" to take the shorter way for the calculation only.'

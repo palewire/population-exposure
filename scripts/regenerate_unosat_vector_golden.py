@@ -115,25 +115,25 @@ def download(url: str, destination: Path, expected_sha256: str) -> None:
 
 def crop_population(
     population_path: Path,
-    hazard: gpd.GeoDataFrame,
+    footprint: gpd.GeoDataFrame,
     destination: Path,
 ) -> tuple[float, float]:
     """Write a minimal WorldPop crop and calculate two coverage totals.
 
     Args:
         population_path: Full WorldPop 2020 count raster.
-        hazard: Valid, non-empty Basankusu water-extent polygon in raster CRS.
+        footprint: Valid, non-empty Basankusu water-extent polygon in raster CRS.
         destination: GeoTIFF location for the cropped population cells.
 
     Returns:
         Pair containing the full crop total and a cell-center inclusion total.
 
     Examples:
-        >>> crop_population(Path("worldpop.tif"), hazard, Path("crop.tif"))
+        >>> crop_population(Path("worldpop.tif"), footprint, Path("crop.tif"))
         (..., ...)
     """
     with rasterio.open(population_path) as source:
-        window = geometry_window(source, hazard.geometry, pad_x=1, pad_y=1)
+        window = geometry_window(source, footprint.geometry, pad_x=1, pad_y=1)
         values = source.read(1, window=window, masked=True)
         profile = source.profile.copy()
         profile.update(
@@ -148,7 +148,7 @@ def crop_population(
             output.write(values.filled(source.nodata), 1)
 
         included = geometry_mask(
-            hazard.geometry,
+            footprint.geometry,
             out_shape=values.shape,
             transform=window_transform(window, source.transform),
             invert=True,
@@ -209,14 +209,14 @@ def build_fixture(output_directory: Path, sources_directory: Path) -> None:
         raise ValueError("OCHA boundary package does not identify Basankusu as CD4107.")
 
     repaired_water = shapely.make_valid(source_geometry)
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         {"district": ["Basankusu"], "pcode": ["CD4107"]},
         geometry=[repaired_water.intersection(district.geometry.iloc[0])],
         crs=source_water.crs,
     )
-    if not hazard.geometry.is_valid.all() or hazard.geometry.is_empty.any():
-        raise ValueError("Repaired Basankusu hazard geometry is not valid.")
-    area_sqkm = float(hazard.to_crs(6933).area.item() / 1_000_000)
+    if not footprint.geometry.is_valid.all() or footprint.geometry.is_empty.any():
+        raise ValueError("Repaired Basankusu footprint geometry is not valid.")
+    area_sqkm = float(footprint.to_crs(6933).area.item() / 1_000_000)
     if abs(area_sqkm - PUBLISHED_AREA_SQKM) > 0.001:
         raise ValueError(
             f"Basankusu area differs from published value: {area_sqkm} km2."
@@ -227,21 +227,21 @@ def build_fixture(output_directory: Path, sources_directory: Path) -> None:
         raise ValueError("WorldPop catalog URL no longer matches this fixture source.")
 
     output_directory.mkdir(parents=True, exist_ok=False)
-    hazard_path = output_directory / "hazard.geojson"
+    footprint_path = output_directory / "footprint.geojson"
     population_path = output_directory / "population.tif"
     metadata_path = output_directory / "metadata.json"
-    hazard.to_file(hazard_path, driver="GeoJSON", engine="pyogrio")
+    footprint.to_file(footprint_path, driver="GeoJSON", engine="pyogrio")
     full_source_assigned = assign_population(
-        hazard,
+        footprint,
         sources_directory / "worldpop-2020.tif",
     )
     full_source_exactextract_total = float(full_source_assigned["population"].item())
     crop_total, cell_center_total = crop_population(
         sources_directory / "worldpop-2020.tif",
-        hazard,
+        footprint,
         population_path,
     )
-    assigned = assign_population(hazard, population_path)
+    assigned = assign_population(footprint, population_path)
     exactextract_total = float(assigned["population"].item())
     with rasterio.open(population_path) as crop:
         crop_shape = list(crop.shape)
@@ -374,19 +374,19 @@ def build_fixture(output_directory: Path, sources_directory: Path) -> None:
             ),
         },
         "derivation": {
-            "hazard.geojson": (
+            "footprint.geojson": (
                 "Select the one UNOSAT VIIRS layer, repair its invalid geometry with "
                 "shapely.make_valid, intersect it with OCHA COD-AB district CD4107, "
                 "then write the resulting valid geometry as GeoJSON."
             ),
             "population.tif": (
-                "Read the registry WorldPop 2020 mosaic in the hazard bounding "
+                "Read the registry WorldPop 2020 mosaic in the footprint bounding "
                 "window with one-cell padding, preserve cell values and "
                 "georeferencing, then write a DEFLATE-compressed GeoTIFF crop."
             ),
         },
         "fixture_files": {
-            "hazard.geojson": sha256(hazard_path),
+            "footprint.geojson": sha256(footprint_path),
             "population.tif": sha256(population_path),
         },
     }

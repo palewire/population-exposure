@@ -3,7 +3,7 @@
 ## Scope
 
 This repository provides a small pandas-first library for assigning population
-values to hazard rows, vector features, and raster cells. Keep runtime
+values to footprint rows, vector features, and raster cells. Keep runtime
 dependencies limited to the current assignment stack plus narrowly justified
 catalog support.
 

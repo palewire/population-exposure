@@ -1,4 +1,4 @@
-"""Tests for the options object and the choice of code per kind of hazard."""
+"""Tests for the options object and the choice of code per kind of footprint."""
 
 from __future__ import annotations
 
@@ -39,27 +39,30 @@ TURNED_ON = {
     "allow_partial_coverage": True,
     "allow_missing_population_data": True,
     "allow_reprojection": True,
-    "hazard_band": 1,
+    "footprint_band": 1,
 }
 VECTOR_ONLY = ("antimeridian", "allow_overlaps", "keep_polygon_parts")
 SPATIAL_ONLY = ("allow_partial_coverage", "allow_missing_population_data")
 VECTOR_AND_RASTER = (*SPATIAL_ONLY, "allow_reprojection")
 # The rejections that have always existed, written out by hand: the kind of
-# hazard, the option, and the exact message.
+# footprint, the option, and the exact message.
 REJECTIONS = (
-    [("table", name, f"{name} applies only to vector hazards.") for name in VECTOR_ONLY]
+    [
+        ("table", name, f"{name} applies only to vector footprints.")
+        for name in VECTOR_ONLY
+    ]
     + [
-        ("table", name, f"{name} applies only to vector and raster hazards.")
+        ("table", name, f"{name} applies only to vector and raster footprints.")
         for name in VECTOR_AND_RASTER
     ]
-    + [("table", "hazard_band", "hazard_band applies only to raster hazards.")]
+    + [("table", "footprint_band", "footprint_band applies only to raster footprints.")]
     + [
-        (kind, name, f"{name} applies only to vector hazards.")
+        (kind, name, f"{name} applies only to vector footprints.")
         for kind in ("raster path",)
         for name in VECTOR_ONLY
     ]
     + [
-        (kind, "hazard_band", "hazard_band applies only to raster hazards.")
+        (kind, "footprint_band", "footprint_band applies only to raster footprints.")
         for kind in ("frame", "vector path")
     ]
 )
@@ -87,7 +90,7 @@ def small_raster(path: Path) -> Path:
     return path
 
 
-def hazards(tmp_path: Path) -> dict[str, Any]:
+def footprints(tmp_path: Path) -> dict[str, Any]:
     return {
         "table": pd.DataFrame({"cell": ["A"]}),
         "frame": gpd.GeoDataFrame({"a": []}, geometry=[], crs="EPSG:4326"),
@@ -100,12 +103,12 @@ def hazards(tmp_path: Path) -> dict[str, Any]:
 def test_an_option_that_does_not_apply_is_rejected_with_its_own_message(
     tmp_path: Path, kind: str, option: str, message: str
 ) -> None:
-    hazard = hazards(tmp_path)[kind]
+    footprint = footprints(tmp_path)[kind]
     population = TABLE_POPULATION if kind == "table" else tmp_path / "population.tif"
 
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         pe.assign_population(
-            hazard,
+            footprint,
             population,
             cell_columns="cell",
             **{option: TURNED_ON[option]},
@@ -123,7 +126,7 @@ ACCEPTED_BY = {
     "allow_partial_coverage": {"vector", "raster"},
     "allow_missing_population_data": {"vector", "raster"},
     "allow_reprojection": {"vector", "raster"},
-    "hazard_band": {"raster"},
+    "footprint_band": {"raster"},
     "conservation_tolerance": {"table", "vector", "raster"},
 }
 TURNED_ON_ANY = {
@@ -153,14 +156,16 @@ def test_every_option_is_enforced_for_every_kind(kind_name: str, option: str) ->
     if kind_name in ACCEPTED_BY[option]:
         kind.check_options(options)
     else:
-        with pytest.raises(ValueError, match=f"^{option} applies only to .* hazards.$"):
+        with pytest.raises(
+            ValueError, match=f"^{option} applies only to .* footprints.$"
+        ):
             kind.check_options(options)
 
 
 def test_a_scope_is_described_in_plain_words() -> None:
-    assert Scope.VECTOR.describe() == "vector hazards"
-    assert (Scope.VECTOR | Scope.RASTER).describe() == "vector and raster hazards"
-    assert Scope.RASTER.describe() == "raster hazards"
+    assert Scope.VECTOR.describe() == "vector footprints"
+    assert (Scope.VECTOR | Scope.RASTER).describe() == "vector and raster footprints"
+    assert Scope.RASTER.describe() == "raster footprints"
 
 
 def test_each_file_kind_owns_its_own_endings() -> None:
@@ -179,8 +184,8 @@ def test_options_given_at_their_default_are_never_rejected() -> None:
 @pytest.mark.parametrize(
     ("kind", "population", "message"),
     [
-        (_VectorKind, pd.DataFrame(), "Vector hazards require a population raster"),
-        (_RasterKind, pd.DataFrame(), "Raster hazards require a population raster"),
+        (_VectorKind, pd.DataFrame(), "Vector footprints require a population raster"),
+        (_RasterKind, pd.DataFrame(), "Raster footprints require a population raster"),
         (_TableKind, "population.tif", "population must also be a pandas DataFrame"),
     ],
 )
@@ -228,8 +233,8 @@ def test_population_column_must_be_a_name(value: Any) -> None:
 
 @pytest.mark.parametrize("value", [True, 1.5, "1"])
 def test_band_must_be_a_whole_number(value: Any) -> None:
-    with pytest.raises(TypeError, match="hazard_band must be a whole band number"):
-        AssignmentOptions(hazard_band=value)
+    with pytest.raises(TypeError, match="footprint_band must be a whole band number"):
+        AssignmentOptions(footprint_band=value)
 
 
 @pytest.mark.parametrize("value", [-1, -0.1, float("nan"), float("inf"), True, "0.1"])
@@ -240,10 +245,10 @@ def test_tolerance_must_be_zero_or_more(value: Any) -> None:
 
 def test_good_values_are_kept() -> None:
     options = AssignmentOptions(
-        hazard_band=2, conservation_tolerance=0, allow_overlaps=True
+        footprint_band=2, conservation_tolerance=0, allow_overlaps=True
     )
 
-    assert options.hazard_band == 2
+    assert options.footprint_band == 2
     assert options.conservation_tolerance == 0
     assert options.turned_on("allow_overlaps")
     assert not options.turned_on("keep_polygon_parts")
@@ -251,7 +256,7 @@ def test_good_values_are_kept() -> None:
 
 def test_each_input_type_gets_its_kind(tmp_path: Path) -> None:
     raster = small_raster(tmp_path / "reader.tif")
-    found = hazards(tmp_path)
+    found = footprints(tmp_path)
 
     assert isinstance(_pick_kind(found["table"]), _TableKind)
     assert isinstance(_pick_kind(found["frame"]), _VectorKind)
@@ -311,9 +316,9 @@ def test_an_option_that_equals_none_still_counts_as_set() -> None:
         __hash__ = int.__hash__
 
     options = AssignmentOptions.__new__(AssignmentOptions)
-    object.__setattr__(options, "hazard_band", EqualsEverything(2))
+    object.__setattr__(options, "footprint_band", EqualsEverything(2))
 
-    assert options.turned_on("hazard_band")
+    assert options.turned_on("footprint_band")
 
 
 def test_a_geodataframe_goes_to_the_vector_kind_not_the_table_kind() -> None:
@@ -347,13 +352,13 @@ def test_an_unsupported_ending_is_a_value_error(tmp_path: Path) -> None:
 
 
 def test_a_missing_file_is_a_value_error(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="hazard path does not exist"):
+    with pytest.raises(ValueError, match="footprint path does not exist"):
         _pick_kind(tmp_path / "missing.tif")
 
 
 @pytest.mark.parametrize("value", [42, None, 1.5, ["a.tif"]])
 def test_unsupported_types_are_a_type_error(value: Any) -> None:
-    with pytest.raises(TypeError, match="hazard must be a pandas DataFrame"):
+    with pytest.raises(TypeError, match="footprint must be a pandas DataFrame"):
         _pick_kind(value)
 
 

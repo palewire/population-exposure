@@ -1,6 +1,6 @@
-"""Add population to vector hazards.
+"""Add population to vector footprints.
 
-A vector hazard is a set of shapes (polygons) drawn on a map, such as a flood
+A vector footprint is a set of shapes (polygons) drawn on a map, such as a flood
 zone or a wildfire boundary.
 """
 
@@ -83,7 +83,7 @@ _HALF_SURFACE_TOLERANCE = 1e-12
 
 
 def assign_vector_population(
-    hazard: gpd.GeoDataFrame | Path,
+    footprint: gpd.GeoDataFrame | Path,
     population: PopulationSource,
     *,
     population_column: str,
@@ -120,7 +120,7 @@ def assign_vector_population(
     when a feature has no population values at all.
 
     Args:
-        hazard: A GeoDataFrame of polygons, or a path to a vector file.
+        footprint: A GeoDataFrame of polygons, or a path to a vector file.
         population: A population-count raster path, an open Rasterio reader, or
             a catalog choice.
         population_column: Name of the population column to add.
@@ -133,7 +133,7 @@ def assign_vector_population(
             GeometryCollection and drop its lines and points. The returned
             geometry is not changed. The index labels of rows that lost parts
             are listed in ``attrs``.
-        allow_reprojection: True to automatically convert the hazard shapes to
+        allow_reprojection: True to automatically convert the footprint shapes to
             the population coordinate system.
         allow_partial_coverage: True to allow features that reach outside the
             population raster, and to report the approximate share of each feature's
@@ -144,19 +144,19 @@ def assign_vector_population(
             a feature that has no population values under it.
 
     Returns:
-        geopandas.GeoDataFrame: The hazard features with the population column added,
+        geopandas.GeoDataFrame: The footprint features with the population column added,
         plus the two data support columns, plus the two coverage columns when
         partial coverage is allowed.
 
     Raises:
-        ValueError: If the hazard shapes or the column names cannot be used.
+        ValueError: If the footprint shapes or the column names cannot be used.
 
     Examples:
         >>> import geopandas as gpd
         >>> from shapely.geometry import box
-        >>> hazard = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:3857")
+        >>> footprint = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:3857")
         >>> assign_vector_population(  # doctest: +SKIP
-        ...     hazard,
+        ...     footprint,
         ...     "population.tif",
         ...     population_column="population",
         ...     antimeridian="error",
@@ -167,7 +167,7 @@ def assign_vector_population(
         ...     allow_missing_population_data=False,
         ... )
     """
-    source = _load_vector(hazard)
+    source = _load_vector(footprint)
     checked = source
     dropped_rows: list[object] = []
     merge_rows: list[int] = []
@@ -207,7 +207,7 @@ def assign_vector_population(
         reprojecting = require_matching_crs(
             source.crs,
             population_reader.crs,
-            hazard_kind="vector",
+            footprint_kind="vector",
             allow_reprojection=allow_reprojection,
         )
         geometries = _geometries_on_population_grid(
@@ -220,7 +220,7 @@ def assign_vector_population(
         if (antimeridian == "split" or reprojecting) and not shapely.is_valid(
             np.asarray(geometries, dtype=object)
         ).all():
-            raise ValueError("The hazard vector contains invalid geometry.")
+            raise ValueError("The footprint vector contains invalid geometry.")
         if not allow_overlaps:
             _reject_overlaps(geometries)
         population_total = check.total(population_reader, resolved_population, seen)
@@ -305,11 +305,11 @@ def assign_vector_population(
     return result
 
 
-def _load_vector(hazard: gpd.GeoDataFrame | Path) -> gpd.GeoDataFrame:
+def _load_vector(footprint: gpd.GeoDataFrame | Path) -> gpd.GeoDataFrame:
     """Read a vector file, or make a copy of a table passed in by the caller.
 
     Args:
-        hazard: A GeoDataFrame to copy, or a path to a vector file.
+        footprint: A GeoDataFrame to copy, or a path to a vector file.
 
     Returns:
         geopandas.GeoDataFrame: A copy of the table, or the features read from
@@ -325,16 +325,18 @@ def _load_vector(hazard: gpd.GeoDataFrame | Path) -> gpd.GeoDataFrame:
         >>> _load_vector(frame).equals(frame)
         True
     """
-    if isinstance(hazard, gpd.GeoDataFrame):
-        return cast("gpd.GeoDataFrame", hazard.copy(deep=True))
+    if isinstance(footprint, gpd.GeoDataFrame):
+        return cast("gpd.GeoDataFrame", footprint.copy(deep=True))
     try:
-        return cast("gpd.GeoDataFrame", gpd.read_file(hazard, engine="pyogrio"))
+        return cast("gpd.GeoDataFrame", gpd.read_file(footprint, engine="pyogrio"))
     except DataSourceError as error:
-        raise ValueError(f"The hazard vector could not be read: {hazard}.") from error
+        raise ValueError(
+            f"The footprint vector could not be read: {footprint}."
+        ) from error
 
 
 def _with_polygon_parts_only(
-    hazard: gpd.GeoDataFrame,
+    footprint: gpd.GeoDataFrame,
     *,
     merge: bool = True,
 ) -> tuple[gpd.GeoDataFrame, list[object]]:
@@ -345,7 +347,7 @@ def _with_polygon_parts_only(
     geometry, are left as they are for the usual checks.
 
     Args:
-        hazard: The loaded hazard features. This table is not changed.
+        footprint: The loaded footprint features. This table is not changed.
         merge: True to merge the polygon parts of each collection into one
             clean shape. False to only group them, so they can be split at the
             antimeridian one by one and merged afterwards.
@@ -361,26 +363,26 @@ def _with_polygon_parts_only(
     Examples:
         >>> import geopandas as gpd
         >>> from shapely.geometry import GeometryCollection, LineString, box
-        >>> hazard = gpd.GeoDataFrame(
+        >>> footprint = gpd.GeoDataFrame(
         ...     geometry=[
         ...         GeometryCollection([box(0, 0, 1, 1), LineString([(0, 0), (1, 1)])])
         ...     ],
         ...     crs="EPSG:3857",
         ... )
-        >>> cleaned, dropped = _with_polygon_parts_only(hazard)
+        >>> cleaned, dropped = _with_polygon_parts_only(footprint)
         >>> cleaned.geometry.iloc[0].geom_type, dropped
         ('Polygon', [0])
     """
-    geometries = list(hazard.geometry.to_numpy())
+    geometries = list(footprint.geometry.to_numpy())
     dropped: list[object] = []
     for position, geometry in enumerate(geometries):
         if not isinstance(geometry, shapely.GeometryCollection):
             continue
         polygons, other_parts = _flat_polygons(geometry)
-        label = hazard.index[position]
+        label = footprint.index[position]
         if not polygons:
             raise ValueError(
-                f"The hazard vector has a GeometryCollection at row {label!r} "
+                f"The footprint vector has a GeometryCollection at row {label!r} "
                 "with no polygon parts, so there is nothing to count."
             )
         if other_parts:
@@ -391,9 +393,9 @@ def _with_polygon_parts_only(
             geometries[position] = polygons[0]
         else:
             geometries[position] = shapely.MultiPolygon(polygons)
-    cleaned = cast("gpd.GeoDataFrame", hazard.copy())
-    cleaned[hazard.geometry.name] = gpd.GeoSeries(
-        geometries, index=hazard.index, crs=hazard.crs
+    cleaned = cast("gpd.GeoDataFrame", footprint.copy())
+    cleaned[footprint.geometry.name] = gpd.GeoSeries(
+        geometries, index=footprint.index, crs=footprint.crs
     )
     return cleaned, dropped
 
@@ -481,16 +483,16 @@ def _flat_polygons(geometry: BaseGeometry) -> tuple[list[shapely.Polygon], int]:
 
 
 def _validate_vector(
-    hazard: gpd.GeoDataFrame,
+    footprint: gpd.GeoDataFrame,
     *,
     population_column: str,
     antimeridian: AntimeridianMode,
     allow_partial_coverage: bool,
 ) -> None:
-    """Check the hazard shapes, and check that the new column names are free.
+    """Check the footprint shapes, and check that the new column names are free.
 
     Args:
-        hazard: The loaded hazard features.
+        footprint: The loaded footprint features.
         population_column: Name of the population column to add.
         antimeridian: How to handle boundaries that cross the antimeridian.
         allow_partial_coverage: True when coverage columns will be added
@@ -506,9 +508,9 @@ def _validate_vector(
     Examples:
         >>> import geopandas as gpd
         >>> from shapely.geometry import box
-        >>> hazard = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:3857")
+        >>> footprint = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:3857")
         >>> _validate_vector(
-        ...     hazard,
+        ...     footprint,
         ...     population_column="population",
         ...     antimeridian="error",
         ...     allow_partial_coverage=False,
@@ -521,34 +523,34 @@ def _validate_vector(
             "column is added automatically. These columns are added: "
             f"{', '.join(repr(name) for name in reserved)}."
         )
-    if population_column in hazard.columns:
+    if population_column in footprint.columns:
         raise ValueError(
-            f"hazard already has a column named {population_column!r}. "
+            f"footprint already has a column named {population_column!r}. "
             "Choose a different population_column."
         )
-    taken = [name for name in reserved if name in hazard.columns]
+    taken = [name for name in reserved if name in footprint.columns]
     if taken:
         names = ", ".join(repr(name) for name in taken)
         raise ValueError(
-            f"hazard already has a column named {names}. Rename it before "
+            f"footprint already has a column named {names}. Rename it before "
             "assigning population, which adds these columns: "
             f"{', '.join(repr(name) for name in reserved)}."
         )
-    if hazard.crs is None:
-        raise ValueError("The hazard vector must define a CRS (coordinate system).")
-    if hazard.empty:
-        raise ValueError("The hazard vector must have at least one polygon feature.")
-    if hazard.geometry.isna().any():
-        raise ValueError("The hazard vector has rows with no geometry.")
-    if hazard.geometry.is_empty.any():
-        raise ValueError("The hazard vector has empty geometry.")
-    if antimeridian == "error" and not hazard.geometry.is_valid.all():
-        raise ValueError("The hazard vector contains invalid geometry.")
-    non_polygon = ~hazard.geom_type.isin(_POLYGON_TYPES)
+    if footprint.crs is None:
+        raise ValueError("The footprint vector must define a CRS (coordinate system).")
+    if footprint.empty:
+        raise ValueError("The footprint vector must have at least one polygon feature.")
+    if footprint.geometry.isna().any():
+        raise ValueError("The footprint vector has rows with no geometry.")
+    if footprint.geometry.is_empty.any():
+        raise ValueError("The footprint vector has empty geometry.")
+    if antimeridian == "error" and not footprint.geometry.is_valid.all():
+        raise ValueError("The footprint vector contains invalid geometry.")
+    non_polygon = ~footprint.geom_type.isin(_POLYGON_TYPES)
     if non_polygon.any():
-        found = ", ".join(sorted(hazard.loc[non_polygon].geom_type.unique()))
+        found = ", ".join(sorted(footprint.loc[non_polygon].geom_type.unique()))
         raise ValueError(
-            "The hazard vector must contain only Polygon or MultiPolygon geometry. "
+            "The footprint vector must contain only Polygon or MultiPolygon geometry. "
             f"Found {found}."
             + (
                 " To keep only the polygon parts of a GeometryCollection, "
@@ -560,17 +562,17 @@ def _validate_vector(
 
 
 def _geometries_on_population_grid(
-    hazard: gpd.GeoDataFrame,
+    footprint: gpd.GeoDataFrame,
     population: DatasetReader,
     *,
     reprojecting: bool,
     antimeridian: AntimeridianMode,
     merge_rows: list[int] | None = None,
 ) -> list[BaseGeometry]:
-    """Return the hazard shapes in the coordinate system of the population raster.
+    """Return the footprint shapes in the coordinate system of the population raster.
 
     Args:
-        hazard: The hazard features, after checking.
+        footprint: The footprint features, after checking.
         population: The open population raster.
         reprojecting: True when the coordinate systems differ and the caller
             allowed automatic conversion.
@@ -580,35 +582,35 @@ def _geometries_on_population_grid(
             shape after any splitting at the antimeridian. None for no rows.
 
     Returns:
-        list[shapely.geometry.base.BaseGeometry]: One shape for each hazard
-        feature, in the same order as the hazard rows.
+        list[shapely.geometry.base.BaseGeometry]: One shape for each footprint
+        feature, in the same order as the footprint rows.
 
     Examples:
         >>> import geopandas as gpd
         >>> import rasterio
         >>> from shapely.geometry import box
-        >>> hazard = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:3857")
+        >>> footprint = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:3857")
         >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
         ...     _geometries_on_population_grid(
-        ...         hazard, raster, reprojecting=False, antimeridian="error"
+        ...         footprint, raster, reprojecting=False, antimeridian="error"
         ...     )
     """
-    geometries = list(hazard.geometry.to_numpy())
+    geometries = list(footprint.geometry.to_numpy())
     if antimeridian == "error":
-        reject_wrapped_geometries(geometries, hazard_crs=hazard.crs)
+        reject_wrapped_geometries(geometries, footprint_crs=footprint.crs)
     else:
-        hazard_crs = as_crs(hazard.crs, parameter="hazard")
+        footprint_crs = as_crs(footprint.crs, parameter="footprint")
         population_crs = as_crs(population.crs, parameter="population")
         target_bounds = (
             (population.bounds.left, population.bounds.right)
-            if hazard_crs == population_crs and population_crs.is_geographic
+            if footprint_crs == population_crs and population_crs.is_geographic
             else None
         )
         merging = set(merge_rows or [])
         if not merging:
             geometries = split_wrapped_geometries(
                 geometries,
-                hazard_crs=hazard_crs,
+                footprint_crs=footprint_crs,
                 target_longitude_bounds=target_bounds,
             )
         else:
@@ -627,10 +629,10 @@ def _geometries_on_population_grid(
                 owners.extend([position] * len(parts))
             split = split_wrapped_geometries(
                 flat,
-                hazard_crs=hazard_crs,
+                footprint_crs=footprint_crs,
                 target_longitude_bounds=target_bounds,
             )
-            grouped: list[list[BaseGeometry]] = [[] for _ in range(len(hazard))]
+            grouped: list[list[BaseGeometry]] = [[] for _ in range(len(footprint))]
             for owner, piece in zip(owners, split, strict=True):
                 grouped[owner].append(piece)
             geometries = [
@@ -641,7 +643,7 @@ def _geometries_on_population_grid(
         return cast("list[BaseGeometry]", geometries)
     return transform_geometries(
         geometries,
-        source_crs=hazard.crs,
+        source_crs=footprint.crs,
         target_crs=population.crs,
         tolerance=boundary_tolerance(population),
     )
@@ -658,13 +660,13 @@ def _coverage_fractions(
     actually supply. It is not a share of real surface area on the Earth.
 
     Args:
-        geometries: Hazard shapes already in the population coordinate
+        geometries: Footprint shapes already in the population coordinate
             system.
         population: The open population raster.
 
     Returns:
         numpy.ndarray: One share between 0 and 1 for each feature, in the
-        same order as the hazard rows.
+        same order as the footprint rows.
 
     Examples:
         >>> import rasterio
@@ -717,7 +719,7 @@ def _surface_coverage_fractions(
     extra points are needed to cut long edges into short pieces.
 
     Args:
-        geometries: Hazard shapes in the coordinate system of the
+        geometries: Footprint shapes in the coordinate system of the
             population raster.
         population: The open population raster.
         population_crs: The coordinate system of the population raster.
@@ -939,7 +941,7 @@ def _densify_geographic_geometry(geometry: BaseGeometry) -> BaseGeometry:
             "Population coverage cannot be measured, because cutting the long "
             f"edges into short pieces would add {added_vertices:,} points. "
             f"The most allowed is {_MAX_ADDED_GEODESIC_VERTICES:,}. Simplify "
-            "unusually long edges, or split the hazard into smaller polygons."
+            "unusually long edges, or split the footprint into smaller polygons."
         )
     densified = shapely.segmentize(geometry, _MAX_GEODESIC_SEGMENT_DEGREES)
     if not isinstance(densified, (shapely.Polygon, shapely.MultiPolygon)):
@@ -1042,9 +1044,9 @@ def _require_coverage(
 
     Args:
         coverage: Each feature's share of area inside the raster.
-        index: The hazard index, used to name the affected features.
+        index: The footprint index, used to name the affected features.
         population: The open population raster.
-        geometries: Hazard shapes in the population coordinate system.
+        geometries: Footprint shapes in the population coordinate system.
         allow_partial_coverage: True when the caller accepts partial results.
 
     Returns:
@@ -1076,12 +1078,12 @@ def _require_coverage(
         noun = "feature" if count == 1 else "features"
         verb = "falls" if count == 1 else "fall"
         raise PartialCoverageError(
-            f"{count} hazard {noun} {verb} entirely outside the population "
+            f"{count} footprint {noun} {verb} entirely outside the population "
             f"raster: {_describe_rows(index, outside, coverage)}. "
             f"{_wrapping_note(population, geometries, outside)}"
-            "Use a population raster that covers the hazard, fix the "
+            "Use a population raster that covers the footprint, fix the "
             "geometry, or allow partial coverage with "
-            "pe.assign_population(hazard, population, "
+            "pe.assign_population(footprint, population, "
             "allow_partial_coverage=True). That returns NaN population and "
             "zero coverage for those features."
         )
@@ -1103,13 +1105,13 @@ def _require_coverage(
         else ""
     )
     raise PartialCoverageError(
-        f"{count} hazard {noun} {verb} outside the population raster: "
+        f"{count} footprint {noun} {verb} outside the population raster: "
         f"{_describe_rows(index, partial, coverage)}. By default, coverage "
         "must be complete, because otherwise the population returned would "
         "leave out everyone in the part of the feature that the raster does "
         f"not reach. {overhang}{_wrapping_note(population, geometries, partial)}"
         "Clip or fix the geometry so it fits inside the raster, or allow "
-        "partial coverage with pe.assign_population(hazard, population, "
+        "partial coverage with pe.assign_population(footprint, population, "
         "allow_partial_coverage=True). That returns the partial total plus "
         f"the {COVERAGE_FRACTION_COLUMN!r} and {COVERAGE_COMPLETE_COLUMN!r} "
         "columns."
@@ -1123,10 +1125,10 @@ def _describe_rows(
     *,
     measure: str = "covered",
 ) -> str:
-    """Name the affected hazard rows and how much of each was covered.
+    """Name the affected footprint rows and how much of each was covered.
 
     Args:
-        index: The hazard index.
+        index: The footprint index.
         selected: A True or False mask of the affected rows.
         coverage: Each feature's share of area inside the raster.
         measure: The word used to describe the share, such as
@@ -1167,7 +1169,7 @@ def _wrapping_note(
 
     Args:
         population: The open population raster.
-        geometries: Hazard shapes in the population coordinate system.
+        geometries: Footprint shapes in the population coordinate system.
         selected: A True or False mask of the affected rows.
 
     Returns:
@@ -1204,7 +1206,7 @@ def _reject_overlaps(geometries: list[BaseGeometry]) -> None:
     """Reject any two features that overlap and share some area.
 
     Args:
-        geometries: Hazard shapes to check for overlaps.
+        geometries: Footprint shapes to check for overlaps.
 
     Raises:
         ValueError: If any two features overlap.
@@ -1215,7 +1217,7 @@ def _reject_overlaps(geometries: list[BaseGeometry]) -> None:
         >>> _reject_overlaps([box(0, 0, 2, 2), box(1, 1, 3, 3)])
         Traceback (most recent call last):
         ...
-        ValueError: hazard vector contains overlapping polygons at row positions 0 and 1; pass allow_overlaps=True to calculate independent, non-additive feature totals.
+        ValueError: footprint vector contains overlapping polygons at row positions 0 and 1; pass allow_overlaps=True to calculate independent, non-additive feature totals.
     """
     values = np.asarray(geometries, dtype=object)
     pairs = shapely.STRtree(values).query(values, predicate="intersects")
@@ -1225,7 +1227,7 @@ def _reject_overlaps(geometries: list[BaseGeometry]) -> None:
         intersection = shapely.intersection(values[left], values[right])
         if shapely.area(intersection) > 0:
             raise ValueError(
-                "hazard vector contains overlapping polygons at row positions "
+                "footprint vector contains overlapping polygons at row positions "
                 f"{left} and {right}; pass allow_overlaps=True to calculate "
                 "independent, non-additive feature totals."
             )
@@ -1245,9 +1247,9 @@ def _ordered_totals(
     cannot stand in for a count of zero people.
 
     Args:
-        summary: The exactextract output, with one row for each hazard
+        summary: The exactextract output, with one row for each footprint
             feature.
-        expected_rows: The number of hazard features asked for.
+        expected_rows: The number of footprint features asked for.
         spatial_coverage: The share of each feature inside the raster, already
             checked. A feature entirely outside the raster has a share of zero
             and gets ``NaN``.
@@ -1329,13 +1331,13 @@ def _data_fractions(
     Args:
         valid_cells: The count of cells with values for each feature, from exactextract,
             measured in whole and partial cells.
-        geometries: Hazard shapes already in the population coordinate
+        geometries: Footprint shapes already in the population coordinate
             system.
         population: The open population raster.
 
     Returns:
         numpy.ndarray: One share between 0 and 1 for each feature, in the
-        same order as the hazard rows. It is exactly 1 when every part of the
+        same order as the footprint rows. It is exactly 1 when every part of the
         feature has values.
 
     Examples:
@@ -1378,7 +1380,7 @@ def _require_population_data(
     Args:
         data: The share of each feature's area that has real population
             values.
-        index: The hazard index, used to name the affected features.
+        index: The footprint index, used to name the affected features.
         allow_missing_population_data: True when the caller accepts ``NaN`` for features that
             have no population values.
         outside: True for each feature entirely outside the raster. These
@@ -1411,14 +1413,14 @@ def _require_population_data(
     noun = "feature" if count == 1 else "features"
     verb = "has" if count == 1 else "have"
     raise MissingPopulationDataError(
-        f"{count} hazard {noun} {verb} no population values anywhere the raster "
+        f"{count} footprint {noun} {verb} no population values anywhere the raster "
         f"covers {'it' if count == 1 else 'them'}: "
         f"{_describe_rows(index, missing, data, measure='has population data for')}. "
         "Every cell the raster has there is no-data. No-data means the "
         "population source has nothing to say about that place. It is not "
         "proof that nobody lives there, so it is not reported as zero. Use a "
         "population raster that has values there, or allow missing data with "
-        "pe.assign_population(hazard, population, "
+        "pe.assign_population(footprint, population, "
         "allow_missing_population_data=True). That returns NaN for those "
         f"features, along with the {DATA_FRACTION_COLUMN!r} and "
         f"{DATA_COMPLETE_COLUMN!r} columns."

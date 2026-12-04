@@ -19,7 +19,7 @@ from population_exposure import (
     assign_population,
     raster,
 )
-from tests.test_validation_cache import hazard, write_population
+from tests.test_validation_cache import footprint, write_population
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -45,7 +45,7 @@ def test_grid_reads_every_cell_once_for_many_calls(
     path = write_population(tmp_path / "pop.tif")
     with PopulationGrid(path) as grid:
         for _ in range(3):
-            result = assign_population(hazard(), grid)
+            result = assign_population(footprint(), grid)
             assert result["population"].iloc[0] == 10.0
     assert len(scans) == 1
 
@@ -55,8 +55,8 @@ def test_open_reader_is_still_read_in_full_every_call(
 ) -> None:
     path = write_population(tmp_path / "pop.tif")
     with rasterio.open(path) as reader:
-        assign_population(hazard(), reader)
-        assign_population(hazard(), reader)
+        assign_population(footprint(), reader)
+        assign_population(footprint(), reader)
     assert len(scans) == 2
 
 
@@ -79,7 +79,7 @@ def test_grid_results_match_the_plain_path(tmp_path: Path) -> None:
 
 def test_input_table_is_not_changed(tmp_path: Path) -> None:
     path = write_population(tmp_path / "pop.tif")
-    table = hazard()
+    table = footprint()
     with PopulationGrid(path) as grid:
         assign_population(table, grid)
     assert list(table.columns) == ["id", "geometry"]
@@ -96,7 +96,7 @@ def test_closing_the_grid_closes_the_file_and_later_calls_fail(
     assert grid.closed
     assert "closed" in repr(grid)
     with pytest.raises(ValueError, match="population raster reader is closed"):
-        assign_population(hazard(), grid)
+        assign_population(footprint(), grid)
 
 
 def test_with_block_closes_the_grid(tmp_path: Path) -> None:
@@ -142,7 +142,7 @@ def test_open_reader_is_refused(tmp_path: Path) -> None:
         PopulationGrid(cast("str", reader))
 
 
-def test_grid_works_for_raster_hazards(tmp_path: Path) -> None:
+def test_grid_works_for_raster_footprints(tmp_path: Path) -> None:
     population = write_population(tmp_path / "pop.tif")
     plain = assign_population(population, population)
     with PopulationGrid(population) as grid:

@@ -54,7 +54,7 @@ def test_cross_crs_cells_match_independent_area_oracle(tmp_path: Path) -> None:
     than 300 times smaller than the least error caused by the checked spatial
     swap. Full coverage permits the tighter 1e-6-person aggregate tolerance.
 
-    The destination reaching past the source means the hazard grid does not sit
+    The destination reaching past the source means the footprint grid does not sit
     inside the population raster, so the assignment opts in to partial
     coverage. That opt-in only permits the call; every golden value below is
     unchanged by it.
@@ -182,9 +182,9 @@ def test_cross_crs_cells_match_independent_area_oracle(tmp_path: Path) -> None:
         population.write(source_counts, 1)
         population.update_tags(1, population_semantics="count")
 
-    hazard_path = tmp_path / "hazard.tif"
+    footprint_path = tmp_path / "footprint.tif"
     with rasterio.open(
-        hazard_path,
+        footprint_path,
         "w",
         driver="GTiff",
         height=destination_shape[0],
@@ -194,8 +194,8 @@ def test_cross_crs_cells_match_independent_area_oracle(tmp_path: Path) -> None:
         crs="EPSG:3035",
         transform=destination_transform,
         nodata=255,
-    ) as hazard:
-        hazard.write(
+    ) as footprint:
+        footprint.write(
             np.arange(np.prod(destination_shape), dtype=np.uint8).reshape(
                 destination_shape
             ),
@@ -203,12 +203,12 @@ def test_cross_crs_cells_match_independent_area_oracle(tmp_path: Path) -> None:
         )
 
     result = pe.assign_population(
-        hazard_path,
+        footprint_path,
         population_path,
         allow_reprojection=True,
         # The destination deliberately reaches past the source so it covers
         # every source cell, which is the opposite of the default rule that a
-        # hazard grid sit inside the population raster. The opt-in permits it
+        # footprint grid sit inside the population raster. The opt-in permits it
         # and changes no calculated value.
         allow_partial_coverage=True,
     )

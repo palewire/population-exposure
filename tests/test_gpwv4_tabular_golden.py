@@ -62,13 +62,13 @@ def test_gpwv4_iceland_tabular_cross_resolution_golden() -> None:
     )
     population_path = FIXTURE_DIRECTORY / "population_30_sec.tif"
     coarse_path = FIXTURE_DIRECTORY / "population_1_deg.tif"
-    hazard_path = FIXTURE_DIRECTORY / "hazard_cells.csv"
+    footprint_path = FIXTURE_DIRECTORY / "footprint_cells.csv"
 
     for filename, expected_hash in metadata["fixture_files"].items():
         assert sha256_file(FIXTURE_DIRECTORY / filename) == expected_hash
     assert metadata["purpose"] == (
         "Exact-coordinate tabular population assignment validation; "
-        "not a hazard or exposure result."
+        "not a footprint or exposure result."
     )
     assert (
         metadata["evidence"]["category"] == "same-product cross-resolution consistency"
@@ -80,7 +80,7 @@ def test_gpwv4_iceland_tabular_cross_resolution_golden() -> None:
     assert metadata["source_grid"]["crs"] == "EPSG:4326"
     assert metadata["source_grid"]["dtype"] == "float32"
     assert metadata["source_grid"]["cells_per_coarse_side"] == 120
-    assert "not a hazard or exposure result" in metadata["purpose"]
+    assert "not a footprint or exposure result" in metadata["purpose"]
 
     with rasterio.open(population_path) as fine:
         assert list(fine.shape) == metadata["fixture_grid"]["fine_shape"]
@@ -113,34 +113,36 @@ def test_gpwv4_iceland_tabular_cross_resolution_golden() -> None:
         )
         assert coarse.nodata == metadata["fixture_grid"]["coarse_nodata"]
 
-    hazard = pd.read_csv(hazard_path)
+    footprint = pd.read_csv(footprint_path)
     population = _population_frame(
         population_path,
         metadata["fixture_grid"]["coordinate_decimal_places"],
     )
-    assert len(hazard) == metadata["fixture_grid"]["hazard_rows"] == len(population)
+    assert (
+        len(footprint) == metadata["fixture_grid"]["footprint_rows"] == len(population)
+    )
     with rasterio.open(population_path) as source:
         assert (
             np.ma.getmaskarray(source.read(1, masked=True)).sum()
             == metadata["fixture_grid"]["fine_masked_cells"]
         )
-    assert not hazard.duplicated(list(COORDINATES)).any()
+    assert not footprint.duplicated(list(COORDINATES)).any()
     assert not population.duplicated(list(COORDINATES)).any()
-    assert hazard["parent_1_degree_cell"].nunique() == 4
+    assert footprint["parent_1_degree_cell"].nunique() == 4
 
     expected_values = (
         population.set_index(list(COORDINATES))["population"]
-        .reindex(pd.MultiIndex.from_frame(hazard.loc[:, list(COORDINATES)]))
+        .reindex(pd.MultiIndex.from_frame(footprint.loc[:, list(COORDINATES)]))
         .to_numpy()
     )
     assert np.isfinite(expected_values).all()
     assert not np.isnan(expected_values).any()
     shuffled_population = population.sample(frac=1, random_state=20260831)
-    result = assign_population(hazard, shuffled_population)
+    result = assign_population(footprint, shuffled_population)
 
-    assert result.index.equals(hazard.index)
-    assert result.columns.tolist() == [*hazard.columns, "population"]
-    pd.testing.assert_frame_equal(result.drop(columns="population"), hazard)
+    assert result.index.equals(footprint.index)
+    assert result.columns.tolist() == [*footprint.columns, "population"]
+    pd.testing.assert_frame_equal(result.drop(columns="population"), footprint)
     np.testing.assert_array_equal(result["population"].to_numpy(), expected_values)
 
     with rasterio.open(coarse_path) as coarse:

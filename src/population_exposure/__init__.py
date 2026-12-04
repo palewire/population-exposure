@@ -1,4 +1,4 @@
-"""Assign population values to hazard rows, features, and raster cells."""
+"""Assign population values to footprint rows, features, and raster cells."""
 
 from population_exposure import populations
 from population_exposure._errors import (

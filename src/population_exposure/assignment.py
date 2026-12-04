@@ -1,6 +1,6 @@
-"""Add population to table, vector and raster hazards.
+"""Add population to table, vector and raster footprints.
 
-The main function here looks at the type of hazard and sends it to the right code.
+The main function here looks at the type of footprint and sends it to the right code.
 
 The function is declared several times, once per kind of input, so that editors
 and type checkers know which result you will get. See the
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 @overload
 def assign_population(
-    hazard: gpd.GeoDataFrame,
+    footprint: gpd.GeoDataFrame,
     population: PopulationSource,
     *,
     cell_columns: str | Sequence[str] = ("longitude", "latitude"),
@@ -39,12 +39,12 @@ def assign_population(
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
-    hazard_band: int | None = None,
+    footprint_band: int | None = None,
     conservation_tolerance: float | None = None,
 ) -> gpd.GeoDataFrame:
     # Add population to a GeoDataFrame of map shapes.
     #
-    # This signature covers a GeoDataFrame hazard with a population raster. It
+    # This signature covers a GeoDataFrame footprint with a population raster. It
     # returns a GeoDataFrame. It is listed on its own so that editors and type
     # checkers know that this kind of input gives this kind of result.
     ...
@@ -52,7 +52,7 @@ def assign_population(
 
 @overload
 def assign_population(
-    hazard: pd.DataFrame,
+    footprint: pd.DataFrame,
     population: pd.DataFrame,
     *,
     cell_columns: str | Sequence[str] = ("longitude", "latitude"),
@@ -63,12 +63,12 @@ def assign_population(
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
-    hazard_band: int | None = None,
+    footprint_band: int | None = None,
     conservation_tolerance: float | None = None,
 ) -> pd.DataFrame:
     # Add population to a plain table.
     #
-    # This signature covers a pandas table hazard with a pandas population
+    # This signature covers a pandas table footprint with a pandas population
     # table. It returns a pandas table. It is listed on its own so that editors
     # and type checkers know that this kind of input gives this kind of result.
     ...
@@ -76,7 +76,7 @@ def assign_population(
 
 @overload
 def assign_population(
-    hazard: DatasetReader,
+    footprint: DatasetReader,
     population: PopulationSource,
     *,
     cell_columns: str | Sequence[str] = ("longitude", "latitude"),
@@ -87,12 +87,12 @@ def assign_population(
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
-    hazard_band: int | None = None,
+    footprint_band: int | None = None,
     conservation_tolerance: float | None = None,
 ) -> RasterAssignment:
     # Add population to an open raster reader.
     #
-    # This signature covers an open Rasterio reader hazard with a population
+    # This signature covers an open Rasterio reader footprint with a population
     # raster. It returns a ``RasterAssignment``. It is listed on its own so that
     # editors and type checkers know that this kind of input gives this kind of
     # result.
@@ -101,7 +101,7 @@ def assign_population(
 
 @overload
 def assign_population(
-    hazard: str | PathLike[str],
+    footprint: str | PathLike[str],
     population: PopulationSource,
     *,
     cell_columns: str | Sequence[str] = ("longitude", "latitude"),
@@ -112,7 +112,7 @@ def assign_population(
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
-    hazard_band: int | None = None,
+    footprint_band: int | None = None,
     conservation_tolerance: float | None = None,
 ) -> gpd.GeoDataFrame | RasterAssignment:
     # Add population to a file path.
@@ -126,7 +126,7 @@ def assign_population(
 
 
 def assign_population(
-    hazard: pd.DataFrame | gpd.GeoDataFrame | str | PathLike[str] | DatasetReader,
+    footprint: pd.DataFrame | gpd.GeoDataFrame | str | PathLike[str] | DatasetReader,
     population: pd.DataFrame | PopulationSource,
     *,
     cell_columns: str | Sequence[str] = ("longitude", "latitude"),
@@ -137,41 +137,44 @@ def assign_population(
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
-    hazard_band: int | None = None,
+    footprint_band: int | None = None,
     conservation_tolerance: float | None = None,
 ) -> pd.DataFrame | gpd.GeoDataFrame | RasterAssignment:
-    """Add an estimated population to each hazard and return the result.
+    """Add an estimated population to each footprint and return the result.
 
-    The estimate comes from one population source and one reference year.
+    The footprint is the area you want a population count for, such as a
+    storm's path, an alert zone or a county. It can be a table of rows, a set of
+    map shapes or a raster of cells. The estimate comes from one population
+    source and one reference year.
 
-    Vector files, vector tables and raster files are all "spatial" hazards.
+    Vector files, vector tables and raster files are all "spatial" footprints.
     A raster is a grid of cells, each holding one number. A coordinate
     reference system (CRS) is the map system that gives coordinates their
-    meaning. Spatial hazards and population data must use the same CRS, and a
-    spatial hazard must sit entirely inside the population raster. Table
-    hazards match on exact key values and have no CRS. You can relax each
+    meaning. Spatial footprints and population data must use the same CRS, and a
+    spatial footprint must sit entirely inside the population raster. Table
+    footprints match on exact key values and have no CRS. You can relax each
     spatial rule by turning on its ``allow_`` option.
 
     The result is an estimate. It is not a count of people actually seen, an
     exact count of households, or a count of who was there when the event
-    happened. The method depends on the hazard type:
+    happened. The method depends on the footprint type:
 
-    * Vector hazards add up the share of each population cell that the hazard
+    * Vector footprints add up the share of each population cell that the footprint
       covers.
-    * Raster hazards add up the population of all the source cells that fall
+    * Raster footprints add up the population of all the source cells that fall
       inside each output cell, weighted by how much of each source cell the
       output cell covers.
-    * Table hazards look up each row by its exact key values.
+    * Table footprints look up each row by its exact key values.
 
     A finer output grid does not add any detail about where people live.
 
-    For spatial hazards, the result reports two separate facts. Coverage
-    tells you how much of the hazard sits inside the outer edge of the
+    For spatial footprints, the result reports two separate facts. Coverage
+    tells you how much of the footprint sits inside the outer edge of the
     population raster. By default, coverage must be complete. Data support
-    tells you how much of the hazard sits on cells that have real population
+    tells you how much of the footprint sits on cells that have real population
     values rather than no-data. A no-data cell means the source has nothing
     to say about that place. Partial data support is allowed and reported,
-    because coastlines always have some. An error is raised only when a hazard
+    because coastlines always have some. An error is raised only when a footprint
     has no population values at all, and you can allow that too.
 
     .. rubric:: Why this function has several signatures
@@ -184,7 +187,7 @@ def assign_population(
     .. list-table::
        :header-rows: 1
 
-       * - What you pass as the hazard
+       * - What you pass as the footprint
          - What you get back
        * - A GeoDataFrame (map shapes)
          - A GeoDataFrame
@@ -202,17 +205,17 @@ def assign_population(
     files are read as rasters.
 
     Args:
-        hazard: A pandas table, a GeoDataFrame, a path to a vector file, a
+        footprint: A pandas table, a GeoDataFrame, a path to a vector file, a
             path to a GeoTIFF, or an open Rasterio reader.
-        population: For a table hazard, a pandas table. For a vector or
-            raster hazard, a path to a population-count GeoTIFF, an open
+        population: For a table footprint, a pandas table. For a vector or
+            raster footprint, a path to a population-count GeoTIFF, an open
             Rasterio reader, a ``PopulationGrid`` (opened and checked once,
             for many calls), or a catalog choice such as
             ``"worldpop-global-1km:2020"``.
         cell_columns: One key column, or a list of key columns, used only for
-            table hazards.
+            table footprints.
         population_column: Name of the population column to add.
-        antimeridian: For vector hazards in longitude and latitude, the
+        antimeridian: For vector footprints in longitude and latitude, the
             antimeridian is the line where longitude jumps between 180 and
             -180. ``"error"`` is the safe default and rejects shapes that
             cross it without being split. ``"split"`` treats such an edge as
@@ -220,7 +223,7 @@ def assign_population(
             for the calculation only. The geometry you get back is not
             changed.
         allow_overlaps: True to allow vector polygons that overlap each other.
-            It applies only to vector hazards.
+            It applies only to vector footprints.
         keep_polygon_parts: True to accept a vector shape that is a
             GeometryCollection (a mix of shape types) by keeping only its
             polygon parts for the calculation. Lines and points in the
@@ -230,61 +233,61 @@ def assign_population(
             ``"rows_with_dropped_parts"`` in the ``population_assignment``
             entry of ``attrs``. The list appears only when the option is on.
             The default, False, rejects collections. It applies only to
-            vector hazards.
+            vector footprints.
         allow_reprojection: True to convert vector shapes into the CRS of the
-            population raster. For raster hazards, True converts the
-            population raster into the CRS and grid of the hazard. It applies
-            only to vector and raster hazards.
-        allow_partial_coverage: True to allow a hazard that reaches outside
+            population raster. For raster footprints, True converts the
+            population raster into the CRS and grid of the footprint. It applies
+            only to vector and raster footprints.
+        allow_partial_coverage: True to allow a footprint that reaches outside
             the population raster, and to report how much of it was covered.
             This share is not the share of the population that was counted,
             so do not use it to scale up a partial total. For vector
             features, it is an approximate share of the physical surface
-            area. For raster hazards, it is the share of the footprint area
-            on the population grid. It applies to vector and raster hazards.
-        allow_missing_population_data: True to allow a hazard that has no
+            area. For raster footprints, it is the share of the footprint area
+            on the population grid. It applies to vector and raster footprints.
+        allow_missing_population_data: True to allow a footprint that has no
             population values anywhere under it. Vector features then get
             ``NaN`` instead of a number, because no-data does not mean zero
             people. Partly missing data needs no option. It is always allowed
-            and always reported. It applies to vector and raster hazards.
-        hazard_band: The band number to use, starting at 1, for a hazard
+            and always reported. It applies to vector and raster footprints.
+        footprint_band: The band number to use, starting at 1, for a footprint
             raster with more than one band.
         conservation_tolerance: How far apart two totals may be, as a share
-            of the total. The two totals are the population under the hazard
-            footprint, and the population after it is lined up with the
-            hazard grid. This only checks the math of moving population onto
+            of the total. The two totals are the population under the footprint,
+            and the population after it is lined up with the
+            footprint grid. This only checks the math of moving population onto
             a new grid. It does not measure how complete or how uncertain the
-            data is. It applies only to raster hazards. The default is
+            data is. It applies only to raster footprints. The default is
             ``1e-6``, or ``1e-3`` when reprojection is used.
 
     Returns:
         pandas.DataFrame | geopandas.GeoDataFrame | RasterAssignment: The
-        hazard with the estimated population added, in the same type as the
-        hazard you passed in.
+        footprint with the estimated population added, in the same type as the
+        footprint you passed in.
 
     Note:
-        A ``TypeError`` is raised if the hazard and population types do not go
+        A ``TypeError`` is raised if the footprint and population types do not go
         together, if a true-or-false option is not a boolean, or if
-        ``hazard_band`` is not a whole number. A ``ValueError`` is raised if
+        ``footprint_band`` is not a whole number. A ``ValueError`` is raised if
         ``population_column``, ``antimeridian`` or ``conservation_tolerance``
         has a value that cannot be used, if an option does not apply to this
-        type of hazard, or if an input cannot be used.
+        type of footprint, or if an input cannot be used.
         The spatial code this function calls can raise three more errors.
         ``population_exposure.CrsMismatchError`` is raised if the CRS values
         differ and reprojection was not allowed.
         ``population_exposure.MissingPopulationDataError`` is raised if the
-        population raster has no values where the hazard sits and missing
+        population raster has no values where the footprint sits and missing
         data was not allowed. ``population_exposure.PartialCoverageError`` is
-        raised if the hazard reaches outside the population raster and
+        raised if the footprint reaches outside the population raster and
         partial coverage was not allowed.
 
     Examples:
         >>> import pandas as pd
         >>> import population_exposure as pe
-        >>> hazard = pd.DataFrame({"cell": ["A"]})
+        >>> footprint = pd.DataFrame({"cell": ["A"]})
         >>> population = pd.DataFrame({"cell": ["A"], "population": [10.0]})
         >>> # Illustrative values: no external source or reference year.
-        >>> pe.assign_population(hazard, population, cell_columns="cell")
+        >>> pe.assign_population(footprint, population, cell_columns="cell")
           cell  population
         0    A        10.0
     """
@@ -297,7 +300,7 @@ def assign_population(
         allow_reprojection=allow_reprojection,
         allow_partial_coverage=allow_partial_coverage,
         allow_missing_population_data=allow_missing_population_data,
-        hazard_band=hazard_band,
+        footprint_band=footprint_band,
         conservation_tolerance=conservation_tolerance,
     )
-    return _pick_kind(hazard).run(population, options)
+    return _pick_kind(footprint).run(population, options)

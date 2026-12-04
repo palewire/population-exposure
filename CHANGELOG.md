@@ -24,8 +24,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   degrees can take the sliver from the other end of the raster. Cells with no
   data are `NaN` unless you ask for a fill value. The raster is read a few rows
   of cells at a time, and the function raises an error if any people are lost
-  or added.
-- Add the `keep_polygon_parts` option for map-shape hazards. Some boundary
+  or added. It refuses a raster that is tilted (rotated or sheared), a raster
+  whose units are not degrees, and a raster whose band has a scale or offset,
+  because the totals would not mean what they seem to. Each cell's share of
+  the raster is worked out in degrees on the flat map, not on the ground.
+- Add the `keep_polygon_parts` option for map-shape footprints. Some boundary
   files hold GeometryCollections, which mix polygons with lines or points.
   With the option on, only the polygon parts are counted and the lines and
   points are dropped. The default is still to refuse them, and the error now
@@ -35,42 +38,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- With `allow_partial_coverage=True`, a map shape or hazard raster that sits
+- Rename the input from "hazard" to "footprint" everywhere. The first argument
+  of `assign_population` is now `footprint` (it was `hazard`), and the band
+  option is now `footprint_band` (it was `hazard_band`). The error and warning
+  messages, the docs and the examples use the new word too. The old names are
+  gone and there is no alias, so change `assign_population(hazard=...)` to
+  `assign_population(footprint=...)` and `hazard_band=` to `footprint_band=`.
+  The result keeps the same columns and `attrs` keys.
+- With `allow_partial_coverage=True`, a map shape or footprint raster that sits
   entirely outside the population grid no longer stops with an error. A map
-  shape gets `NaN` population, and a hazard raster gets no population values.
+  shape gets `NaN` population, and a footprint raster gets no population values.
   Coverage is reported as `0.0` and not complete, and data support as `0.0` and
   not complete. Other rows in the same batch are worked out as usual. Without
-  the option, such a hazard still raises `PartialCoverageError`, and the message
+  the option, such a footprint still raises `PartialCoverageError`, and the message
   now mentions the option.
 - The docs now say that `allow_missing_population_data=True` already returns
   `NaN` only for the rows that have no values, and show how to round population
   to whole people with `.round()`. The library has no rounding option on
   purpose.
-
-### Fixed
-
-- The raster path no longer loses people when the GDAL inside some Rasterio
-  1.4.x builds mishandles one large warp. On a wide hazard
-  grid it dropped part of the last source column of a destination column, for
-  example 0.016% of the world's people on a 0.25 degree grid. Population is now
-  moved onto the hazard grid by warping one small block at a time, so no single
-  warp is large enough to trigger the problem. Results on Rasterio 1.5 are
-  unchanged.
-- A hazard that reaches the very edge of a world population grid is no longer
-  refused. Real files stop a hair short of the world's edge (the LandScan file
-  ends 1.4e-8 degrees short of 180 degrees east and 7e-10 degrees short of 90
-  degrees south), and the old allowance, a share of area, was smaller than that
-  gap. The allowance is now a distance: one ten-thousandth of the shorter side
-  of a population cell. It applies the same way to vector hazards, raster
-  hazards and the population data check. A hazard inside the allowance reports
-  coverage of exactly 1 and complete. A hazard that reaches farther past the
-  edge is still refused, or flagged when partial coverage is allowed.
-- The coverage error no longer says "covered 100.0%" while refusing. It shows
-  as many digits as needed and, for one feature, says how far the hazard
-  reaches past each side of the grid.
-
-### Changed
-
 - Stop re-reading the whole population grid on every assignment. The check
   that every population value is real, not negative, and not all missing used
   to read every cell each time, which took about 7 seconds on a world-sized
@@ -91,10 +76,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The library now requires affine 3.0 or newer. Older versions (such as 2.4.0,
   which Rasterio still allows) crashed with a `TypeError` when the library
   worked out a raster's corners.
-
 - Accept Rasterio 1.5 and newer. The old upper limit (below 1.5) was removed,
   and the lock file now uses the latest release, Rasterio 1.5.2. The lowest
   supported version is still 1.4.4.
+
+### Fixed
+
+- The raster path no longer loses people when the GDAL inside some Rasterio
+  1.4.x builds mishandles one large warp. On a wide footprint
+  grid it dropped part of the last source column of a destination column, for
+  example 0.016% of the world's people on a 0.25 degree grid. Population is now
+  moved onto the footprint grid by warping one small block at a time, so no single
+  warp is large enough to trigger the problem. Results on Rasterio 1.5 are
+  unchanged.
+- A footprint that reaches the very edge of a world population grid is no longer
+  refused. Real files stop a hair short of the world's edge (the LandScan file
+  ends 1.4e-8 degrees short of 180 degrees east and 7e-10 degrees short of 90
+  degrees south), and the old allowance, a share of area, was smaller than that
+  gap. The allowance is now a distance: one ten-thousandth of the shorter side
+  of a population cell. It applies the same way to vector footprints, raster
+  footprints and the population data check. A footprint inside the allowance reports
+  coverage of exactly 1 and complete. A footprint that reaches farther past the
+  edge is still refused, or flagged when partial coverage is allowed.
+- The coverage error no longer says "covered 100.0%" while refusing. It shows
+  as many digits as needed and, for one feature, says how far the footprint
+  reaches past each side of the grid.
 
 ## [0.1.0rc2] - 2026-09-01
 

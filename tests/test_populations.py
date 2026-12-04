@@ -731,13 +731,13 @@ def test_catalog_selection_and_custom_path_assignment_attrs(
     monkeypatch.setenv("POPULATION_EXPOSURE_CACHE_DIR", str(tmp_path / "cache"))
     population = write_population(tmp_path / "worldpop-global-1km-2020.tif")
     populations.register("worldpop-global-1km:2020", population)
-    hazard = write_population(
-        tmp_path / "hazard.tif",
+    footprint = write_population(
+        tmp_path / "footprint.tif",
         values=np.array([[10, 20], [30, 40]]),
     )
 
-    catalog_result = assign_population(hazard, "worldpop-global-1km:2020")
-    custom_result = assign_population(hazard, population)
+    catalog_result = assign_population(footprint, "worldpop-global-1km:2020")
+    custom_result = assign_population(footprint, population)
 
     assert (
         catalog_result.attrs["population_source"]["selection"]
@@ -758,12 +758,12 @@ def test_catalog_selection_attrs_are_attached_to_vector_results(
     monkeypatch.setenv("POPULATION_EXPOSURE_CACHE_DIR", str(tmp_path / "cache"))
     population = write_population(tmp_path / "worldpop-global-1km-2020.tif")
     populations.register("worldpop-global-1km:2020", population)
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         geometry=[box(0, 0, 2, 2)],
         crs="EPSG:4326",
     )
 
-    result = assign_population(hazard, "worldpop-global-1km:2020")
+    result = assign_population(footprint, "worldpop-global-1km:2020")
 
     assert result["population"].item() == 10.0
     assert result.attrs["population_source"]["year"] == 2020
@@ -775,22 +775,22 @@ def test_existing_paths_win_and_missing_pathlike_values_do_not_become_selections
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     unusual = write_population(tmp_path / "worldpop-global-1km:2020")
-    hazard = write_population(
-        tmp_path / "hazard.tif",
+    footprint = write_population(
+        tmp_path / "footprint.tif",
         values=np.array([[10, 20], [30, 40]]),
     )
 
     with pytest.raises(ValueError, match="must be a GeoTIFF"):
-        assign_population(hazard, unusual)
+        assign_population(footprint, unusual)
 
     with pytest.raises(ValueError, match="path does not exist"):
-        assign_population(hazard, Path("worldpop-global-1km:2020"))
+        assign_population(footprint, Path("worldpop-global-1km:2020"))
     with pytest.raises(ValueError, match="path does not exist"):
-        assign_population(hazard, "missing-population.tif")
+        assign_population(footprint, "missing-population.tif")
     with pytest.raises(ValueError, match=r"C:\\data\\population.tif"):
-        assign_population(hazard, r"C:\data\population.tif")
+        assign_population(footprint, r"C:\data\population.tif")
     with pytest.raises(ValueError, match="https:/"):
-        assign_population(hazard, "https://example.test/population.tif")
+        assign_population(footprint, "https://example.test/population.tif")
 
     home = tmp_path / "home"
     home.mkdir()

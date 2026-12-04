@@ -224,7 +224,7 @@ def aggregate_pager_exposure(
         Ten totals indexed by MMI 1 through 10.
 
     Raises:
-        ValueError: If a valid hazard cell has an MMI outside the PAGER range.
+        ValueError: If a valid footprint cell has an MMI outside the PAGER range.
 
     Examples:
         >>> # ``assignment`` is produced by ``assign_population``.
@@ -232,15 +232,15 @@ def aggregate_pager_exposure(
         10
     """
     totals = np.zeros(10, dtype=np.float64)
-    for _, hazard, population in assignment.iter_blocks():
-        hazard_mask = np.ma.getmaskarray(hazard)
+    for _, footprint, population in assignment.iter_blocks():
+        footprint_mask = np.ma.getmaskarray(footprint)
         population_mask = np.ma.getmaskarray(population)
-        valid = ~(hazard_mask | population_mask)
-        hazard_values = np.asarray(hazard.data, dtype=np.float64)
+        valid = ~(footprint_mask | population_mask)
+        footprint_values = np.asarray(footprint.data, dtype=np.float64)
         population_values = np.asarray(population.data, dtype=np.float64)
-        if np.any(valid & ((hazard_values < 0.5) | (hazard_values >= 10.5))):
+        if np.any(valid & ((footprint_values < 0.5) | (footprint_values >= 10.5))):
             raise ValueError("PAGER MMI values must be in [0.5, 10.5).")
-        band = np.digitize(hazard_values, MMI_BAND_BOUNDARIES, right=False)
+        band = np.digitize(footprint_values, MMI_BAND_BOUNDARIES, right=False)
         for mmi in range(1, 11):
             selected = valid & (band == mmi)
             totals[mmi - 1] += population_values[selected].sum(dtype=np.float64)

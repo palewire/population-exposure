@@ -62,7 +62,7 @@ def write_grid(
 
 
 def shapes(*boxes) -> gpd.GeoDataFrame:
-    """Make a table of box-shaped hazards.
+    """Make a table of box-shaped footprints.
 
     Args:
         *boxes: Shapely boxes.
@@ -79,10 +79,10 @@ def shapes(*boxes) -> gpd.GeoDataFrame:
 
 def test_only_the_rows_without_values_are_nan(tmp_path: Path) -> None:
     population = write_grid(tmp_path / "p.tif", GRID, nodata=NODATA)
-    hazard = shapes(box(0, 1, 1, 2), box(0, 0, 2, 1), box(1, 1, 2, 2))
+    footprint = shapes(box(0, 1, 1, 2), box(0, 0, 2, 1), box(1, 1, 2, 2))
 
     result = pe.assign_population(
-        hazard, population, allow_missing_population_data=True
+        footprint, population, allow_missing_population_data=True
     )
 
     assert result["population"].iloc[0] == 1.0
@@ -94,17 +94,17 @@ def test_only_the_rows_without_values_are_nan(tmp_path: Path) -> None:
 
 def test_missing_rows_raise_without_the_option(tmp_path: Path) -> None:
     population = write_grid(tmp_path / "p.tif", GRID, nodata=NODATA)
-    hazard = shapes(box(0, 1, 2, 2), box(0, 0, 2, 1))
+    footprint = shapes(box(0, 1, 2, 2), box(0, 0, 2, 1))
 
     with pytest.raises(pe.MissingPopulationDataError):
-        pe.assign_population(hazard, population)
+        pe.assign_population(footprint, population)
 
 
 def test_shape_outside_the_grid_gets_zero_coverage_and_nan(tmp_path: Path) -> None:
     population = write_grid(tmp_path / "p.tif", GRID, nodata=NODATA)
-    hazard = shapes(box(10, 10, 11, 11))
+    footprint = shapes(box(10, 10, 11, 11))
 
-    result = pe.assign_population(hazard, population, allow_partial_coverage=True)
+    result = pe.assign_population(footprint, population, allow_partial_coverage=True)
 
     assert np.isnan(result["population"].iloc[0])
     assert result["population_coverage_fraction"].iloc[0] == 0.0
@@ -122,9 +122,9 @@ def test_shape_outside_the_grid_still_raises_by_default(tmp_path: Path) -> None:
 
 def test_mixed_batch_of_inside_partial_and_outside_rows(tmp_path: Path) -> None:
     population = write_grid(tmp_path / "p.tif", GRID, nodata=NODATA)
-    hazard = shapes(box(0, 1, 1, 2), box(1, 1, 3, 2), box(10, 10, 11, 11))
+    footprint = shapes(box(0, 1, 1, 2), box(1, 1, 3, 2), box(10, 10, 11, 11))
 
-    result = pe.assign_population(hazard, population, allow_partial_coverage=True)
+    result = pe.assign_population(footprint, population, allow_partial_coverage=True)
 
     assert result["population"].iloc[0] == 1.0
     assert result["population"].iloc[1] == 2.0
@@ -155,10 +155,10 @@ def test_outside_rows_do_not_need_the_missing_data_option(tmp_path: Path) -> Non
 
 def test_outside_and_no_data_rows_together_with_both_options(tmp_path: Path) -> None:
     population = write_grid(tmp_path / "p.tif", GRID, nodata=NODATA)
-    hazard = shapes(box(0, 1, 2, 2), box(0, 0, 2, 1), box(10, 10, 11, 11))
+    footprint = shapes(box(0, 1, 2, 2), box(0, 0, 2, 1), box(10, 10, 11, 11))
 
     result = pe.assign_population(
-        hazard,
+        footprint,
         population,
         allow_partial_coverage=True,
         allow_missing_population_data=True,
@@ -169,15 +169,15 @@ def test_outside_and_no_data_rows_together_with_both_options(tmp_path: Path) -> 
     assert result["population_coverage_complete"].tolist() == [True, True, False]
 
 
-def test_hazard_raster_outside_the_grid_with_partial_coverage(
+def test_footprint_raster_outside_the_grid_with_partial_coverage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def fail(*args: object, **kwargs: object) -> float:
-        raise AssertionError("A hazard outside the grid should not be warped.")
+        raise AssertionError("A footprint outside the grid should not be warped.")
 
     monkeypatch.setattr(raster_module, "_aligned_population_total", fail)
     population = write_grid(tmp_path / "p.tif", GRID, nodata=NODATA)
-    hazard = write_grid(
+    footprint = write_grid(
         tmp_path / "h.tif",
         np.ones((2, 2)),
         nodata=-32768,
@@ -185,7 +185,7 @@ def test_hazard_raster_outside_the_grid_with_partial_coverage(
         dtype="int16",
     )
 
-    result = pe.assign_population(hazard, population, allow_partial_coverage=True)
+    result = pe.assign_population(footprint, population, allow_partial_coverage=True)
 
     assert result.attrs["population_coverage_fraction"] == 0.0
     assert result.attrs["population_aligned_total"] == 0.0
@@ -197,11 +197,11 @@ def test_hazard_raster_outside_the_grid_with_partial_coverage(
     assert aligned.mask.all()
 
 
-def test_hazard_raster_outside_the_grid_still_raises_by_default(
+def test_footprint_raster_outside_the_grid_still_raises_by_default(
     tmp_path: Path,
 ) -> None:
     population = write_grid(tmp_path / "p.tif", GRID, nodata=NODATA)
-    hazard = write_grid(
+    footprint = write_grid(
         tmp_path / "h.tif",
         np.ones((2, 2)),
         nodata=-32768,
@@ -210,16 +210,16 @@ def test_hazard_raster_outside_the_grid_still_raises_by_default(
     )
 
     with pytest.raises(pe.PartialCoverageError, match="allow_partial_coverage=True"):
-        pe.assign_population(hazard, population)
+        pe.assign_population(footprint, population)
 
 
 def test_rounding_the_column_keeps_nan(tmp_path: Path) -> None:
     population = write_grid(
         tmp_path / "p.tif", np.array([[0.4, 0.4], [NODATA, NODATA]]), nodata=NODATA
     )
-    hazard = shapes(box(0, 1, 2, 2), box(10, 10, 11, 11))
+    footprint = shapes(box(0, 1, 2, 2), box(10, 10, 11, 11))
 
-    result = pe.assign_population(hazard, population, allow_partial_coverage=True)
+    result = pe.assign_population(footprint, population, allow_partial_coverage=True)
     rounded = result["population"].round()
 
     assert rounded.iloc[0] == 1.0

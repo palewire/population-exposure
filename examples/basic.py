@@ -1,4 +1,4 @@
-"""Add population counts to a tiny made-up hazard table."""
+"""Add population counts to a tiny made-up footprint table."""
 
 import pandas as pd
 
@@ -6,7 +6,7 @@ import population_exposure as pe
 
 population_source = "illustrative counts"
 population_year = "not applicable"
-hazard = pd.DataFrame(
+footprint = pd.DataFrame(
     {
         "cell": ["A", "B", "C", "D"],
         "county": ["North", "North", "South", "South"],
@@ -21,6 +21,6 @@ population = pd.DataFrame(
 )
 
 print(f"{population_source} ({population_year}):")
-exposed = pe.assign_population(hazard, population, cell_columns="cell")
+exposed = pe.assign_population(footprint, population, cell_columns="cell")
 print(exposed)
 print(exposed.groupby("severity")["population"].sum())

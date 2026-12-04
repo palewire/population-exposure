@@ -1,4 +1,4 @@
-"""Tests that moving population onto a hazard grid loses nothing at block seams."""
+"""Tests that moving population onto a footprint grid loses nothing at block seams."""
 
 from __future__ import annotations
 
@@ -41,11 +41,11 @@ def write_tiled(
 
 
 @pytest.mark.parametrize(
-    ("hazard_resolution", "hazard_block"),
+    ("footprint_resolution", "footprint_block"),
     [(0.6, 256), (0.9, 128), (1.5, 64)],
 )
 def test_every_block_seam_keeps_all_population(
-    tmp_path: Path, hazard_resolution: float, hazard_block: int
+    tmp_path: Path, footprint_resolution: float, footprint_block: int
 ) -> None:
     """Every person is kept, including those in cells beside block seams."""
     rng = np.random.default_rng(70)
@@ -53,21 +53,21 @@ def test_every_block_seam_keeps_all_population(
     population = write_tiled(
         tmp_path / "population.tif", population_values, 0.3, 512, "int32"
     )
-    width = round(360 / hazard_resolution)
-    height = round(180 / hazard_resolution)
-    hazard = write_tiled(
-        tmp_path / "hazard.tif",
+    width = round(360 / footprint_resolution)
+    height = round(180 / footprint_resolution)
+    footprint = write_tiled(
+        tmp_path / "footprint.tif",
         np.ones((height, width)),
-        hazard_resolution,
-        hazard_block,
+        footprint_resolution,
+        footprint_block,
         "float32",
     )
 
     result = assign_raster_population(
-        hazard,
+        footprint,
         population,
         population_column="population",
-        hazard_band=None,
+        footprint_band=None,
         conservation_tolerance=1e-12,
         allow_reprojection=False,
         allow_partial_coverage=False,
@@ -83,7 +83,7 @@ def test_every_block_seam_keeps_all_population(
         columns[window.col_off : window.col_off + window.width] += people.filled(0).sum(
             axis=0
         )
-    ratio = round(hazard_resolution / 0.3)
+    ratio = round(footprint_resolution / 0.3)
     by_column = population_values.sum(axis=0).reshape(width, ratio).sum(axis=1)
     np.testing.assert_allclose(columns, by_column, atol=1e-3)
     assert columns.sum() == pytest.approx(expected, abs=1)
@@ -96,14 +96,14 @@ def test_reading_a_window_across_a_seam_matches_the_whole_grid(
     rng = np.random.default_rng(7)
     values = rng.integers(1, 1000, size=(600, 1200))
     population = write_tiled(tmp_path / "population.tif", values, 0.3, 256, "int32")
-    hazard = write_tiled(
-        tmp_path / "hazard.tif", np.ones((300, 600)), 0.6, 256, "float32"
+    footprint = write_tiled(
+        tmp_path / "footprint.tif", np.ones((300, 600)), 0.6, 256, "float32"
     )
     result = assign_raster_population(
-        hazard,
+        footprint,
         population,
         population_column="population",
-        hazard_band=None,
+        footprint_band=None,
         conservation_tolerance=None,
         allow_reprojection=False,
         allow_partial_coverage=False,
@@ -117,18 +117,18 @@ def test_reading_a_window_across_a_seam_matches_the_whole_grid(
 
 
 def _small_result(tmp_path: Path):
-    """Return a lazy result on a 300 by 600 hazard grid with a 600 by 1200 source."""
+    """Return a lazy result on a 300 by 600 footprint grid with a 600 by 1200 source."""
     rng = np.random.default_rng(11)
     values = rng.integers(1, 1000, size=(600, 1200))
     population = write_tiled(tmp_path / "population.tif", values, 0.3, 256, "int32")
-    hazard = write_tiled(
-        tmp_path / "hazard.tif", np.ones((300, 600)), 0.6, 256, "float32"
+    footprint = write_tiled(
+        tmp_path / "footprint.tif", np.ones((300, 600)), 0.6, 256, "float32"
     )
     return assign_raster_population(
-        hazard,
+        footprint,
         population,
         population_column="population",
-        hazard_band=None,
+        footprint_band=None,
         conservation_tolerance=None,
         allow_reprojection=False,
         allow_partial_coverage=False,
@@ -152,13 +152,13 @@ def test_a_window_the_size_of_the_grid_matches_the_blockwise_read(
 
 
 def test_a_window_past_the_edge_is_trimmed_to_the_grid(tmp_path: Path) -> None:
-    """Hazard and population arrays always have the same shape."""
+    """Footprint and population arrays always have the same shape."""
     result = _small_result(tmp_path)
 
     _, whole = result.read()
-    hazard, people = result.read(Window(590, 0, 20, 10))
+    footprint, people = result.read(Window(590, 0, 20, 10))
 
-    assert hazard.shape == people.shape == (10, 10)
+    assert footprint.shape == people.shape == (10, 10)
     np.testing.assert_allclose(people.filled(0), whole[0:10, 590:600].filled(0))
 
 
@@ -166,9 +166,9 @@ def test_a_window_wholly_off_the_grid_reads_nothing(tmp_path: Path) -> None:
     """A window with no cells on the grid gives two empty arrays that agree."""
     result = _small_result(tmp_path)
 
-    hazard, people = result.read(Window(700, 0, 20, 10))
+    footprint, people = result.read(Window(700, 0, 20, 10))
 
-    assert hazard.shape == people.shape
+    assert footprint.shape == people.shape
 
 
 @pytest.mark.parametrize(
@@ -184,21 +184,21 @@ def test_a_window_wholly_off_the_grid_reads_nothing(tmp_path: Path) -> None:
         Window(598.6, 298.6, 5, 5),
     ],
 )
-def test_fractional_windows_read_the_same_cells_as_the_hazard(
+def test_fractional_windows_read_the_same_cells_as_the_footprint(
     tmp_path: Path, window: Window
 ) -> None:
     """Windows with fractions are rounded once, so both arrays line up."""
     rng = np.random.default_rng(5)
     values = rng.integers(1, 1000, size=(600, 1200))
     population = write_tiled(tmp_path / "population.tif", values, 0.3, 256, "int32")
-    # Each hazard cell holds its own number, so a read shows which cells it got.
+    # Each footprint cell holds its own number, so a read shows which cells it got.
     numbered = np.arange(300 * 600).reshape(300, 600)
-    hazard = write_tiled(tmp_path / "hazard.tif", numbered, 0.6, 256, "float64")
+    footprint = write_tiled(tmp_path / "footprint.tif", numbered, 0.6, 256, "float64")
     result = assign_raster_population(
-        hazard,
+        footprint,
         population,
         population_column="population",
-        hazard_band=None,
+        footprint_band=None,
         conservation_tolerance=None,
         allow_reprojection=False,
         allow_partial_coverage=False,

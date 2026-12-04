@@ -67,7 +67,7 @@ def require_columns(
 
     Examples:
         >>> import pandas as pd
-        >>> require_columns(pd.DataFrame({"a": [1]}), ["a"], frame_name="hazards")
+        >>> require_columns(pd.DataFrame({"a": [1]}), ["a"], frame_name="footprints")
     """
     missing = [column for column in columns if column not in frame.columns]
     if missing:

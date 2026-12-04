@@ -28,8 +28,8 @@ if TYPE_CHECKING:
 
 
 def test_missing_coordinate_system_is_named() -> None:
-    with pytest.raises(ValueError, match="hazard must define a CRS"):
-        as_crs(None, parameter="hazard")
+    with pytest.raises(ValueError, match="footprint must define a CRS"):
+        as_crs(None, parameter="footprint")
 
 
 def test_unreadable_coordinate_system_is_named() -> None:
@@ -44,7 +44,7 @@ def test_geopandas_and_rasterio_coordinate_systems_compare_equal() -> None:
         require_matching_crs(
             frame.crs,
             "EPSG:4326",
-            hazard_kind="vector",
+            footprint_kind="vector",
             allow_reprojection=False,
         )
         is False
@@ -93,7 +93,7 @@ def test_geographic_wrap_check_rejects_unusable_axis_metadata(
     crs = SimpleNamespace(is_geographic=True, axis_info=axis_info)
 
     with pytest.raises(ValueError, match=message):
-        _longitude_half_turn(cast("CRS", crs), parameter="hazard")
+        _longitude_half_turn(cast("CRS", crs), parameter="footprint")
 
 
 def test_tolerance_must_be_positive() -> None:

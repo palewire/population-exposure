@@ -370,10 +370,10 @@ def _write_readme(destination: Path) -> None:
         f"""# {FIXTURE_NAME}
 
 This is a network-free, real-data **same-product cross-resolution consistency**
-fixture. It is not a hazard or exposure result, and its two grids are not
+fixture. It is not a footprint or exposure result, and its two grids are not
 independent population sources. It verifies that
 `population_exposure.assign_population` matches native GPW Population Count
-values to exact coordinate rows, preserves hazard-row ordering, and reproduces
+values to exact coordinate rows, preserves footprint-row ordering, and reproduces
 separately published one-degree CIESIN values after grouping by
 `parent_1_degree_cell`.
 
@@ -531,7 +531,7 @@ def build_fixture(output_directory: Path, cache_directory: Path) -> None:
                 }
             )
             cells.to_csv(
-                output_directory / "hazard_cells.csv",
+                output_directory / "footprint_cells.csv",
                 index=False,
                 float_format=f"%.{COORDINATE_DECIMAL_PLACES}f",
                 lineterminator="\n",
@@ -540,7 +540,7 @@ def build_fixture(output_directory: Path, cache_directory: Path) -> None:
                 "fixture": FIXTURE_NAME,
                 "purpose": (
                     "Exact-coordinate tabular population assignment validation; "
-                    "not a hazard or exposure result."
+                    "not a footprint or exposure result."
                 ),
                 "evidence": {
                     "category": "same-product cross-resolution consistency",
@@ -553,7 +553,7 @@ def build_fixture(output_directory: Path, cache_directory: Path) -> None:
                     "does_not_prove": (
                         "The two GPW grids are separately published outputs of one "
                         "product, not independent population sources. This fixture "
-                        "does not validate a hazard or exposure result."
+                        "does not validate a footprint or exposure result."
                     ),
                 },
                 "license": "Creative Commons Attribution 4.0 International (CC BY 4.0)",
@@ -623,7 +623,7 @@ def build_fixture(output_directory: Path, cache_directory: Path) -> None:
                     ),
                     "coarse_nodata": coarse.nodata,
                     "coordinate_decimal_places": COORDINATE_DECIMAL_PLACES,
-                    "hazard_rows": len(cells),
+                    "footprint_rows": len(cells),
                     "fine_masked_cells": int(fine_mask.sum()),
                 },
                 "derivation": {
@@ -635,10 +635,10 @@ def build_fixture(output_directory: Path, cache_directory: Path) -> None:
                         "Lossless GeoTIFF window of four complete one-degree source "
                         "cells; compression changes storage, not raster values."
                     ),
-                    "hazard_cells.csv": (
+                    "footprint_cells.csv": (
                         "Pixel-center coordinates and parent one-degree labels for "
                         "each finite cell in the 30-arc-second crop; it is not a "
-                        "hazard dataset."
+                        "footprint dataset."
                     ),
                 },
                 "published_oracle": {
@@ -657,7 +657,7 @@ def build_fixture(output_directory: Path, cache_directory: Path) -> None:
         for path in (
             output_directory / "population_30_sec.tif",
             output_directory / "population_1_deg.tif",
-            output_directory / "hazard_cells.csv",
+            output_directory / "footprint_cells.csv",
         )
     }
     metadata["fixture_files"] = fixture_files

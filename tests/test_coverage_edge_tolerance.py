@@ -74,8 +74,8 @@ def write_world(
     return path
 
 
-def write_corner_hazard(path: Path) -> Path:
-    """Write a small hazard grid that reaches exactly to +180 and -90.
+def write_corner_footprint(path: Path) -> Path:
+    """Write a small footprint grid that reaches exactly to +180 and -90.
 
     Args:
         path: Where to write the raster.
@@ -84,7 +84,7 @@ def write_corner_hazard(path: Path) -> Path:
         pathlib.Path: The raster path.
 
     Examples:
-        >>> write_corner_hazard(tmp_path / "hazard.tif")  # doctest: +SKIP
+        >>> write_corner_footprint(tmp_path / "footprint.tif")  # doctest: +SKIP
     """
     with rasterio.open(
         path,
@@ -104,10 +104,10 @@ def write_corner_hazard(path: Path) -> Path:
 
 def test_vector_at_the_world_edge_is_covered(tmp_path: Path) -> None:
     population = write_world(tmp_path / "world.tif")
-    hazard = gpd.GeoDataFrame(geometry=[box(160, -90, 180, -70)], crs="EPSG:4326")
+    footprint = gpd.GeoDataFrame(geometry=[box(160, -90, 180, -70)], crs="EPSG:4326")
 
-    result = pe.assign_population(hazard, population)
-    allowed = pe.assign_population(hazard, population, allow_partial_coverage=True)
+    result = pe.assign_population(footprint, population)
+    allowed = pe.assign_population(footprint, population, allow_partial_coverage=True)
 
     assert result["population"].iloc[0] == pytest.approx(allowed["population"].iloc[0])
     assert allowed[COMPLETE].iloc[0]
@@ -117,9 +117,9 @@ def test_vector_at_the_world_edge_is_covered(tmp_path: Path) -> None:
 
 def test_raster_at_the_world_edge_is_covered(tmp_path: Path) -> None:
     population = write_world(tmp_path / "world.tif")
-    hazard = write_corner_hazard(tmp_path / "hazard.tif")
+    footprint = write_corner_footprint(tmp_path / "footprint.tif")
 
-    result = pe.assign_population(hazard, population)
+    result = pe.assign_population(footprint, population)
 
     assert result.attrs[COMPLETE]
     assert result.attrs[FRACTION] == 1.0
@@ -129,15 +129,15 @@ def test_raster_at_the_world_edge_is_covered(tmp_path: Path) -> None:
 def test_vector_past_the_edge_by_a_real_amount_is_refused(tmp_path: Path) -> None:
     population = write_world(tmp_path / "world.tif")
     # One hundredth of a cell past the east edge is real, not rounding.
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         geometry=[box(160, -90, 180 + 0.01 * CELL, -70)], crs="EPSG:4326"
     )
 
     with pytest.raises(PartialCoverageError) as error:
-        pe.assign_population(hazard, population)
+        pe.assign_population(footprint, population)
     assert "past the east edge" in str(error.value)
 
-    allowed = pe.assign_population(hazard, population, allow_partial_coverage=True)
+    allowed = pe.assign_population(footprint, population, allow_partial_coverage=True)
     assert not allowed[COMPLETE].iloc[0]
     assert allowed[FRACTION].iloc[0] < 1.0
 
@@ -145,12 +145,12 @@ def test_vector_past_the_edge_by_a_real_amount_is_refused(tmp_path: Path) -> Non
 def test_message_shows_enough_digits_and_the_missing_distance(tmp_path: Path) -> None:
     population = write_world(tmp_path / "world.tif")
     overhang = 2e-3
-    hazard = gpd.GeoDataFrame(
+    footprint = gpd.GeoDataFrame(
         geometry=[box(160, -90, 180 + overhang, -70)], crs="EPSG:4326"
     )
 
     with pytest.raises(PartialCoverageError) as error:
-        pe.assign_population(hazard, population)
+        pe.assign_population(footprint, population)
 
     message = str(error.value)
     assert "100.0%" not in message
@@ -163,11 +163,13 @@ def test_raster_past_the_edge_by_a_real_amount_is_refused(tmp_path: Path) -> Non
     population = write_world(tmp_path / "world.tif", east_gap=0.5)
 
     with pytest.raises(PartialCoverageError) as error:
-        pe.assign_population(write_corner_hazard(tmp_path / "hazard.tif"), population)
+        pe.assign_population(
+            write_corner_footprint(tmp_path / "footprint.tif"), population
+        )
     assert "degrees past the east edge" in str(error.value)
 
     allowed = pe.assign_population(
-        write_corner_hazard(tmp_path / "hazard2.tif"),
+        write_corner_footprint(tmp_path / "footprint2.tif"),
         population,
         allow_partial_coverage=True,
     )
@@ -192,7 +194,7 @@ def test_gaps_under_the_tolerance_pass_and_gaps_over_fail(
     side: str,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
-    """A hazard reaching past the grid passes only if the gap is a tiny distance."""
+    """A footprint reaching past the grid passes only if the gap is a tiny distance."""
     allowed = COVERAGE_TOLERANCE * CELL
     if 0.5 * allowed < gap < 2 * allowed:
         return  # too close to the line to judge without rounding trouble
@@ -214,12 +216,14 @@ def test_gaps_under_the_tolerance_pass_and_gaps_over_fail(
         ) as dataset:
             dataset.write(np.ones((1, 18, 36)))
         with memory.open() as dataset:
-            hazard = box(160, -90, 180, -70)
+            footprint = box(160, -90, 180, -70)
             if side == "east":
-                hazard = box(160, -90, 180 + gap, -70)
+                footprint = box(160, -90, 180 + gap, -70)
             else:
-                hazard = box(160, -90 - gap, 180, -70)
-            covered = covered_by_raster(np.asarray([hazard], dtype=object), dataset)[0]
+                footprint = box(160, -90 - gap, 180, -70)
+            covered = covered_by_raster(np.asarray([footprint], dtype=object), dataset)[
+                0
+            ]
     assert bool(covered) == (gap <= allowed)
 
 
@@ -233,16 +237,16 @@ def test_shape_wholly_outside_the_edge_is_not_forgiven(tmp_path: Path) -> None:
         covered = covered_by_raster(np.asarray([outside], dtype=object), dataset)[0]
     assert not covered
 
-    hazard = gpd.GeoDataFrame(geometry=[outside], crs="EPSG:4326")
+    footprint = gpd.GeoDataFrame(geometry=[outside], crs="EPSG:4326")
     with pytest.raises(PartialCoverageError):
-        pe.assign_population(hazard, population)
+        pe.assign_population(footprint, population)
 
 
 def test_incomplete_raster_message_never_says_one_hundred_percent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     population = write_world(tmp_path / "world.tif")
-    # Pretend the allowance does not apply, with a hazard whose share rounds
+    # Pretend the allowance does not apply, with a footprint whose share rounds
     # to exactly 1. The message must still not claim 100.0%.
     monkeypatch.setattr(
         raster_module,

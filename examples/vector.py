@@ -1,4 +1,4 @@
-"""Add population counts to tiny made-up hazard polygons."""
+"""Add population counts to tiny made-up footprint polygons."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -11,7 +11,7 @@ from shapely.geometry import box
 
 import population_exposure as pe
 
-hazard = gpd.GeoDataFrame(
+footprint = gpd.GeoDataFrame(
     {"risk": ["high", "low"]},
     geometry=[box(0, 0, 1.5, 2), box(1.5, 0, 2, 2)],
     crs="EPSG:3857",
@@ -34,12 +34,12 @@ with TemporaryDirectory() as directory:
         population.write(np.array([[100, 200], [300, 400]], dtype=float), 1)
 
     print("illustrative population raster (reference year: not applicable):")
-    exposed = pe.assign_population(hazard, population_path)
+    exposed = pe.assign_population(footprint, population_path)
     print(exposed)
 
     # If the two inputs use different coordinate systems, the work stops. The
     # error explains two ways to fix it.
-    other_system = hazard.to_crs("EPSG:4326")
+    other_system = footprint.to_crs("EPSG:4326")
     try:
         pe.assign_population(other_system, population_path)
     except pe.CrsMismatchError as error:

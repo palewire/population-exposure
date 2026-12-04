@@ -48,7 +48,7 @@ def write_population(path: Path, values: list[list[float]] | None = None) -> Pat
     return path
 
 
-def hazard() -> gpd.GeoDataFrame:
+def footprint() -> gpd.GeoDataFrame:
     """Return one square covering the whole population raster."""
     return gpd.GeoDataFrame({"id": [1]}, geometry=[box(0, 0, 2, 2)], crs="EPSG:4326")
 
@@ -75,8 +75,8 @@ def scans(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 def test_second_call_skips_the_full_read(tmp_path: Path, scans: list[int]) -> None:
     path = write_population(tmp_path / "pop.tif")
-    first = assign_population(hazard(), path)
-    second = assign_population(hazard(), path)
+    first = assign_population(footprint(), path)
+    second = assign_population(footprint(), path)
     assert len(scans) == 1
     assert first["population"].iloc[0] == second["population"].iloc[0] == 10.0
     assert second.attrs["population_source"]["observed"]["population_total"] == 10.0
@@ -86,9 +86,9 @@ def test_saved_record_is_used_by_a_fresh_process(
     tmp_path: Path, scans: list[int]
 ) -> None:
     path = write_population(tmp_path / "pop.tif")
-    assign_population(hazard(), path)
+    assign_population(footprint(), path)
     ValidationCache.default().forget_memory()
-    assign_population(hazard(), path)
+    assign_population(footprint(), path)
     assert len(scans) == 1
 
 
@@ -96,21 +96,21 @@ def test_changed_file_is_read_again_and_rejected(
     tmp_path: Path, scans: list[int]
 ) -> None:
     path = write_population(tmp_path / "pop.tif")
-    assign_population(hazard(), path)
+    assign_population(footprint(), path)
     write_population(path, [[1.0, -2.0], [3.0, 4.0]])
     bump_time(path)
     with pytest.raises(ValueError, match="cannot be negative"):
-        assign_population(hazard(), path)
+        assign_population(footprint(), path)
     assert len(scans) == 2
     # The failure is never saved as valid.
     with pytest.raises(ValueError, match="cannot be negative"):
-        assign_population(hazard(), path)
+        assign_population(footprint(), path)
     assert len(scans) == 3
 
 
 def test_changed_size_is_read_again(tmp_path: Path, scans: list[int]) -> None:
     path = write_population(tmp_path / "pop.tif")
-    assign_population(hazard(), path)
+    assign_population(footprint(), path)
     write_population(path, [[1.0, 1.0], [1.0, 1.0]])
     stale = path.stat()
     os.utime(path, ns=(stale.st_atime_ns, stale.st_mtime_ns))
@@ -119,21 +119,21 @@ def test_changed_size_is_read_again(tmp_path: Path, scans: list[int]) -> None:
     ValidationCache.default().forget_memory()
     # Same name, different time or size means a different key and a new read.
     bump_time(path)
-    result = assign_population(hazard(), path)
+    result = assign_population(footprint(), path)
     assert result["population"].iloc[0] == 4.0
     assert len(scans) == 2
 
 
 def test_garbled_record_is_ignored(tmp_path: Path, scans: list[int]) -> None:
     path = write_population(tmp_path / "pop.tif")
-    assign_population(hazard(), path)
+    assign_population(footprint(), path)
     folder = _cache.cache_root(None) / "validation"
     records = list(folder.glob("*.json"))
     assert records
     for record in records:
         record.write_text("{not json", encoding="utf-8")
     ValidationCache.default().forget_memory()
-    assert assign_population(hazard(), path)["population"].iloc[0] == 10.0
+    assert assign_population(footprint(), path)["population"].iloc[0] == 10.0
     assert len(scans) == 2
 
 
@@ -141,7 +141,7 @@ def test_record_for_other_file_version_is_ignored(
     tmp_path: Path, scans: list[int]
 ) -> None:
     path = write_population(tmp_path / "pop.tif")
-    assign_population(hazard(), path)
+    assign_population(footprint(), path)
     folder = _cache.cache_root(None) / "validation"
     for record in folder.glob("*.json"):
         data = json.loads(record.read_text(encoding="utf-8"))
@@ -149,7 +149,7 @@ def test_record_for_other_file_version_is_ignored(
         data["mtime_ns"] += 1
         record.write_text(json.dumps(data), encoding="utf-8")
     ValidationCache.default().forget_memory()
-    assert assign_population(hazard(), path)["population"].iloc[0] == 10.0
+    assert assign_population(footprint(), path)["population"].iloc[0] == 10.0
     assert len(scans) == 2
 
 
@@ -165,9 +165,9 @@ def test_read_only_cache_folder_does_not_break_assignment(
     monkeypatch.setenv("POPULATION_EXPOSURE_CACHE_DIR", str(locked / "inner"))
     try:
         path = write_population(tmp_path / "pop.tif")
-        assert assign_population(hazard(), path)["population"].iloc[0] == 10.0
+        assert assign_population(footprint(), path)["population"].iloc[0] == 10.0
         # Memory still helps within the process.
-        assign_population(hazard(), path)
+        assign_population(footprint(), path)
         assert len(scans) == 1
     finally:
         locked.chmod(stat.S_IRWXU)
@@ -180,7 +180,7 @@ def test_cache_folder_that_is_a_file_does_not_break_assignment(
     blocker.write_text("not a folder")
     monkeypatch.setenv("POPULATION_EXPOSURE_CACHE_DIR", str(blocker))
     path = write_population(tmp_path / "pop.tif")
-    assert assign_population(hazard(), path)["population"].iloc[0] == 10.0
+    assert assign_population(footprint(), path)["population"].iloc[0] == 10.0
 
 
 def test_in_memory_raster_is_never_cached(scans: list[int]) -> None:
@@ -188,8 +188,8 @@ def test_in_memory_raster_is_never_cached(scans: list[int]) -> None:
         with memory.open(**PROFILE) as dataset:
             dataset.write(np.array([[1.0, 2.0], [3.0, 4.0]]), 1)
         with memory.open() as dataset:
-            assert assign_population(hazard(), dataset)["population"].iloc[0] == 10.0
-            assert assign_population(hazard(), dataset)["population"].iloc[0] == 10.0
+            assert assign_population(footprint(), dataset)["population"].iloc[0] == 10.0
+            assert assign_population(footprint(), dataset)["population"].iloc[0] == 10.0
     assert len(scans) == 2
     assert not list((_cache.cache_root(None) / "validation").glob("*.json"))
 
@@ -199,9 +199,9 @@ def test_caller_owned_reader_is_always_read_in_full(
 ) -> None:
     """The file behind an open reader could have been replaced, so nothing is reused."""
     path = write_population(tmp_path / "pop.tif")
-    assign_population(hazard(), path)
+    assign_population(footprint(), path)
     with rasterio.open(path) as dataset:
-        assign_population(hazard(), dataset)
+        assign_population(footprint(), dataset)
     assert len(scans) == 2
 
 
@@ -212,15 +212,15 @@ def test_replaced_file_behind_an_open_reader_is_not_recorded(
     other = write_population(tmp_path / "other.tif", [[1.0, -2.0], [3.0, 4.0]])
     with rasterio.open(path) as dataset:
         other.replace(path)  # the open reader still points at the old bytes
-        assert assign_population(hazard(), dataset)["population"].iloc[0] == 10.0
+        assert assign_population(footprint(), dataset)["population"].iloc[0] == 10.0
     with pytest.raises(ValueError, match="cannot be negative"):
-        assign_population(hazard(), path)
+        assign_population(footprint(), path)
     assert len(scans) == 2
 
 
 def test_file_with_a_sidecar_is_never_reused(tmp_path: Path, scans: list[int]) -> None:
     path = write_population(tmp_path / "pop.tif")
-    assign_population(hazard(), path)
+    assign_population(footprint(), path)
     sidecar = path.with_suffix(".tif.aux.xml")
     sidecar.write_text(
         "<PAMDataset><PAMRasterBand band='1'><Description>x</Description>"
@@ -229,21 +229,21 @@ def test_file_with_a_sidecar_is_never_reused(tmp_path: Path, scans: list[int]) -
     )
     with rasterio.open(path) as dataset:
         assert len(dataset.files) == 2
-    assign_population(hazard(), path)
-    assign_population(hazard(), path)
+    assign_population(footprint(), path)
+    assign_population(footprint(), path)
     assert len(scans) == 3
 
 
 def test_huge_number_in_a_record_is_ignored(tmp_path: Path, scans: list[int]) -> None:
     path = write_population(tmp_path / "pop.tif")
-    assign_population(hazard(), path)
+    assign_population(footprint(), path)
     for record in (_cache.cache_root(None) / "validation").glob("*.json"):
         text = record.read_text(encoding="utf-8")
         data = json.loads(text)
         data["population_total"] = 10**400
         record.write_text(json.dumps(data), encoding="utf-8")
     ValidationCache.default().forget_memory()
-    assert assign_population(hazard(), path)["population"].iloc[0] == 10.0
+    assert assign_population(footprint(), path)["population"].iloc[0] == 10.0
     assert len(scans) == 2
 
 
@@ -267,8 +267,8 @@ def test_virtual_raster_file_is_never_cached(tmp_path: Path, scans: list[int]) -
     with rasterio.open(virtual) as dataset:
         assert dataset.driver == "VRT"
         assert FileKey.from_path(dataset.name) is not None
-        assign_population(hazard(), dataset)
-        assign_population(hazard(), dataset)
+        assign_population(footprint(), dataset)
+        assign_population(footprint(), dataset)
     assert len(scans) == 2
 
 
@@ -276,7 +276,7 @@ def test_fingerprint_is_saved_and_reused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = write_population(tmp_path / "pop.tif")
-    first = assign_population(hazard(), path)
+    first = assign_population(footprint(), path)
     calls: list[int] = []
 
     def fail(_path):
@@ -284,7 +284,7 @@ def test_fingerprint_is_saved_and_reused(
         raise AssertionError("fingerprint worked out again")
 
     monkeypatch.setattr("population_exposure.populations._api.sha256_file", fail)
-    second = assign_population(hazard(), path)
+    second = assign_population(footprint(), path)
     assert not calls
     assert (
         second.attrs["population_source"]["local_sha256"]
@@ -306,7 +306,7 @@ def test_verified_receipt_total_skips_the_full_read(
         observed={"population_total": 10.0},
         processing_note="Test.",
     )
-    result = assign_population(hazard(), path)
+    result = assign_population(footprint(), path)
     assert result["population"].iloc[0] == 10.0
     assert not scans
     assert result.attrs["population_source"]["source_id"] == "worldpop-global-1km"
@@ -327,7 +327,7 @@ def test_receipt_that_no_longer_matches_the_file_is_not_trusted(
     )
     write_population(path, [[1.0, -2.0], [3.0, 4.0]])
     with pytest.raises(ValueError, match="cannot be negative"):
-        assign_population(hazard(), path)
+        assign_population(footprint(), path)
     assert len(scans) == 1
 
 
@@ -335,7 +335,7 @@ def test_download_time_check_always_reads_every_cell(
     tmp_path: Path, scans: list[int]
 ) -> None:
     path = write_population(tmp_path / "pop.tif")
-    assign_population(hazard(), path)
+    assign_population(footprint(), path)
     with rasterio.open(path) as dataset:
         assert raster.validate_population_raster(dataset) == 10.0
     assert len(scans) == 2
@@ -403,7 +403,7 @@ def test_bad_saved_record_is_ignored_and_the_file_is_read_again(
     tmp_path: Path, scans: list[int], change
 ) -> None:
     path = write_population(tmp_path / "pop.tif")
-    assign_population(hazard(), path)
+    assign_population(footprint(), path)
     key = FileKey.from_path(path)
     assert key is not None
     record = _cache.cache_root(None) / "validation" / key.record_name
@@ -412,7 +412,7 @@ def test_bad_saved_record_is_ignored_and_the_file_is_read_again(
     change(fields)
     record.write_text(json.dumps(fields), encoding="utf-8")
     ValidationCache.default().forget_memory()
-    assert assign_population(hazard(), path)["population"].iloc[0] == 10.0
+    assert assign_population(footprint(), path)["population"].iloc[0] == 10.0
     assert len(scans) == 2
 
 
@@ -439,11 +439,11 @@ def test_same_size_rewrite_with_the_old_modified_time_is_read_again(
     tmp_path: Path, scans: list[int]
 ) -> None:
     path = write_population(tmp_path / "pop.tif")
-    assign_population(hazard(), path)
+    assign_population(footprint(), path)
     before = path.stat()
     write_population(path, [[1.0, 1.0], [1.0, 1.0]])
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
-    result = assign_population(hazard(), path)
+    result = assign_population(footprint(), path)
     assert result["population"].iloc[0] == 4.0
     assert len(scans) == 2
 

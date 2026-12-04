@@ -59,9 +59,9 @@ def write_raster(
 
 
 def base_rasters(tmp_path: Path) -> tuple[Path, Path]:
-    """Write matching tiny hazard and population rasters."""
-    hazard = write_raster(
-        tmp_path / "hazard.tif",
+    """Write matching tiny footprint and population rasters."""
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
         np.array([[10, 20], [30, 40]], dtype=np.int16),
         nodata=-32768,
     )
@@ -69,20 +69,20 @@ def base_rasters(tmp_path: Path) -> tuple[Path, Path]:
         tmp_path / "population.tif",
         np.array([[1.0, 2.0], [3.0, 4.0]]),
     )
-    return hazard, population
+    return footprint, population
 
 
 def test_same_grid_returns_lazy_aligned_result(tmp_path: Path) -> None:
-    hazard, population = base_rasters(tmp_path)
+    footprint, population = base_rasters(tmp_path)
 
-    result = assign_population(hazard, population)
+    result = assign_population(footprint, population)
 
     assert isinstance(result, RasterAssignment)
     assert result.shape == (2, 2)
     assert result.crs.to_string() == "EPSG:3857"
-    assert result.hazard_band == 1
-    hazard_values, population_values = result.read()
-    np.testing.assert_array_equal(hazard_values, [[10, 20], [30, 40]])
+    assert result.footprint_band == 1
+    footprint_values, population_values = result.read()
+    np.testing.assert_array_equal(footprint_values, [[10, 20], [30, 40]])
     np.testing.assert_array_equal(population_values, [[1.0, 2.0], [3.0, 4.0]])
     assert {
         key: value for key, value in result.attrs.items() if key != "population_source"
@@ -114,17 +114,17 @@ def test_different_crs_and_resolution_preserve_counts(tmp_path: Path) -> None:
         transform=from_origin(0, 2, 1, 1),
     )
     bounds = transform_bounds("EPSG:4326", "EPSG:3857", 0, 0, 2, 2)
-    hazard = write_raster(
-        tmp_path / "hazard.tif",
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
         np.arange(16, dtype=np.int16).reshape(4, 4),
         transform=from_bounds(*bounds, 4, 4),
         nodata=-32768,
     )
 
-    result = assign_population(hazard, population, allow_reprojection=True)
-    hazard_values, aligned = result.read()
+    result = assign_population(footprint, population, allow_reprojection=True)
+    footprint_values, aligned = result.read()
 
-    assert hazard_values.shape == aligned.shape == (4, 4)
+    assert footprint_values.shape == aligned.shape == (4, 4)
     assert result.attrs["population_reprojected"] is True
     assert float(aligned.sum()) == pytest.approx(10.0, rel=1e-12)
     assert result.attrs["population_covered_total"] == pytest.approx(10.0)
@@ -136,17 +136,17 @@ def test_partial_extent_and_nodata_are_accounted_for(tmp_path: Path) -> None:
         tmp_path / "population.tif",
         np.array([[1.0, -9999.0], [3.0, 4.0]]),
     )
-    hazard = write_raster(
-        tmp_path / "hazard.tif",
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
         np.array([[10, 20, 30], [40, 50, 60]], dtype=np.int16),
         transform=from_origin(0, 2, 1, 1),
         nodata=-32768,
     )
 
     with pytest.raises(PartialCoverageError, match="reaches outside"):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
-    result = assign_population(hazard, population, allow_partial_coverage=True)
+    result = assign_population(footprint, population, allow_partial_coverage=True)
     _, aligned = result.read()
 
     assert float(aligned.sum()) == 8.0
@@ -167,39 +167,39 @@ def test_fully_outside_raster_raises_coverage_error_by_default(tmp_path: Path) -
         tmp_path / "population.tif",
         np.array([[1.0, 2.0], [3.0, 4.0]]),
     )
-    hazard = write_raster(
-        tmp_path / "hazard.tif",
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
         np.ones((2, 2), dtype=np.int16),
         transform=from_origin(10, 12, 1, 1),
         nodata=-32768,
     )
 
     with pytest.raises(PartialCoverageError) as caught:
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
     message = str(caught.value)
     assert "entirely outside" in message
-    assert "Hazard edges" in message
+    assert "Footprint edges" in message
     assert "Population edges" in message
 
 
-def test_hazard_over_only_nodata_is_not_reported_as_zero(tmp_path: Path) -> None:
+def test_footprint_over_only_nodata_is_not_reported_as_zero(tmp_path: Path) -> None:
     population = write_raster(
         tmp_path / "population.tif",
         np.array([[-9999.0, 2.0], [3.0, 4.0]]),
     )
-    hazard = write_raster(
-        tmp_path / "hazard.tif",
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
         np.ones((1, 1), dtype=np.int16),
         transform=from_origin(0, 2, 1, 1),
         nodata=-32768,
     )
 
     with pytest.raises(MissingPopulationDataError, match="no values anywhere"):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
     result = assign_population(
-        hazard,
+        footprint,
         population,
         allow_missing_population_data=True,
     )
@@ -213,19 +213,19 @@ def test_hazard_over_only_nodata_is_not_reported_as_zero(tmp_path: Path) -> None
     assert bool(np.ma.getmaskarray(aligned).item()) is True
 
 
-def test_hazard_over_true_zero_population_stays_zero(tmp_path: Path) -> None:
+def test_footprint_over_true_zero_population_stays_zero(tmp_path: Path) -> None:
     population = write_raster(
         tmp_path / "population.tif",
         np.array([[0.0, 2.0], [3.0, 4.0]]),
     )
-    hazard = write_raster(
-        tmp_path / "hazard.tif",
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
         np.ones((1, 1), dtype=np.int16),
         transform=from_origin(0, 2, 1, 1),
         nodata=-32768,
     )
 
-    result = assign_population(hazard, population)
+    result = assign_population(footprint, population)
     _, aligned = result.read()
 
     assert result.attrs["population_covered_total"] == pytest.approx(0.0)
@@ -241,27 +241,27 @@ def test_fractional_partial_extent_is_conserved(tmp_path: Path) -> None:
         tmp_path / "population.tif",
         np.array([[1.0, 2.0], [3.0, 4.0]]),
     )
-    hazard = write_raster(
-        tmp_path / "hazard.tif",
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
         np.ones((2, 3), dtype=np.uint8),
         transform=from_origin(0, 2, 0.5, 1),
         nodata=255,
     )
 
-    result = assign_population(hazard, population)
+    result = assign_population(footprint, population)
     _, aligned = result.read()
 
     assert float(aligned.sum()) == pytest.approx(7.0)
     assert result.attrs["population_covered_total"] == pytest.approx(7.0)
 
 
-def test_multiband_hazard_requires_explicit_band(tmp_path: Path) -> None:
+def test_multiband_footprint_requires_explicit_band(tmp_path: Path) -> None:
     population = write_raster(
         tmp_path / "population.tif",
         np.array([[1.0, 2.0], [3.0, 4.0]]),
     )
-    hazard = write_raster(
-        tmp_path / "hazard.tif",
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
         np.array(
             [
                 [[1, 2], [3, 4]],
@@ -273,19 +273,19 @@ def test_multiband_hazard_requires_explicit_band(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ValueError, match="more than one band"):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
-    result = assign_population(hazard, population, hazard_band=2)
+    result = assign_population(footprint, population, footprint_band=2)
 
-    assert result.hazard_band == 2
+    assert result.footprint_band == 2
     np.testing.assert_array_equal(result.read()[0], [[10, 20], [30, 40]])
 
 
-def test_invalid_hazard_band_fails(tmp_path: Path) -> None:
-    hazard, population = base_rasters(tmp_path)
+def test_invalid_footprint_band_fails(tmp_path: Path) -> None:
+    footprint, population = base_rasters(tmp_path)
 
     with pytest.raises(ValueError, match="between 1 and 1"):
-        assign_population(hazard, population, hazard_band=2)
+        assign_population(footprint, population, footprint_band=2)
 
 
 def test_missing_crs_and_transform_fail(tmp_path: Path) -> None:
@@ -312,7 +312,7 @@ def test_missing_crs_and_transform_fail(tmp_path: Path) -> None:
 
 
 def test_population_missing_crs_and_invalid_nodata_fail(tmp_path: Path) -> None:
-    hazard, _ = base_rasters(tmp_path)
+    footprint, _ = base_rasters(tmp_path)
     missing_crs = write_raster(
         tmp_path / "missing-crs.tif",
         np.ones((2, 2)),
@@ -325,20 +325,20 @@ def test_population_missing_crs_and_invalid_nodata_fail(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ValueError, match="population raster must define a CRS"):
-        assign_population(hazard, missing_crs)
+        assign_population(footprint, missing_crs)
     with pytest.raises(ValueError, match="no-data value must be a real number or NaN"):
-        assign_population(hazard, invalid_nodata)
+        assign_population(footprint, invalid_nodata)
 
 
 def test_population_must_have_one_band(tmp_path: Path) -> None:
-    hazard, _ = base_rasters(tmp_path)
+    footprint, _ = base_rasters(tmp_path)
     population = write_raster(
         tmp_path / "population-multiband.tif",
         np.ones((2, 2, 2)),
     )
 
     with pytest.raises(ValueError, match="exactly one band of counts"):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
 
 @pytest.mark.parametrize(
@@ -354,15 +354,15 @@ def test_invalid_population_cells_fail(
     values: np.ndarray,
     message: str,
 ) -> None:
-    hazard, _ = base_rasters(tmp_path)
+    footprint, _ = base_rasters(tmp_path)
     population = write_raster(tmp_path / "bad-population.tif", values)
 
     with pytest.raises(ValueError, match=message):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
 
 def test_density_metadata_is_rejected(tmp_path: Path) -> None:
-    hazard, _ = base_rasters(tmp_path)
+    footprint, _ = base_rasters(tmp_path)
     population = write_raster(
         tmp_path / "density.tif",
         np.ones((2, 2)),
@@ -370,11 +370,11 @@ def test_density_metadata_is_rejected(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ValueError, match="population_semantics=count"):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
 
 def test_density_band_unit_is_rejected(tmp_path: Path) -> None:
-    hazard, _ = base_rasters(tmp_path)
+    footprint, _ = base_rasters(tmp_path)
     population = write_raster(
         tmp_path / "density-unit.tif",
         np.ones((2, 2)),
@@ -382,40 +382,40 @@ def test_density_band_unit_is_rejected(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ValueError, match="describes density"):
-        assign_population(hazard, population)
+        assign_population(footprint, population)
 
 
 def test_reader_inputs_remain_open(tmp_path: Path) -> None:
-    hazard_path, population_path = base_rasters(tmp_path)
+    footprint_path, population_path = base_rasters(tmp_path)
 
     with (
-        rasterio.open(hazard_path) as hazard,
+        rasterio.open(footprint_path) as footprint,
         rasterio.open(population_path) as population,
     ):
-        result = assign_population(hazard, population)
-        assert not hazard.closed
+        result = assign_population(footprint, population)
+        assert not footprint.closed
         assert not population.closed
         result.read()
-        assert not hazard.closed
+        assert not footprint.closed
         assert not population.closed
 
 
 def test_path_inputs_remain_unchanged(tmp_path: Path) -> None:
-    hazard, population = base_rasters(tmp_path)
-    hazard_before = hazard.read_bytes()
+    footprint, population = base_rasters(tmp_path)
+    footprint_before = footprint.read_bytes()
     population_before = population.read_bytes()
 
-    result = assign_population(hazard, population)
+    result = assign_population(footprint, population)
     result.read()
 
-    assert hazard.read_bytes() == hazard_before
+    assert footprint.read_bytes() == footprint_before
     assert population.read_bytes() == population_before
 
 
 def test_iter_blocks_bounds_memory_without_a_cell_dataframe(tmp_path: Path) -> None:
     shape = (300, 300)
-    hazard = write_raster(
-        tmp_path / "hazard.tif",
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
         np.ones(shape, dtype=np.uint8),
         nodata=255,
     )
@@ -424,7 +424,7 @@ def test_iter_blocks_bounds_memory_without_a_cell_dataframe(tmp_path: Path) -> N
         np.ones(shape, dtype=np.float32),
     )
 
-    result = assign_population(hazard, population)
+    result = assign_population(footprint, population)
     blocks = list(result.iter_blocks())
 
     assert len(blocks) > 1
@@ -435,7 +435,7 @@ def test_iter_blocks_bounds_memory_without_a_cell_dataframe(tmp_path: Path) -> N
 
 def test_missing_and_unsupported_paths_fail(tmp_path: Path) -> None:
     _, population = base_rasters(tmp_path)
-    unsupported = tmp_path / "hazard.csv"
+    unsupported = tmp_path / "footprint.csv"
     unsupported.write_text("not,a,map\n")
 
     with pytest.raises(ValueError, match="does not exist"):
@@ -445,9 +445,9 @@ def test_missing_and_unsupported_paths_fail(tmp_path: Path) -> None:
 
 
 def test_custom_population_name_is_recorded(tmp_path: Path) -> None:
-    hazard, population = base_rasters(tmp_path)
+    footprint, population = base_rasters(tmp_path)
 
-    result = assign_population(hazard, population, population_column="people")
+    result = assign_population(footprint, population, population_column="people")
 
     assert result.attrs["population_name"] == "people"
 
@@ -455,39 +455,39 @@ def test_custom_population_name_is_recorded(tmp_path: Path) -> None:
 def test_raster_rejects_tabular_population_and_vector_option(
     tmp_path: Path,
 ) -> None:
-    hazard, population = base_rasters(tmp_path)
+    footprint, population = base_rasters(tmp_path)
     tabular_population = pd.DataFrame({"population": [1]})
 
     with pytest.raises(TypeError, match="population raster"):
-        assign_population(hazard, tabular_population)
+        assign_population(footprint, tabular_population)
     with pytest.raises(ValueError, match="allow_overlaps applies only to vector"):
-        assign_population(hazard, population, allow_overlaps=True)
+        assign_population(footprint, population, allow_overlaps=True)
 
-    with rasterio.open(hazard) as hazard_reader:
+    with rasterio.open(footprint) as footprint_reader:
         with pytest.raises(TypeError, match="population raster"):
             assign_population(
-                hazard_reader,
+                footprint_reader,
                 tabular_population,
             )
         with pytest.raises(ValueError, match="allow_overlaps applies only to vector"):
-            assign_population(hazard_reader, population, allow_overlaps=True)
+            assign_population(footprint_reader, population, allow_overlaps=True)
 
 
 def test_bad_population_sources_fail(tmp_path: Path) -> None:
-    hazard, _ = base_rasters(tmp_path)
+    footprint, _ = base_rasters(tmp_path)
     unsupported = tmp_path / "population.csv"
     unsupported.write_text("population\n1\n")
     corrupt = tmp_path / "corrupt.tif"
     corrupt.write_text("not a raster")
 
     with pytest.raises(ValueError, match="does not exist"):
-        assign_population(hazard, tmp_path / "missing.tif")
+        assign_population(footprint, tmp_path / "missing.tif")
     with pytest.raises(ValueError, match="must be a GeoTIFF"):
-        assign_population(hazard, unsupported)
+        assign_population(footprint, unsupported)
     with pytest.raises(TypeError, match="catalog choice, or an open Rasterio"):
-        assign_population(hazard, object())  # type: ignore[arg-type]
+        assign_population(footprint, object())  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="could not be opened"):
-        assign_population(corrupt, hazard)
+        assign_population(corrupt, footprint)
 
 
 def test_low_level_raster_source_validation_is_explicit(tmp_path: Path) -> None:
@@ -498,18 +498,18 @@ def test_low_level_raster_source_validation_is_explicit(tmp_path: Path) -> None:
 
 
 def test_closed_readers_fail_without_being_reopened(tmp_path: Path) -> None:
-    hazard_path, population_path = base_rasters(tmp_path)
-    hazard = rasterio.open(hazard_path)
-    hazard.close()
+    footprint_path, population_path = base_rasters(tmp_path)
+    footprint = rasterio.open(footprint_path)
+    footprint.close()
 
-    with pytest.raises(ValueError, match="hazard raster reader is closed"):
-        assign_population(hazard, population_path)
+    with pytest.raises(ValueError, match="footprint raster reader is closed"):
+        assign_population(footprint, population_path)
 
     with (
-        rasterio.open(hazard_path) as open_hazard,
+        rasterio.open(footprint_path) as open_footprint,
         rasterio.open(population_path) as population,
     ):
-        result = assign_population(open_hazard, population)
+        result = assign_population(open_footprint, population)
         population.close()
         with pytest.raises(ValueError, match="population raster reader is closed"):
             result.read()
@@ -519,7 +519,7 @@ def test_conservation_failure_is_reported(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    hazard, population = base_rasters(tmp_path)
+    footprint, population = base_rasters(tmp_path)
     monkeypatch.setattr(
         raster_module,
         "_aligned_population_total",
@@ -527,4 +527,4 @@ def test_conservation_failure_is_reported(
     )
 
     with pytest.raises(ValueError, match="Population was not conserved"):
-        assign_population(hazard, population)
+        assign_population(footprint, population)

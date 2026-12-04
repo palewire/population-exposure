@@ -3,7 +3,7 @@
   "evidence": {
     "category": "conditional published-result reproduction",
     "does_not_prove": "The fixture alone does not validate PAGER's methods or reproduce an exposure result. The PAGER source does not expose its LandScan release, and no LandScan values are shipped.",
-    "proves": "The fixture preserves the checked public USGS hazard grid and its documented XML-to-GeoTIFF conversion. With a caller-supplied licensed LandScan 2017 file, the opt-in test compares the resulting bands to PAGER's published values using rounding-only tolerance."
+    "proves": "The fixture preserves the checked public USGS footprint grid and its documented XML-to-GeoTIFF conversion. With a caller-supplied licensed LandScan 2017 file, the opt-in test compares the resulting bands to PAGER's published values using rounding-only tolerance."
   },
   "product_timestamp": "1562429005114",
   "source_artifacts": {
@@ -94,13 +94,13 @@
     "derivation": "Parse checked grid.xml, snap its four-decimal center coordinates to one-arc-minute centers, convert centers to half-cell corner offsets, preserve north-to-south rows, and write one float32 MMI GeoTIFF. No LandScan values are included.",
     "path": "tests/fixtures/pager_ridgecrest/mmi.tif",
     "sha256": "54415a3ef0fa5212981bb49cfb15fb9940df55605e0dac14f95cf0696bd4fcf9",
-    "legal_note": "Derived hazard intensity values from a public USGS artifact; no LandScan population values are included.",
+    "legal_note": "Derived footprint intensity values from a public USGS artifact; no LandScan population values are included.",
     "reuse": "USGS states U.S. government information is public domain unless otherwise noted. Retain USGS attribution; the repository's MIT license does not license LandScan."
   },
   "method": {
     "conversion": "Snap the four-decimal center coordinates to one arc-minute centers, use half-cell corner offsets, and preserve north-to-south rows.",
-    "assignment": "Use population_exposure raster sum resampling, then classify each hazard cell with PAGER half-open MMI intervals.",
-    "relationship": "A one-arc-minute hazard cell receives the coverage-weighted sum of its 30-arc-second population cells. This matches per-population-cell classification only where the hazard category is constant across that cell group; the live comparison measures the residual.",
+    "assignment": "Use population_exposure raster sum resampling, then classify each footprint cell with PAGER half-open MMI intervals.",
+    "relationship": "A one-arc-minute footprint cell receives the coverage-weighted sum of its 30-arc-second population cells. This matches per-population-cell classification only where the footprint category is constant across that cell group; the live comparison measures the residual.",
     "live_tolerance_people": 0.5,
     "live_tolerance_basis": "Integer LandScan cell counts summed as float64; tolerance is one half person for numerical rounding only, not a broad source-difference allowance."
   }
