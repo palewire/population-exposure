@@ -114,3 +114,58 @@ def test_reading_a_window_across_a_seam_matches_the_whole_grid(
     _, strip = result.read(Window(250, 0, 12, 300))
 
     np.testing.assert_allclose(strip.filled(0), whole[:, 250:262].filled(0))
+
+
+def _small_result(tmp_path: Path):
+    """Return a lazy result on a 300 by 600 hazard grid with a 600 by 1200 source."""
+    rng = np.random.default_rng(11)
+    values = rng.integers(1, 1000, size=(600, 1200))
+    population = write_tiled(tmp_path / "population.tif", values, 0.3, 256, "int32")
+    hazard = write_tiled(
+        tmp_path / "hazard.tif", np.ones((300, 600)), 0.6, 256, "float32"
+    )
+    return assign_raster_population(
+        hazard,
+        population,
+        population_column="population",
+        hazard_band=None,
+        conservation_tolerance=None,
+        allow_reprojection=False,
+        allow_partial_coverage=False,
+        allow_missing_population_data=False,
+    )
+
+
+def test_a_window_the_size_of_the_grid_matches_the_blockwise_read(
+    tmp_path: Path,
+) -> None:
+    """Reading the whole grid as one window loses nobody."""
+    result = _small_result(tmp_path)
+
+    _, whole = result.read()
+    _, as_window = result.read(Window(0, 0, 600, 300))
+
+    np.testing.assert_allclose(as_window.filled(0), whole.filled(0))
+    assert as_window.filled(0).sum() == pytest.approx(
+        result.attrs["population_aligned_total"], abs=1
+    )
+
+
+def test_a_window_past_the_edge_is_trimmed_to_the_grid(tmp_path: Path) -> None:
+    """Hazard and population arrays always have the same shape."""
+    result = _small_result(tmp_path)
+
+    _, whole = result.read()
+    hazard, people = result.read(Window(590, 0, 20, 10))
+
+    assert hazard.shape == people.shape == (10, 10)
+    np.testing.assert_allclose(people.filled(0), whole[0:10, 590:600].filled(0))
+
+
+def test_a_window_wholly_off_the_grid_reads_nothing(tmp_path: Path) -> None:
+    """A window with no cells on the grid gives two empty arrays that agree."""
+    result = _small_result(tmp_path)
+
+    hazard, people = result.read(Window(700, 0, 20, 10))
+
+    assert hazard.shape == people.shape

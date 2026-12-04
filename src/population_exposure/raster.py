@@ -19,7 +19,7 @@ import rasterio
 import shapely
 from exactextract import exact_extract
 from rasterio.enums import Resampling
-from rasterio.errors import RasterioIOError
+from rasterio.errors import RasterioIOError, WindowError
 from rasterio.io import DatasetReader
 from rasterio.vrt import WarpedVRT
 from rasterio.windows import Window
@@ -122,14 +122,26 @@ class RasterAssignment:
         Examples:
             >>> assignment.read()  # doctest: +SKIP
         """
+        # A window that sticks out past the grid is trimmed to the grid, the
+        # same way Rasterio trims the hazard read, so both arrays match.
+        whole = Window.from_slices((0, self.shape[0]), (0, self.shape[1]))
+        if window is None:
+            area: Window | None = whole
+        else:
+            try:
+                area = window.intersection(whole)
+            except WindowError:
+                area = None
         with open_raster(self._hazard, parameter="hazard") as hazard:
-            hazard_values = hazard.read(self.hazard_band, window=window, masked=True)
-        windows = (
-            [window] if window is not None else _windows(self.shape, self._block_shape)
-        )
+            hazard_values = hazard.read(
+                self.hazard_band, window=window if area is None else area, masked=True
+            )
+        population_values = np.ma.masked_all(hazard_values.shape, dtype="float64")
+        if area is None:
+            return hazard_values, population_values
+        (area_row, _), (area_col, _) = area.toranges()
         with open_raster(self._population, parameter="population") as population:
-            population_values = np.ma.masked_all(hazard_values.shape, dtype="float64")
-            for block in windows:
+            for block in _split_window(area, self._block_shape):
                 with _aligned_population_reader(
                     population,
                     crs=self.crs,
@@ -137,11 +149,11 @@ class RasterAssignment:
                     window=block,
                 ) as aligned:
                     values = aligned.read(1, masked=True)
-                if window is not None:
-                    population_values = values
-                else:
-                    (row_start, row_stop), (col_start, col_stop) = block.toranges()
-                    population_values[row_start:row_stop, col_start:col_stop] = values
+                (row_start, row_stop), (col_start, col_stop) = block.toranges()
+                population_values[
+                    row_start - area_row : row_stop - area_row,
+                    col_start - area_col : col_stop - area_col,
+                ] = values
         return hazard_values, population_values
 
     def iter_blocks(
@@ -1297,6 +1309,31 @@ def _safe_block_shape(
     rows = min(block_shape[0], _DEFAULT_BLOCK_SHAPE[0], shape[0])
     columns = min(block_shape[1], _DEFAULT_BLOCK_SHAPE[1], shape[1])
     return rows, columns
+
+
+def _split_window(window: Window, block_shape: tuple[int, int]) -> Iterator[Window]:
+    """Cut a window into blocks no larger than the block size.
+
+    Args:
+        window: The window to cut. Its offsets and sizes are whole numbers.
+        block_shape: The largest block, as rows and columns.
+
+    Yields:
+        rasterio.windows.Window: Blocks that together cover the window.
+
+    Examples:
+        >>> len(list(_split_window(Window(2, 2, 5, 5), (3, 3))))
+        4
+    """
+    (row_start, row_stop), (col_start, col_stop) = window.toranges()
+    row_start, row_stop = round(row_start), round(row_stop)
+    col_start, col_stop = round(col_start), round(col_stop)
+    for row in range(row_start, row_stop, block_shape[0]):
+        for column in range(col_start, col_stop, block_shape[1]):
+            yield Window.from_slices(
+                (row, min(row + block_shape[0], row_stop)),
+                (column, min(column + block_shape[1], col_stop)),
+            )
 
 
 def _windows(
