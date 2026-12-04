@@ -688,8 +688,9 @@ split between them in proportion to how much of it each one covers, so the
 grand total does not change. The shares are measured on the flat grid of
 longitude and latitude degrees, not on the ground. Degree-wide cells are
 smaller on the ground near the poles, so this is a share of the grid, not of
-the physical surface area. If you need shares of true ground area, reproject
-the raster to an equal-area system first.
+the physical surface area. Weighting by true ground area is not supported:
+the raster must be in longitude and latitude degrees, and a raster in an
+equal-area or other projected system is refused.
 
 ```python
 import population_exposure as pe

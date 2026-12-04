@@ -225,9 +225,9 @@ class _CellLayout:
             centered on -180 degrees.
 
         Raises:
-            ValueError: If the raster is not in longitude and latitude, or if
-                it is tilted (rotated or sheared) instead of having north at
-                the top.
+            ValueError: If the raster is not in longitude and latitude, if it
+                is tilted (rotated or sheared) instead of having north at the
+                top, or if it stores its values with a scale or offset.
 
         Examples:
             >>> import rasterio
@@ -250,6 +250,15 @@ class _CellLayout:
             raise ValueError(
                 "The population raster is tilted. Only rasters with north at the "
                 "top can be added up onto a grid."
+            )
+        if any(scale != 1.0 for scale in raster.scales) or any(
+            offset != 0.0 for offset in raster.offsets
+        ):
+            raise ValueError(
+                "The population raster stores its values with a scale or offset. "
+                "The checks and the grid sums would read different numbers, so "
+                "it cannot be added up onto a grid. Write the real population "
+                "counts into the file first."
             )
         west, south, east, north = raster.bounds
         longitudes = _Axis.cover(west, east, options)

@@ -260,3 +260,24 @@ def test_a_tilted_raster_is_refused(tmp_path: Path) -> None:
         dataset.write(np.ones((6, 6), dtype="int32"), 1)
     with pytest.raises(ValueError, match="tilted"):
         sum_population_to_grid(path, cell_size=4.0)
+
+
+def test_a_raster_with_a_scale_is_refused(tmp_path: Path) -> None:
+    """Stored values with a scale would be read differently by the two steps."""
+    path = tmp_path / "scaled.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=2,
+        width=2,
+        count=1,
+        dtype="int32",
+        crs="EPSG:4326",
+        transform=from_origin(-180, 90, 180, 90),
+        nodata=NODATA,
+    ) as dataset:
+        dataset.write(np.full((2, 2), 10, dtype="int32"), 1)
+        dataset.scales = (2.0,)
+    with pytest.raises(ValueError, match="scale or offset"):
+        sum_population_to_grid(path, cell_size=90.0)
