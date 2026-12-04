@@ -345,7 +345,13 @@ class AssignmentOptions:
             >>> AssignmentOptions().turned_on("allow_overlaps")
             False
         """
-        return bool(getattr(self, name) != _DEFAULTS[name])
+        value = getattr(self, name)
+        default = _DEFAULTS[name]
+        if default is None:
+            # An identity check, so an odd value that claims to equal None
+            # still counts as set.
+            return value is not None
+        return bool(value != default)
 
 
 _DEFAULTS = {item.name: item.default for item in fields(AssignmentOptions)}
@@ -716,6 +722,12 @@ def _pick_path(hazard: str | PathLike[str]) -> _Kind:
         ...
         ValueError: The hazard file must end in one of these: .geojson, .gpkg, .json, .shp, .tif, .tiff. Got '.py'.
     """
+    # A map-shape table or an open reader that is also a path (an unusual mix)
+    # is still a table or a reader, the same order the checks always had.
+    if isinstance(hazard, gpd.GeoDataFrame):
+        return _VectorKind(hazard)
+    if isinstance(hazard, DatasetReader):
+        return _RasterKind(hazard)
     path = _existing_path(hazard, parameter="hazard")
     suffix = path.suffix.lower()
     file_kinds = (_VectorKind, _RasterKind)

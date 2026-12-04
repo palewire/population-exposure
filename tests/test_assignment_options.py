@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import re
 from typing import TYPE_CHECKING, Any
 
 import geopandas as gpd
@@ -102,7 +103,7 @@ def test_an_option_that_does_not_apply_is_rejected_with_its_own_message(
     hazard = hazards(tmp_path)[kind]
     population = TABLE_POPULATION if kind == "table" else tmp_path / "population.tif"
 
-    with pytest.raises(ValueError, match=f"^{message}$"):
+    with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         pe.assign_population(
             hazard,
             population,
@@ -269,6 +270,34 @@ def test_a_table_that_is_also_a_file_path_is_read_as_a_path(tmp_path: Path) -> N
             return str(path)
 
     assert type(_pick_kind(PathTable())) is _RasterKind
+
+
+def test_a_geodataframe_that_is_also_a_path_stays_a_vector_frame(
+    tmp_path: Path,
+) -> None:
+    path = empty_file(tmp_path, "mixed.tif")
+
+    class PathFrame(os.PathLike, gpd.GeoDataFrame):
+        def __fspath__(self) -> str:
+            return str(path)
+
+    assert type(_pick_kind(PathFrame(geometry=[], crs="EPSG:4326"))) is _VectorKind
+
+
+def test_an_option_that_equals_none_still_counts_as_set() -> None:
+    class EqualsEverything(int):
+        def __eq__(self, other: object) -> bool:
+            return True
+
+        def __ne__(self, other: object) -> bool:
+            return False
+
+        __hash__ = int.__hash__
+
+    options = AssignmentOptions.__new__(AssignmentOptions)
+    object.__setattr__(options, "hazard_band", EqualsEverything(2))
+
+    assert options.turned_on("hazard_band")
 
 
 def test_a_geodataframe_goes_to_the_vector_kind_not_the_table_kind() -> None:
