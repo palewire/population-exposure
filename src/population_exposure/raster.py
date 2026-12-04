@@ -23,6 +23,7 @@ from rasterio.errors import RasterioIOError
 from rasterio.io import DatasetReader
 from rasterio.vrt import WarpedVRT
 from rasterio.windows import Window
+from rasterio.windows import transform as window_transform
 from shapely.geometry import Polygon
 
 from population_exposure._crs import (
@@ -123,14 +124,24 @@ class RasterAssignment:
         """
         with open_raster(self._hazard, parameter="hazard") as hazard:
             hazard_values = hazard.read(self.hazard_band, window=window, masked=True)
+        windows = (
+            [window] if window is not None else _windows(self.shape, self._block_shape)
+        )
         with open_raster(self._population, parameter="population") as population:
-            with _aligned_population_reader(
-                population,
-                crs=self.crs,
-                transform=self.transform,
-                shape=self.shape,
-            ) as aligned:
-                population_values = aligned.read(1, window=window, masked=True)
+            population_values = np.ma.masked_all(hazard_values.shape, dtype="float64")
+            for block in windows:
+                with _aligned_population_reader(
+                    population,
+                    crs=self.crs,
+                    transform=self.transform,
+                    window=block,
+                ) as aligned:
+                    values = aligned.read(1, masked=True)
+                if window is not None:
+                    population_values = values
+                else:
+                    (row_start, row_stop), (col_start, col_stop) = block.toranges()
+                    population_values[row_start:row_stop, col_start:col_stop] = values
         return hazard_values, population_values
 
     def iter_blocks(
@@ -155,18 +166,19 @@ class RasterAssignment:
         with (
             open_raster(self._hazard, parameter="hazard") as hazard,
             open_raster(self._population, parameter="population") as population,
-            _aligned_population_reader(
-                population,
-                crs=self.crs,
-                transform=self.transform,
-                shape=self.shape,
-            ) as aligned,
         ):
             for window in _windows(self.shape, self._block_shape):
+                with _aligned_population_reader(
+                    population,
+                    crs=self.crs,
+                    transform=self.transform,
+                    window=window,
+                ) as aligned:
+                    values = aligned.read(1, masked=True)
                 yield (
                     window,
                     hazard.read(self.hazard_band, window=window, masked=True),
-                    aligned.read(1, window=window, masked=True),
+                    values,
                 )
 
 
@@ -1162,22 +1174,25 @@ def _aligned_population_reader(
     *,
     crs: CRS,
     transform: Affine,
-    shape: tuple[int, int],
+    window: Window,
 ) -> Generator[WarpedVRT]:
-    """Yield a view of the population raster on the hazard grid.
+    """Yield a view of the population raster on one block of the hazard grid.
 
     The view is virtual. Nothing is copied to disk. Values are worked out as
-    they are read.
+    they are read. Each view covers only one small block, because some GDAL
+    versions (the one inside Rasterio 1.4.x) lose part of the last source
+    column when a single large view is warped in one step.
 
     Args:
         population: The open population raster.
         crs: The hazard coordinate system.
-        transform: The transform of the hazard grid, which places its cells on the map.
-        shape: The hazard grid shape as rows and columns.
+        transform: The transform of the whole hazard grid, which places its
+            cells on the map.
+        window: The block of hazard cells the view should cover.
 
     Yields:
         rasterio.vrt.WarpedVRT: A reader that shows the population on the
-        hazard grid.
+        cells of the block.
 
     Examples:
         >>> import rasterio
@@ -1186,7 +1201,7 @@ def _aligned_population_reader(
         ...         raster,
         ...         crs=raster.crs,
         ...         transform=raster.transform,
-        ...         shape=raster.shape,
+        ...         window=Window(0, 0, 10, 10),
         ...     ) as aligned:
         ...         aligned.shape
         (10, 10)
@@ -1194,9 +1209,9 @@ def _aligned_population_reader(
     with WarpedVRT(
         population,
         crs=crs,
-        transform=transform,
-        height=shape[0],
-        width=shape[1],
+        transform=window_transform(window, transform),
+        height=round(window.height),
+        width=round(window.width),
         src_nodata=population.nodata,
         nodata=np.nan,
         resampling=Resampling.sum,
@@ -1243,22 +1258,22 @@ def _aligned_population_total(
         10.0
     """
     total = 0.0
-    with _aligned_population_reader(
-        population,
-        crs=crs,
-        transform=transform,
-        shape=shape,
-    ) as aligned:
-        for window in _windows(shape, block_shape):
-            values = aligned.read(1, window=window, masked=True)
-            valid = np.asarray(values.compressed(), dtype=float)
-            if not np.isfinite(valid).all():  # pragma: no cover
-                raise ValueError(
-                    "Population on the hazard grid has values that are not real numbers, other than no-data."
-                )
-            if (valid < 0).any():  # pragma: no cover
-                raise ValueError("Population on the hazard grid has negative values.")
-            total += float(valid.sum(dtype=np.float64))
+    for window in _windows(shape, block_shape):
+        with _aligned_population_reader(
+            population,
+            crs=crs,
+            transform=transform,
+            window=window,
+        ) as aligned:
+            values = aligned.read(1, masked=True)
+        valid = np.asarray(values.compressed(), dtype=float)
+        if not np.isfinite(valid).all():  # pragma: no cover
+            raise ValueError(
+                "Population on the hazard grid has values that are not real numbers, other than no-data."
+            )
+        if (valid < 0).any():  # pragma: no cover
+            raise ValueError("Population on the hazard grid has negative values.")
+        total += float(valid.sum(dtype=np.float64))
     return total
 
 
