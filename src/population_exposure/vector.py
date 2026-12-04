@@ -237,6 +237,7 @@ def assign_vector_population(
             geometries=geometries,
             allow_partial_coverage=allow_partial_coverage,
         )
+        outside = coverage <= 0.0
         working = gpd.GeoDataFrame(
             {_ROW_ID: np.arange(len(geometries), dtype=np.int64)},
             geometry=geometries,
@@ -263,6 +264,7 @@ def assign_vector_population(
             data,
             index=source.index,
             allow_missing_population_data=allow_missing_population_data,
+            outside=outside,
         )
         surface_coverage = (
             _surface_coverage_fractions(
@@ -270,6 +272,7 @@ def assign_vector_population(
                 population_reader,
                 population_reader.crs,
                 covered=covered,
+                outside=outside,
             )
             if allow_partial_coverage
             else None
@@ -693,6 +696,7 @@ def _surface_coverage_fractions(
     population_crs: object,
     *,
     covered: np.ndarray,
+    outside: np.ndarray,
 ) -> np.ndarray:
     """Return the approximate share of each feature's real surface area that is covered.
 
@@ -718,6 +722,8 @@ def _surface_coverage_fractions(
         population_crs: The coordinate system of the population raster.
         covered: True for each feature that the strict rule counts as fully
             inside the population raster.
+        outside: True for each feature entirely outside the population
+            raster. These get a share of exactly 0.
 
     Returns:
         numpy.ndarray: One share between 0 and 1 for each feature, measured on
@@ -734,14 +740,17 @@ def _surface_coverage_fractions(
         ...         raster,
         ...         raster.crs,
         ...         covered=np.array([True]),
+        ...         outside=np.array([False]),
         ...     )
         array([1.])
     """
     footprint = raster_footprint(population)
+    measured = np.flatnonzero(~outside)
+    reached = [geometries[position] for position in measured]
     covered_geometries = [
-        _polygonal_geometry(geometry.intersection(footprint)) for geometry in geometries
+        _polygonal_geometry(geometry.intersection(footprint)) for geometry in reached
     ]
-    geographic_geometries = _geographic_geometries(geometries, population_crs)
+    geographic_geometries = _geographic_geometries(reached, population_crs)
     geographic_covered = _geographic_geometries(covered_geometries, population_crs)
     full_areas = np.asarray(
         [_geodesic_area(geometry) for geometry in geographic_geometries],
@@ -751,7 +760,8 @@ def _surface_coverage_fractions(
         [_geodesic_area(geometry) for geometry in geographic_covered],
         dtype=float,
     )
-    fractions = np.clip(covered_areas / full_areas, 0.0, 1.0)
+    fractions = np.zeros(len(geometries), dtype=float)
+    fractions[measured] = np.clip(covered_areas / full_areas, 0.0, 1.0)
     # The measurement on the Earth's surface is approximate, so a feature that is
     # barely incomplete can measure as fully covered. Keep it just below 1, so a
     # share of exactly 1 always means the strict rule counted the feature as
@@ -1040,8 +1050,10 @@ def _require_coverage(
         None.
 
     Raises:
-        PartialCoverageError: If a feature is entirely outside the raster, or if a feature is
-            partly outside it and partial coverage was not allowed.
+        PartialCoverageError: If a feature is partly or entirely outside the raster and
+            partial coverage was not allowed. When partial coverage is allowed, a
+            feature entirely outside the raster does not raise. It is reported with
+            zero coverage and no population.
 
     Examples:
         >>> import numpy as np
@@ -1058,7 +1070,7 @@ def _require_coverage(
         ...     )
     """
     outside = coverage <= 0.0
-    if outside.any():
+    if outside.any() and not allow_partial_coverage:
         count = int(outside.sum())
         noun = "feature" if count == 1 else "features"
         verb = "falls" if count == 1 else "fall"
@@ -1066,8 +1078,11 @@ def _require_coverage(
             f"{count} hazard {noun} {verb} entirely outside the population "
             f"raster: {_describe_rows(index, outside, coverage)}. "
             f"{_wrapping_note(population, geometries, outside)}"
-            "Use a population raster that covers the hazard, or fix the "
-            "geometry."
+            "Use a population raster that covers the hazard, fix the "
+            "geometry, or allow partial coverage with "
+            "pe.assign_population(hazard, population, "
+            "allow_partial_coverage=True). That returns NaN population and "
+            "zero coverage for those features."
         )
     if allow_partial_coverage:
         return
@@ -1233,7 +1248,8 @@ def _ordered_totals(
             feature.
         expected_rows: The number of hazard features asked for.
         spatial_coverage: The share of each feature inside the raster, already
-            checked to be greater than zero.
+            checked. A feature entirely outside the raster has a share of zero
+            and gets ``NaN``.
 
     Returns:
         tuple[numpy.ndarray, numpy.ndarray]: One population total (zero or more)
@@ -1267,7 +1283,7 @@ def _ordered_totals(
     if (
         spatial_coverage.shape != (expected_rows,)
         or not np.isfinite(spatial_coverage).all()
-        or (spatial_coverage <= 0).any()
+        or (spatial_coverage < 0).any()
     ):
         raise RuntimeError(
             "Coverage must be checked before population totals are worked out."
@@ -1354,6 +1370,7 @@ def _require_population_data(
     *,
     index: pd.Index,
     allow_missing_population_data: bool,
+    outside: np.ndarray,
 ) -> None:
     """Check that the population raster has values under every feature.
 
@@ -1363,13 +1380,16 @@ def _require_population_data(
         index: The hazard index, used to name the affected features.
         allow_missing_population_data: True when the caller accepts ``NaN`` for features that
             have no population values.
+        outside: True for each feature entirely outside the raster. These
+            were already allowed by partial coverage, so they are not
+            checked here.
 
     Returns:
         None.
 
     Raises:
-        MissingPopulationDataError: If the raster has no values under a feature and missing data
-            was not allowed.
+        MissingPopulationDataError: If the raster has no values under a feature that sits
+            inside it and missing data was not allowed.
 
     Examples:
         >>> import numpy as np
@@ -1378,11 +1398,12 @@ def _require_population_data(
         ...     np.array([1.0]),
         ...     index=pd.Index([0]),
         ...     allow_missing_population_data=False,
+        ...     outside=np.array([False]),
         ... )
     """
     if allow_missing_population_data:
         return
-    missing = data <= 0.0
+    missing = (data <= 0.0) & ~outside
     if not missing.any():
         return
     count = int(missing.sum())

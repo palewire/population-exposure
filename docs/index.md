@@ -192,8 +192,8 @@ inputs you give it.
 | `allow_overlaps` | Allows polygons that overlap each other. The default is `False`, because adding up separate totals for overlapping shapes would count the shared area more than once. Only used with map-shape hazards. |
 | `keep_polygon_parts` | Accepts a map shape that is a GeometryCollection (a bundle of mixed shape types, such as polygons plus stray lines or points, which some county boundary files contain) by keeping only its polygon parts. Lines and points are dropped for the calculation, never widened into areas. The default is `False`, so a collection stops with an error that points to this option. A collection with no polygon parts at all always stops with an error. Your result keeps the original shapes, and the rows that lost parts are listed under `rows_with_dropped_parts` in `result.attrs["population_assignment"]` (only when the option is on). Only used with map-shape hazards. |
 | `allow_reprojection` | Lets the package convert between coordinate systems for you. (A coordinate system, or CRS, is the way a map turns locations on the round Earth into flat numbers.) For map-shape hazards, the shapes are moved into the population raster's CRS. For raster hazards, the population raster is reshaped to fit the hazard's CRS and grid. The default is `False`, so a mismatch stops with an error. |
-| `allow_partial_coverage` | Allows a hazard that reaches past the outer edge of the population raster, and reports how much of it the raster covered. The default is `False`, so a hazard only partly covered stops with an error. Used with map-shape and raster hazards. |
-| `allow_missing_population_data` | Allows a hazard where the population raster has no values anywhere. The default is `False`, so a hazard that sits only on no-data stops with an error. Map-shape features get `NaN` (not a number, meaning unknown), never `0`. A hazard with only some missing data needs no permission. It is always allowed and always reported. Used with map-shape and raster hazards. |
+| `allow_partial_coverage` | Allows a hazard that reaches past the outer edge of the population raster, and reports how much of it the raster covered. This includes a hazard entirely outside the raster, which gets zero coverage and no population (`NaN` for a map shape). The default is `False`, so a hazard only partly covered stops with an error. Used with map-shape and raster hazards. |
+| `allow_missing_population_data` | Allows a hazard where the population raster has no values anywhere. The default is `False`, so a hazard that sits only on no-data stops with an error. Map-shape features get `NaN` (not a number, meaning unknown), never `0`. This works row by row: if only some features have no values, only those rows are `NaN` and the rest are worked out as usual. A hazard with only some missing data needs no permission. It is always allowed and always reported. Used with map-shape and raster hazards. |
 | `hazard_band` | The number of the hazard band to use, counting from 1. Only used with hazard rasters that have more than one band (layer). A raster with one band uses band 1 automatically. |
 | `conservation_tolerance` | How far the totals may differ when a population raster is lined up with a hazard raster. This checks only the math of moving counts onto a new grid. Only used with raster hazards. It defaults to `1e-6` when both rasters use the same CRS, or `1e-3` when `allow_reprojection=True`. |
 
@@ -205,6 +205,17 @@ the report afterwards to see which rows lost something.
 result = pe.assign_population(counties, population, keep_polygon_parts=True)
 result.attrs["population_assignment"]["rows_with_dropped_parts"]
 ```
+
+The package returns population as a plain number with any fraction a cell
+share leaves behind. It does not round to whole people, because rounding hides
+real uncertainty. If you want whole people, round the column yourself:
+
+```python
+exposed = pe.assign_population(hazard, population)
+exposed["population"] = exposed["population"].round()
+```
+
+`NaN` stays `NaN` when you round.
 
 For tables, the key values must be filled in and must be unique in both inputs.
 The package never rounds them, trims spaces, or cleans them up in any other way.
@@ -411,8 +422,12 @@ total.
 Coverage is measured against the raster's outer edge only. No-data cells inside
 that edge still count as covered. So an ordinary coastal polygon passes the
 coverage test and is judged on data support instead. A feature that sits
-completely outside the raster is always an error, even if you allow partial
-coverage. The package cannot work out the physical-area share for a polygon that
+completely outside the raster is an error by default. With
+`allow_partial_coverage=True` it is not an error. That feature gets `NaN`
+population, a `population_coverage_fraction` of `0.0`, and `False` for both
+`population_coverage_complete` and `population_data_complete` (its
+`population_data_fraction` is `0.0`). The other features in the same batch are
+worked out as usual. The package cannot work out the physical-area share for a polygon that
 covers half the Earth or more, or comes too close to that size to measure
 reliably. Split a polygon like that into smaller ones first.
 
@@ -575,8 +590,11 @@ them as unknown.
 ```
 
 Use `allow_partial_coverage=True` to accept this and read the two coverage keys.
-A hazard raster that is entirely outside the population raster is always an
-error, and the error lists the bounds of both. If the population raster has no
+A hazard raster that is entirely outside the population raster is an error by
+default, and the error lists the bounds of both. With
+`allow_partial_coverage=True` it is not an error. The coverage fraction is `0.0`,
+the data fraction is `0.0`, both "complete" keys are `False`, and every cell
+comes back without a population value. If the population raster has no
 values anywhere under the hazard grid, you get a `MissingPopulationDataError`,
 unless you pass `allow_missing_population_data=True`.
 

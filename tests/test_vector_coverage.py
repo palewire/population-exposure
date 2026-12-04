@@ -140,13 +140,12 @@ def test_features_reaching_outside_raise_by_default(
     assert "allow_partial_coverage=True" in message
 
 
-def test_feature_entirely_outside_still_raises(tmp_path: Path) -> None:
+def test_feature_entirely_outside_raises_by_default(tmp_path: Path) -> None:
     population = write_population(tmp_path / "population.tif")
     hazard = gpd.GeoDataFrame(geometry=[box(10, 10, 11, 11)], crs="EPSG:3857")
 
-    for allow in (False, True):
-        with pytest.raises(pe.PartialCoverageError, match="entirely outside"):
-            pe.assign_population(hazard, population, allow_partial_coverage=allow)
+    with pytest.raises(pe.PartialCoverageError, match="entirely outside"):
+        pe.assign_population(hazard, population)
 
 
 def test_opting_in_returns_the_partial_total_and_its_coverage(

@@ -16,6 +16,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The returned shapes are not changed, and the rows that lost parts are listed
   under `rows_with_dropped_parts` in the result's `attrs`.
 
+### Changed
+
+- With `allow_partial_coverage=True`, a map shape or hazard raster that sits
+  entirely outside the population grid no longer stops with an error. A map
+  shape gets `NaN` population, and a hazard raster gets no population values.
+  Coverage is reported as `0.0` and not complete, and data support as `0.0` and
+  not complete. Other rows in the same batch are worked out as usual. Without
+  the option, such a hazard still raises `PartialCoverageError`, and the message
+  now mentions the option.
+- The docs now say that `allow_missing_population_data=True` already returns
+  `NaN` only for the rows that have no values, and show how to round population
+  to whole people with `.round()`. The library has no rounding option on
+  purpose.
+
 ### Fixed
 
 - The raster path no longer loses people when the GDAL inside some Rasterio

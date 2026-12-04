@@ -215,13 +215,11 @@ class TestVectorSupport:
         "options",
         [
             {},
-            {"allow_partial_coverage": True},
             {"allow_missing_population_data": True},
-            {"allow_partial_coverage": True, "allow_missing_population_data": True},
         ],
-        ids=["strict", "partial", "missing", "both"],
+        ids=["strict", "missing"],
     )
-    def test_a_feature_entirely_outside_is_always_an_error(
+    def test_a_feature_entirely_outside_is_an_error_without_partial_coverage(
         self,
         tmp_path: Path,
         options: dict[str, bool],
@@ -369,6 +367,7 @@ class TestVectorSupport:
                 reader,
                 reader.crs,
                 covered=np.array([False]),
+                outside=np.array([False]),
             )
 
         assert shares[0] < 1.0
@@ -615,13 +614,11 @@ class TestRasterSupport:
         "options",
         [
             {},
-            {"allow_partial_coverage": True},
             {"allow_missing_population_data": True},
-            {"allow_partial_coverage": True, "allow_missing_population_data": True},
         ],
-        ids=["strict", "partial", "missing", "both"],
+        ids=["strict", "missing"],
     )
-    def test_a_hazard_entirely_outside_is_always_an_error(
+    def test_a_hazard_entirely_outside_is_an_error_without_partial_coverage(
         self,
         tmp_path: Path,
         options: dict[str, bool],
