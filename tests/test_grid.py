@@ -212,3 +212,30 @@ def test_grid_keeps_every_person(
             expected -= 1
         assert found == expected
     assert len(frame) == frame.longitude.nunique() * frame.latitude.nunique()
+
+
+def test_raster_in_grads_is_refused(tmp_path: Path) -> None:
+    """A geographic raster that is not in degrees would give wrong cell sizes."""
+    path = tmp_path / "grads.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=2,
+        width=2,
+        count=1,
+        dtype="int32",
+        crs="EPSG:4807",
+        transform=from_origin(-200, 100, 200, 100),
+    ) as dataset:
+        dataset.write(np.ones((2, 2), dtype="int32"), 1)
+    with pytest.raises(ValueError, match="in degrees"):
+        sum_population_to_grid(path)
+
+
+def test_seam_wraps_even_when_cell_edges_are_off_by_rounding(half_degree) -> None:
+    """Centers at plus and minus 180 that differ by rounding noise still combine."""
+    path, values = half_degree
+    frame = sum_population_to_grid(path, cell_size=180 / 39)
+    assert frame.longitude.max() < 179.0
+    assert frame.population.sum() == pytest.approx(values.sum(), rel=1e-6)

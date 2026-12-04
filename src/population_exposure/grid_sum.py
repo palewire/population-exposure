@@ -18,8 +18,10 @@ import pandas as pd
 import shapely
 from exactextract import exact_extract
 from pydantic import BaseModel, ConfigDict, field_validator
+from pyproj import CRS
 from shapely.geometry import MultiPolygon, box
 
+from population_exposure._crs import _longitude_half_turn
 from population_exposure.raster import (
     SAME_CRS_CONSERVATION_TOLERANCE,
     RasterSource,
@@ -230,7 +232,14 @@ class _CellLayout:
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
             ...     _CellLayout.for_raster(raster, GridOptions(cell_size=0.25))
         """
-        if raster.crs is None or not raster.crs.is_geographic:
+        half_turn = (
+            None
+            if raster.crs is None
+            else _longitude_half_turn(
+                CRS.from_wkt(raster.crs.to_wkt()), parameter="population"
+            )
+        )
+        if half_turn is None or not math.isclose(half_turn, 180.0, abs_tol=1e-9):
             raise ValueError(
                 "The population raster must use longitude and latitude in degrees "
                 "to be added up onto a grid."
@@ -248,8 +257,12 @@ class _CellLayout:
             and options.centers_on_multiples
             and spans_world
             and len(longitudes.centers) > 1
-            and longitudes.centers[0] == -180.0
-            and longitudes.centers[-1] == 180.0
+            and math.isclose(
+                longitudes.centers[0], -180.0, abs_tol=_EDGE_ROUNDING * 1e3
+            )
+            and math.isclose(
+                longitudes.centers[-1], 180.0, abs_tol=_EDGE_ROUNDING * 1e3
+            )
         )
         if wraps:
             longitudes = _Axis(longitudes.edges[:-1], longitudes.centers[:-1])
