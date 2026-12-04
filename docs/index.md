@@ -176,10 +176,10 @@ cells it covers) and from the exact table match shown below.
 ## `assign_population()` options
 
 `assign_population(hazard, population, *, cell_columns=("longitude",
-"latitude"), population_column="population", antimeridian="error", allow_overlaps=False,
-allow_reprojection=False, allow_partial_coverage=False,
-allow_missing_population_data=False, hazard_band=None,
-conservation_tolerance=None)` picks the right method based on the kinds of
+"latitude"), population_column="population", antimeridian="error",
+allow_overlaps=False, keep_polygon_parts=False, allow_reprojection=False,
+allow_partial_coverage=False, allow_missing_population_data=False,
+hazard_band=None, conservation_tolerance=None)` picks the right method based on the kinds of
 inputs you give it.
 
 | Option | Meaning |
@@ -190,11 +190,21 @@ inputs you give it.
 | `population_column` | The name of the new column that holds the population. It defaults to `population`. It cannot be the name of a column the hazard already has. |
 | `antimeridian` | What to do with a shape in longitude and latitude that crosses the antimeridian (the line at 180 degrees longitude, where the map wraps around) without being split in two. The safe default, `"error"`, stops with an error. `"split"` takes the short way across the line for the calculation only, and leaves the shapes in your result unchanged. Only used with map-shape hazards. |
 | `allow_overlaps` | Allows polygons that overlap each other. The default is `False`, because adding up separate totals for overlapping shapes would count the shared area more than once. Only used with map-shape hazards. |
+| `keep_polygon_parts` | Accepts a map shape that is a GeometryCollection (a bundle of mixed shape types, such as polygons plus stray lines or points, which some county boundary files contain) by keeping only its polygon parts. Lines and points are dropped for the calculation, never widened into areas. The default is `False`, so a collection stops with an error that points to this option. A collection with no polygon parts at all always stops with an error. Your result keeps the original shapes, and the rows that lost parts are listed under `rows_with_dropped_parts` in `result.attrs["population_assignment"]` (only when the option is on). Only used with map-shape hazards. |
 | `allow_reprojection` | Lets the package convert between coordinate systems for you. (A coordinate system, or CRS, is the way a map turns locations on the round Earth into flat numbers.) For map-shape hazards, the shapes are moved into the population raster's CRS. For raster hazards, the population raster is reshaped to fit the hazard's CRS and grid. The default is `False`, so a mismatch stops with an error. |
 | `allow_partial_coverage` | Allows a hazard that reaches past the outer edge of the population raster, and reports how much of it the raster covered. The default is `False`, so a hazard only partly covered stops with an error. Used with map-shape and raster hazards. |
 | `allow_missing_population_data` | Allows a hazard where the population raster has no values anywhere. The default is `False`, so a hazard that sits only on no-data stops with an error. Map-shape features get `NaN` (not a number, meaning unknown), never `0`. A hazard with only some missing data needs no permission. It is always allowed and always reported. Used with map-shape and raster hazards. |
 | `hazard_band` | The number of the hazard band to use, counting from 1. Only used with hazard rasters that have more than one band (layer). A raster with one band uses band 1 automatically. |
 | `conservation_tolerance` | How far the totals may differ when a population raster is lined up with a hazard raster. This checks only the math of moving counts onto a new grid. Only used with raster hazards. It defaults to `1e-6` when both rasters use the same CRS, or `1e-3` when `allow_reprojection=True`. |
+
+Some boundary files hold GeometryCollections, which mix polygons with lines or
+points. Pass `keep_polygon_parts=True` to count only the polygon parts. Check
+the report afterwards to see which rows lost something.
+
+```python
+result = pe.assign_population(counties, population, keep_polygon_parts=True)
+result.attrs["population_assignment"]["rows_with_dropped_parts"]
+```
 
 For tables, the key values must be filled in and must be unique in both inputs.
 The package never rounds them, trims spaces, or cleans them up in any other way.

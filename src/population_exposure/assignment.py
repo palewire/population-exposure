@@ -44,6 +44,7 @@ def assign_population(
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
+    keep_polygon_parts: bool = False,
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
@@ -61,6 +62,7 @@ def assign_population(
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
+    keep_polygon_parts: bool = False,
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
@@ -78,6 +80,7 @@ def assign_population(
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
+    keep_polygon_parts: bool = False,
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
@@ -95,6 +98,7 @@ def assign_population(
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
+    keep_polygon_parts: bool = False,
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
@@ -111,6 +115,7 @@ def assign_population(
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
+    keep_polygon_parts: bool = False,
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
@@ -170,6 +175,16 @@ def assign_population(
             changed.
         allow_overlaps: True to allow vector polygons that overlap each other.
             It applies only to vector hazards.
+        keep_polygon_parts: True to accept a vector shape that is a
+            GeometryCollection (a mix of shape types) by keeping only its
+            polygon parts for the calculation. Lines and points in the
+            collection are dropped, never widened into polygons. A collection
+            with no polygon parts still raises an error. The geometry you get
+            back is not changed, and the rows that lost parts are listed under
+            ``"rows_with_dropped_parts"`` in the ``population_assignment``
+            entry of ``attrs``. The list appears only when the option is on.
+            The default, False, rejects collections. It applies only to
+            vector hazards.
         allow_reprojection: True to convert vector shapes into the CRS of the
             population raster. For raster hazards, True converts the
             population raster into the CRS and grid of the hazard. It applies
@@ -230,6 +245,7 @@ def assign_population(
         population_column=population_column,
         antimeridian=antimeridian,
         allow_overlaps=allow_overlaps,
+        keep_polygon_parts=keep_polygon_parts,
         allow_reprojection=allow_reprojection,
         allow_partial_coverage=allow_partial_coverage,
         allow_missing_population_data=allow_missing_population_data,
@@ -248,6 +264,7 @@ def assign_population(
             population_column=population_column,
             antimeridian=antimeridian,
             allow_overlaps=allow_overlaps,
+            keep_polygon_parts=keep_polygon_parts,
             allow_reprojection=allow_reprojection,
             allow_partial_coverage=allow_partial_coverage,
             allow_missing_population_data=allow_missing_population_data,
@@ -259,6 +276,7 @@ def assign_population(
         _reject_vector_only_options(
             antimeridian=antimeridian,
             allow_overlaps=allow_overlaps,
+            keep_polygon_parts=keep_polygon_parts,
         )
         return assign_raster_population(
             hazard,
@@ -287,6 +305,7 @@ def assign_population(
                 population_column=population_column,
                 antimeridian=antimeridian,
                 allow_overlaps=allow_overlaps,
+                keep_polygon_parts=keep_polygon_parts,
                 allow_reprojection=allow_reprojection,
                 allow_partial_coverage=allow_partial_coverage,
                 allow_missing_population_data=allow_missing_population_data,
@@ -299,6 +318,7 @@ def assign_population(
             _reject_vector_only_options(
                 antimeridian=antimeridian,
                 allow_overlaps=allow_overlaps,
+                keep_polygon_parts=keep_polygon_parts,
             )
             return assign_raster_population(
                 path,
@@ -323,6 +343,7 @@ def assign_population(
         _reject_vector_only_options(
             antimeridian=antimeridian,
             allow_overlaps=allow_overlaps,
+            keep_polygon_parts=keep_polygon_parts,
         )
         _reject_spatial_only_options(
             allow_partial_coverage=allow_partial_coverage,
@@ -443,6 +464,7 @@ def _validate_common_options(
     population_column: str,
     antimeridian: Literal["error", "split"],
     allow_overlaps: bool,
+    keep_polygon_parts: bool,
     allow_reprojection: bool,
     allow_partial_coverage: bool,
     allow_missing_population_data: bool,
@@ -455,6 +477,7 @@ def _validate_common_options(
         population_column: Name of the population column to add.
         antimeridian: How to handle vector shapes that cross the antimeridian.
         allow_overlaps: True to allow overlapping vector polygons.
+        keep_polygon_parts: True to keep only the polygon parts of collections.
         allow_reprojection: True to allow converting to a different CRS.
         allow_partial_coverage: True to allow hazards that are only partly covered.
         allow_missing_population_data: True to allow hazards the population
@@ -476,6 +499,7 @@ def _validate_common_options(
         ...     population_column="population",
         ...     antimeridian="error",
         ...     allow_overlaps=False,
+        ...     keep_polygon_parts=False,
         ...     allow_reprojection=False,
         ...     allow_partial_coverage=False,
         ...     allow_missing_population_data=False,
@@ -489,6 +513,7 @@ def _validate_common_options(
         raise ValueError("antimeridian must be 'error' or 'split'.")
     for name, value in (
         ("allow_overlaps", allow_overlaps),
+        ("keep_polygon_parts", keep_polygon_parts),
         ("allow_reprojection", allow_reprojection),
         ("allow_partial_coverage", allow_partial_coverage),
         ("allow_missing_population_data", allow_missing_population_data),
@@ -514,12 +539,14 @@ def _reject_vector_only_options(
     *,
     antimeridian: Literal["error", "split"],
     allow_overlaps: bool,
+    keep_polygon_parts: bool,
 ) -> None:
     """Reject options that only work with vector hazards.
 
     Args:
         antimeridian: How to handle vector shapes that cross the antimeridian.
         allow_overlaps: True to allow overlapping vector polygons.
+        keep_polygon_parts: True to keep only the polygon parts of collections.
 
     Returns:
         None.
@@ -531,12 +558,15 @@ def _reject_vector_only_options(
         >>> _reject_vector_only_options(
         ...     antimeridian="error",
         ...     allow_overlaps=False,
+        ...     keep_polygon_parts=False,
         ... )
     """
     if antimeridian != "error":
         raise ValueError("antimeridian applies only to vector hazards.")
     if allow_overlaps:
         raise ValueError("allow_overlaps applies only to vector hazards.")
+    if keep_polygon_parts:
+        raise ValueError("keep_polygon_parts applies only to vector hazards.")
 
 
 def _reject_spatial_only_options(

@@ -88,6 +88,7 @@ def assign_vector_population(
     population_column: str,
     antimeridian: AntimeridianMode,
     allow_overlaps: bool,
+    keep_polygon_parts: bool,
     allow_reprojection: bool,
     allow_partial_coverage: bool,
     allow_missing_population_data: bool,
@@ -127,6 +128,10 @@ def assign_vector_population(
             without being split, or ``"split"`` to fix them for the
             calculation.
         allow_overlaps: True to allow polygons that overlap each other.
+        keep_polygon_parts: True to keep only the polygon parts of a
+            GeometryCollection and drop its lines and points. The returned
+            geometry is not changed. The index labels of rows that lost parts
+            are listed in ``attrs``.
         allow_reprojection: True to automatically convert the hazard shapes to
             the population coordinate system.
         allow_partial_coverage: True to allow features that reach outside the
@@ -155,14 +160,30 @@ def assign_vector_population(
         ...     population_column="population",
         ...     antimeridian="error",
         ...     allow_overlaps=False,
+        ...     keep_polygon_parts=False,
         ...     allow_reprojection=False,
         ...     allow_partial_coverage=False,
         ...     allow_missing_population_data=False,
         ... )
     """
     source = _load_vector(hazard)
+    checked = source
+    dropped_rows: list[object] = []
+    merge_rows: list[int] = []
+    if keep_polygon_parts:
+        # When splitting at the antimeridian, each part is split on its own
+        # first, and the parts are merged afterwards. Merging first could let
+        # a wide wrapped polygon swallow a polygon that sits inside it.
+        merge_early = antimeridian != "split"
+        checked, dropped_rows = _with_polygon_parts_only(source, merge=merge_early)
+        if not merge_early:
+            merge_rows = [
+                position
+                for position, geometry in enumerate(source.geometry.to_numpy())
+                if isinstance(geometry, shapely.GeometryCollection)
+            ]
     _validate_vector(
-        source,
+        checked,
         population_column=population_column,
         antimeridian=antimeridian,
         allow_partial_coverage=allow_partial_coverage,
@@ -189,10 +210,11 @@ def assign_vector_population(
             allow_reprojection=allow_reprojection,
         )
         geometries = _geometries_on_population_grid(
-            source,
+            checked,
             population_reader,
             reprojecting=reprojecting,
             antimeridian=antimeridian,
+            merge_rows=merge_rows,
         )
         if (antimeridian == "split" or reprojecting) and not shapely.is_valid(
             np.asarray(geometries, dtype=object)
@@ -272,6 +294,7 @@ def assign_vector_population(
             "reprojected": reprojecting,
             "partial_coverage_allowed": allow_partial_coverage,
             "missing_population_data_allowed": allow_missing_population_data,
+            **({"rows_with_dropped_parts": dropped_rows} if keep_polygon_parts else {}),
         },
         "population_source": population_metadata,
     }
@@ -304,6 +327,153 @@ def _load_vector(hazard: gpd.GeoDataFrame | Path) -> gpd.GeoDataFrame:
         return cast("gpd.GeoDataFrame", gpd.read_file(hazard, engine="pyogrio"))
     except DataSourceError as error:
         raise ValueError(f"The hazard vector could not be read: {hazard}.") from error
+
+
+def _with_polygon_parts_only(
+    hazard: gpd.GeoDataFrame,
+    *,
+    merge: bool = True,
+) -> tuple[gpd.GeoDataFrame, list[object]]:
+    """Replace each GeometryCollection with only its polygon parts.
+
+    Nested collections are flattened. Lines, points and empty parts are
+    dropped, never widened into polygons. Other shapes, and rows with no
+    geometry, are left as they are for the usual checks.
+
+    Args:
+        hazard: The loaded hazard features. This table is not changed.
+        merge: True to merge the polygon parts of each collection into one
+            clean shape. False to only group them, so they can be split at the
+            antimeridian one by one and merged afterwards.
+
+    Returns:
+        tuple[geopandas.GeoDataFrame, list[object]]: A copy of the table with
+        collections replaced by a Polygon or MultiPolygon, and the index
+        labels of the rows that lost parts.
+
+    Raises:
+        ValueError: If a collection has no polygon parts at all.
+
+    Examples:
+        >>> import geopandas as gpd
+        >>> from shapely.geometry import GeometryCollection, LineString, box
+        >>> hazard = gpd.GeoDataFrame(
+        ...     geometry=[
+        ...         GeometryCollection([box(0, 0, 1, 1), LineString([(0, 0), (1, 1)])])
+        ...     ],
+        ...     crs="EPSG:3857",
+        ... )
+        >>> cleaned, dropped = _with_polygon_parts_only(hazard)
+        >>> cleaned.geometry.iloc[0].geom_type, dropped
+        ('Polygon', [0])
+    """
+    geometries = list(hazard.geometry.to_numpy())
+    dropped: list[object] = []
+    for position, geometry in enumerate(geometries):
+        if not isinstance(geometry, shapely.GeometryCollection):
+            continue
+        polygons, other_parts = _flat_polygons(geometry)
+        label = hazard.index[position]
+        if not polygons:
+            raise ValueError(
+                f"The hazard vector has a GeometryCollection at row {label!r} "
+                "with no polygon parts, so there is nothing to count."
+            )
+        if other_parts:
+            dropped.append(label)
+        if merge:
+            geometries[position] = _combine_polygons(polygons)
+        elif len(polygons) == 1:
+            geometries[position] = polygons[0]
+        else:
+            geometries[position] = shapely.MultiPolygon(polygons)
+    cleaned = cast("gpd.GeoDataFrame", hazard.copy())
+    cleaned[hazard.geometry.name] = gpd.GeoSeries(
+        geometries, index=hazard.index, crs=hazard.crs
+    )
+    return cleaned, dropped
+
+
+def _merge_split_parts(parts: list[BaseGeometry]) -> BaseGeometry:
+    """Merge shapes that were split one by one back into a single shape.
+
+    Args:
+        parts: Polygons or MultiPolygons, already split at the antimeridian.
+
+    Returns:
+        BaseGeometry: One Polygon or MultiPolygon.
+
+    Examples:
+        >>> from shapely.geometry import box
+        >>> _merge_split_parts([box(0, 0, 1, 1), box(1, 0, 2, 1)]).geom_type
+        'Polygon'
+    """
+    polygons: list[shapely.Polygon] = []
+    for part in parts:
+        polygons.extend(
+            part.geoms if isinstance(part, shapely.MultiPolygon) else [part]
+        )
+    return _combine_polygons(polygons)
+
+
+def _combine_polygons(polygons: list[shapely.Polygon]) -> BaseGeometry:
+    """Join polygon parts into one Polygon or MultiPolygon.
+
+    Valid parts are merged, so parts that share an edge or overlap become one
+    clean shape and no area is counted twice. If any part is itself invalid,
+    the parts are only grouped, so the usual invalid-geometry check still
+    refuses the row.
+
+    Args:
+        polygons: The non-empty polygon parts. At least one is required.
+
+    Returns:
+        BaseGeometry: A Polygon for one part, otherwise a Polygon or
+        MultiPolygon.
+
+    Examples:
+        >>> from shapely.geometry import box
+        >>> _combine_polygons([box(0, 0, 1, 1), box(1, 0, 2, 1)]).geom_type
+        'Polygon'
+        >>> _combine_polygons([box(0, 0, 1, 1), box(5, 5, 6, 6)]).geom_type
+        'MultiPolygon'
+    """
+    if len(polygons) == 1:
+        return polygons[0]
+    if all(polygon.is_valid for polygon in polygons):
+        return cast("BaseGeometry", shapely.union_all(polygons))
+    return shapely.MultiPolygon(polygons)
+
+
+def _flat_polygons(geometry: BaseGeometry) -> tuple[list[shapely.Polygon], int]:
+    """Return every non-empty polygon inside a shape, looking through nesting.
+
+    Args:
+        geometry: Any shape.
+
+    Returns:
+        tuple[list[shapely.Polygon], int]: The polygons found, and how many
+        non-empty lines or points were left out.
+
+    Examples:
+        >>> from shapely.geometry import GeometryCollection, Point, box
+        >>> polygons, left_out = _flat_polygons(
+        ...     GeometryCollection([box(0, 0, 1, 1), Point(0, 0)])
+        ... )
+        >>> len(polygons), left_out
+        (1, 1)
+    """
+    if isinstance(geometry, shapely.Polygon):
+        return ([] if geometry.is_empty else [geometry]), 0
+    if hasattr(geometry, "geoms"):
+        polygons: list[shapely.Polygon] = []
+        left_out = 0
+        for item in geometry.geoms:
+            found, skipped = _flat_polygons(item)
+            polygons.extend(found)
+            left_out += skipped
+        return polygons, left_out
+    return [], 0 if geometry.is_empty else 1
 
 
 def _validate_vector(
@@ -376,6 +546,12 @@ def _validate_vector(
         raise ValueError(
             "The hazard vector must contain only Polygon or MultiPolygon geometry. "
             f"Found {found}."
+            + (
+                " To keep only the polygon parts of a GeometryCollection, "
+                "pass keep_polygon_parts=True."
+                if "GeometryCollection" in found
+                else ""
+            )
         )
 
 
@@ -385,6 +561,7 @@ def _geometries_on_population_grid(
     *,
     reprojecting: bool,
     antimeridian: AntimeridianMode,
+    merge_rows: list[int] | None = None,
 ) -> list[BaseGeometry]:
     """Return the hazard shapes in the coordinate system of the population raster.
 
@@ -395,6 +572,8 @@ def _geometries_on_population_grid(
             allowed automatic conversion.
         antimeridian: How to handle polygon boundaries that cross the
             antimeridian.
+        merge_rows: Row positions whose polygon parts should be merged into one
+            shape after any splitting at the antimeridian. None for no rows.
 
     Returns:
         list[shapely.geometry.base.BaseGeometry]: One shape for each hazard
@@ -421,11 +600,39 @@ def _geometries_on_population_grid(
             if hazard_crs == population_crs and population_crs.is_geographic
             else None
         )
-        geometries = split_wrapped_geometries(
-            geometries,
-            hazard_crs=hazard_crs,
-            target_longitude_bounds=target_bounds,
-        )
+        merging = set(merge_rows or [])
+        if not merging:
+            geometries = split_wrapped_geometries(
+                geometries,
+                hazard_crs=hazard_crs,
+                target_longitude_bounds=target_bounds,
+            )
+        else:
+            # Parts of a collection are split one at a time, so overlapping or
+            # neighbouring parts are never mistaken for one invalid shape.
+            flat: list[BaseGeometry] = []
+            owners: list[int] = []
+            for position, geometry in enumerate(geometries):
+                parts = (
+                    list(geometry.geoms)
+                    if position in merging
+                    and isinstance(geometry, shapely.MultiPolygon)
+                    else [geometry]
+                )
+                flat.extend(parts)
+                owners.extend([position] * len(parts))
+            split = split_wrapped_geometries(
+                flat,
+                hazard_crs=hazard_crs,
+                target_longitude_bounds=target_bounds,
+            )
+            grouped: list[list[BaseGeometry]] = [[] for _ in range(len(hazard))]
+            for owner, piece in zip(owners, split, strict=True):
+                grouped[owner].append(piece)
+            geometries = [
+                _merge_split_parts(pieces) if position in merging else pieces[0]
+                for position, pieces in enumerate(grouped)
+            ]
     if not reprojecting:
         return cast("list[BaseGeometry]", geometries)
     return transform_geometries(
