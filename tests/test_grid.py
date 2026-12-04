@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 import rasterio
+from affine import Affine
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from rasterio.transform import from_origin
@@ -41,8 +42,8 @@ def write_world(path: Path, values: np.ndarray) -> Path:
 
 
 @pytest.fixture
-def half_degree(tmp_path: Path) -> tuple[Path, np.ndarray]:
-    """A world raster of one degree cells with known whole-number values."""
+def one_degree(tmp_path: Path) -> tuple[Path, np.ndarray]:
+    """A world raster of one-degree cells with known whole-number values."""
     values = np.random.default_rng(74).integers(0, 100, size=(180, 360))
     return write_world(tmp_path / "world.tif", values), values
 
@@ -59,9 +60,9 @@ def test_is_public() -> None:
     assert "sum_population_to_grid" in population_exposure.__all__
 
 
-def test_seam_cell_gets_both_ends(half_degree) -> None:
+def test_seam_cell_gets_both_ends(one_degree) -> None:
     """The cell centered on -180 holds the west edge and the east edge."""
-    path, values = half_degree
+    path, values = one_degree
     frame = sum_population_to_grid(path, cell_size=2.0)
     expected = values[89:91, 0].sum() + values[89:91, 359].sum()
     assert cell(frame, -180.0, 0.0).population == expected
@@ -71,9 +72,9 @@ def test_seam_cell_gets_both_ends(half_degree) -> None:
     assert frame.population.sum() == values.sum()
 
 
-def test_without_wrapping_the_sliver_has_its_own_column(half_degree) -> None:
+def test_without_wrapping_the_sliver_has_its_own_column(one_degree) -> None:
     """With the seam left alone, the sliver at 180 is its own column."""
-    path, values = half_degree
+    path, values = one_degree
     frame = sum_population_to_grid(path, cell_size=2.0, wrap_seam=False)
     assert cell(frame, -180.0, 0.0).population == values[89:91, 0].sum()
     assert cell(frame, 180.0, 0.0).population == values[89:91, 359].sum()
@@ -81,18 +82,18 @@ def test_without_wrapping_the_sliver_has_its_own_column(half_degree) -> None:
     assert frame.population.sum() == values.sum()
 
 
-def test_polar_cells_are_cut_off_at_the_pole(half_degree) -> None:
+def test_polar_cells_are_cut_off_at_the_pole(one_degree) -> None:
     """Cells centered on the poles hold only the half cell inside the raster."""
-    path, values = half_degree
+    path, values = one_degree
     frame = sum_population_to_grid(path, cell_size=2.0)
     assert cell(frame, 0.0, 90.0).population == values[0, 179:181].sum()
     assert frame.latitude.iloc[0] == 90.0
     assert frame.latitude.iloc[-1] == -90.0
 
 
-def test_edges_on_multiples(half_degree) -> None:
+def test_edges_on_multiples(one_degree) -> None:
     """Cells can sit with their edges on multiples, with no seam."""
-    path, values = half_degree
+    path, values = one_degree
     frame = sum_population_to_grid(path, cell_size=6.0, centers_on_multiples=False)
     assert len(frame) == 60 * 30
     assert cell(frame, -177.0, 87.0).population == values[0:6, 0:6].sum()
@@ -120,17 +121,17 @@ def test_no_data_is_nan_unless_filled(tmp_path: Path) -> None:
     assert filled.population.sum() == frame.population.sum()
 
 
-def test_chunk_size_does_not_change_the_answer(half_degree) -> None:
+def test_chunk_size_does_not_change_the_answer(one_degree) -> None:
     """Handling more or fewer rows at a time gives the same grid."""
-    path, _ = half_degree
+    path, _ = one_degree
     one = sum_population_to_grid(path, cell_size=5.0, rows_per_chunk=1)
     many = sum_population_to_grid(path, cell_size=5.0, rows_per_chunk=1000)
     assert one.equals(many)
 
 
-def test_bad_choices_are_refused(half_degree) -> None:
+def test_bad_choices_are_refused(one_degree) -> None:
     """Choices that make no sense raise a plain error."""
-    path, _ = half_degree
+    path, _ = one_degree
     with pytest.raises(ValueError, match="cell_size"):
         sum_population_to_grid(path, cell_size=0)
     with pytest.raises(ValueError, match="rows_per_chunk"):
@@ -233,9 +234,29 @@ def test_raster_in_grads_is_refused(tmp_path: Path) -> None:
         sum_population_to_grid(path)
 
 
-def test_seam_wraps_even_when_cell_edges_are_off_by_rounding(half_degree) -> None:
+def test_seam_wraps_even_when_cell_edges_are_off_by_rounding(one_degree) -> None:
     """Centers at plus and minus 180 that differ by rounding noise still combine."""
-    path, values = half_degree
+    path, values = one_degree
     frame = sum_population_to_grid(path, cell_size=180 / 39)
     assert frame.longitude.max() < 179.0
     assert frame.population.sum() == pytest.approx(values.sum(), rel=1e-6)
+
+
+def test_a_tilted_raster_is_refused(tmp_path: Path) -> None:
+    """A rotated raster cannot be laid out on a north-up grid."""
+    path = tmp_path / "tilted.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=6,
+        width=6,
+        count=1,
+        dtype="int32",
+        crs="EPSG:4326",
+        transform=Affine.rotation(30) * Affine.scale(1, -1),
+        nodata=NODATA,
+    ) as dataset:
+        dataset.write(np.ones((6, 6), dtype="int32"), 1)
+    with pytest.raises(ValueError, match="tilted"):
+        sum_population_to_grid(path, cell_size=4.0)

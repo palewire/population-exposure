@@ -225,7 +225,9 @@ class _CellLayout:
             centered on -180 degrees.
 
         Raises:
-            ValueError: If the raster is not in longitude and latitude.
+            ValueError: If the raster is not in longitude and latitude, or if
+                it is tilted (rotated or sheared) instead of having north at
+                the top.
 
         Examples:
             >>> import rasterio
@@ -243,6 +245,11 @@ class _CellLayout:
             raise ValueError(
                 "The population raster must use longitude and latitude in degrees "
                 "to be added up onto a grid."
+            )
+        if raster.transform.b != 0 or raster.transform.d != 0:
+            raise ValueError(
+                "The population raster is tilted. Only rasters with north at the "
+                "top can be added up onto a grid."
             )
         west, south, east, north = raster.bounds
         longitudes = _Axis.cover(west, east, options)
@@ -393,7 +400,9 @@ class GridSums:
             max_cells_in_memory=_MAX_CELLS_IN_MEMORY,
             output="pandas",
         )
-        pixel_area = abs(self.raster.transform.a * self.raster.transform.e)
+        # The determinant is the area of one population cell, whatever the
+        # transform looks like.
+        pixel_area = abs(self.raster.transform.determinant)
         area = shapely.area(np.asarray(footprints)) / pixel_area
         counted = found["count"].to_numpy(dtype="float64")
         fraction = np.clip(np.nan_to_num(counted / area), 0.0, 1.0)
@@ -424,8 +433,9 @@ def sum_population_to_grid(
 
     Each grid cell gets the people from every population cell it overlaps,
     counting only the overlapping share of each one, so the total number of
-    people stays the same. The raster is read a few rows of grid cells at a
-    time, so a world file never has to be loaded whole.
+    people stays the same. Shares are measured on the flat grid of longitude
+    and latitude degrees, not on the ground. The raster is read a few rows of
+    grid cells at a time, so a world file never has to be loaded whole.
 
     The grid covers the raster's edges. Cells at the edges are cut off at the
     raster, so the last cell next to the pole is shorter than the others. With

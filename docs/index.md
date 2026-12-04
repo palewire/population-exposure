@@ -684,7 +684,12 @@ A population raster often has much smaller cells than you want to map. For
 example, the LandScan file has cells about one kilometer wide, and a map or a
 model may want quarter-degree cells instead. `sum_population_to_grid()` adds up
 the people in each larger cell. A small cell that straddles two larger cells is
-split between them by area, so the grand total does not change.
+split between them in proportion to how much of it each one covers, so the
+grand total does not change. The shares are measured on the flat grid of
+longitude and latitude degrees, not on the ground. Degree-wide cells are
+smaller on the ground near the poles, so this is a share of the grid, not of
+the physical surface area. If you need shares of true ground area, reproject
+the raster to an equal-area system first.
 
 ```python
 import population_exposure as pe
