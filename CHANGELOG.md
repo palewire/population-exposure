@@ -22,7 +22,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   always checked in full. If the cache folder cannot be used, the check simply runs again. The
   SHA-256 fingerprint of a supplied file is remembered the same way. The
   fingerprint appears in the result's metadata. On a world-sized grid, a single-shape
-  call went from about 7 seconds to about 12 milliseconds.
+  call went from about 7 seconds to about 12 milliseconds. The library now
+  depends on `pydantic` (2.7 or newer), which checks the saved records and
+  receipt totals.
 - Accept Rasterio 1.5 and newer. The old upper limit (below 1.5) was removed,
   and the lock file now uses the latest release, Rasterio 1.5.2. The lowest
   supported version is still 1.4.4.

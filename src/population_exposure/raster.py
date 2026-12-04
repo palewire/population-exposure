@@ -30,12 +30,6 @@ from population_exposure._crs import (
     transform_geometries,
 )
 from population_exposure._errors import MissingPopulationDataError, PartialCoverageError
-from population_exposure._validation_cache import (
-    key_for_path,
-    lookup,
-    remember,
-    total_is_usable,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator, Mapping
@@ -254,9 +248,9 @@ def assign_raster_population(
         )
         footprint = raster_footprint(hazard_reader)
 
+    from population_exposure._validation_cache import PopulationCheck
     from population_exposure.populations._api import (
         metadata_for_reader,
-        receipt_population_total,
         resolve_for_assignment,
     )
 
@@ -273,11 +267,7 @@ def assign_raster_population(
             hazard_kind="raster",
             allow_reprojection=allow_reprojection,
         )
-        source_total = population_total_for_assignment(
-            population_reader,
-            receipt_total=receipt_population_total(resolved_population),
-            reuse_saved=not isinstance(resolved_population.source, DatasetReader),
-        )
+        source_total = PopulationCheck().total(population_reader, resolved_population)
         population_metadata = metadata_for_reader(
             resolved_population,
             population_reader,
@@ -509,67 +499,11 @@ def validate_population_raster(population: DatasetReader) -> float:
         ...     validate_population_raster(raster)
         10.0
     """
-    _check_population_structure(population)
-    return _scan_population_values(population)
+    check_population_structure(population)
+    return scan_population_values(population)
 
 
-def population_total_for_assignment(
-    population: DatasetReader,
-    *,
-    receipt_total: float | None = None,
-    reuse_saved: bool = True,
-) -> float:
-    """Check a population raster for an assignment, skipping a repeated full read.
-
-    The quick checks always run. The slow read of every cell is skipped when the
-    total is already known for this exact version of the file: either from a
-    verified receipt, or from an earlier check of a local GeoTIFF with the same
-    full path, size and modification time. Rasters that have no stable file on
-    disk, such as in-memory rasters, are always read in full, and so are
-    GeoTIFFs that depend on other files (such as a ``.msk`` mask or ``.aux.xml``
-    file beside them), because those files can change without changing the
-    GeoTIFF itself. A raster that
-    fails the check is never remembered as valid. Anything that
-    ``validate_population_raster`` would reject raises the same ``ValueError``.
-
-    Args:
-        population: An open population raster.
-        receipt_total: The total saved in a receipt that was just verified
-            against the file, or None.
-        reuse_saved: Whether a saved total may be used or recorded. Pass False
-            for a reader the caller opened and may have kept open while its
-            file was replaced, since the file on disk may no longer be the file
-            being read.
-
-    Returns:
-        float: The sum of all the population values that are not no-data.
-
-    Examples:
-        >>> import rasterio
-        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-        ...     population_total_for_assignment(raster)
-        10.0
-    """
-    _check_population_structure(population)
-    standalone = len(population.files) == 1
-    if reuse_saved and standalone:
-        if receipt_total is not None and total_is_usable(receipt_total):
-            return float(receipt_total)
-        key = key_for_path(population.name) if population.driver == "GTiff" else None
-    else:
-        key = None
-    if key is not None:
-        saved = lookup(key).get("population_total")
-        if isinstance(saved, float):
-            return saved
-    total = _scan_population_values(population)
-    # Remember the answer only if the file did not change while it was read.
-    if key is not None and total_is_usable(total) and key_for_path(key.path) == key:
-        remember(key, population_total=total)
-    return total
-
-
-def _check_population_structure(population: DatasetReader) -> None:
+def check_population_structure(population: DatasetReader) -> None:
     """Check the parts of a population raster that can be read without its cells.
 
     Args:
@@ -586,7 +520,7 @@ def _check_population_structure(population: DatasetReader) -> None:
     Examples:
         >>> import rasterio
         >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-        ...     _check_population_structure(raster)
+        ...     check_population_structure(raster)
     """
     validate_raster_grid(population, name="population")
     if population.count != 1:
@@ -602,7 +536,7 @@ def _check_population_structure(population: DatasetReader) -> None:
     _validate_count_metadata(population)
 
 
-def _scan_population_values(population: DatasetReader) -> float:
+def scan_population_values(population: DatasetReader) -> float:
     """Read every cell of a population raster, check the values, and total them.
 
     Args:
@@ -618,7 +552,7 @@ def _scan_population_values(population: DatasetReader) -> float:
     Examples:
         >>> import rasterio
         >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-        ...     _scan_population_values(raster)
+        ...     scan_population_values(raster)
         10.0
     """
     total = 0.0

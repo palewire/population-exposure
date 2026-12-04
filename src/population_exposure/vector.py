@@ -15,7 +15,6 @@ import shapely
 from exactextract import exact_extract
 from pyogrio.errors import DataSourceError
 from pyproj import CRS, Geod
-from rasterio.io import DatasetReader
 
 from population_exposure._crs import (
     as_crs,
@@ -31,7 +30,6 @@ from population_exposure.raster import (
     RasterSource,
     normalize_raster_source,
     open_raster,
-    population_total_for_assignment,
     raster_footprint,
     validate_raster_grid,
 )
@@ -40,6 +38,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import pandas as pd
+    from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
 
 _ROW_ID = "__population_exposure_row__"
@@ -165,9 +164,9 @@ def assign_vector_population(
         antimeridian=antimeridian,
         allow_partial_coverage=allow_partial_coverage,
     )
+    from population_exposure._validation_cache import PopulationCheck
     from population_exposure.populations._api import (
         metadata_for_reader,
-        receipt_population_total,
         resolve_for_assignment,
     )
 
@@ -196,10 +195,8 @@ def assign_vector_population(
             raise ValueError("The hazard vector contains invalid geometry.")
         if not allow_overlaps:
             _reject_overlaps(geometries)
-        population_total = population_total_for_assignment(
-            population_reader,
-            receipt_total=receipt_population_total(resolved_population),
-            reuse_saved=not isinstance(resolved_population.source, DatasetReader),
+        population_total = PopulationCheck().total(
+            population_reader, resolved_population
         )
         population_metadata = metadata_for_reader(
             resolved_population,

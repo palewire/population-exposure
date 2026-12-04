@@ -18,12 +18,7 @@ from zipfile import BadZipFile, ZipFile
 from filelock import FileLock, Timeout
 from rasterio.io import DatasetReader
 
-from population_exposure._validation_cache import (
-    key_for_path,
-    lookup,
-    remember,
-    total_is_usable,
-)
+from population_exposure._validation_cache import ValidationCache, ValidationRecord
 from population_exposure.populations._cache import (
     assignment_metadata,
     cache_entry,
@@ -73,6 +68,27 @@ class ResolvedPopulation:
 
     source: RasterSource
     metadata: Mapping[str, object]
+
+    def receipt_total(self) -> float | None:
+        """Return the population total saved in a verified receipt, if any.
+
+        Only a catalog file that was found with a receipt that still matches
+        it has one. Open readers and files the user supplied do not.
+
+        Returns:
+            The total the receipt recorded when the file was checked, or None
+            if there is no receipt or its total is missing or not usable.
+
+        Examples:
+            >>> ResolvedPopulation(Path("a.tif"), {}).receipt_total() is None
+            True
+        """
+        if isinstance(self.source, DatasetReader) or not self.metadata:
+            return None
+        observed = self.metadata.get("observed")
+        if not isinstance(observed, dict):
+            return None
+        return ValidationRecord.clean_total(observed.get("population_total"))
 
 
 def list() -> tuple[SourceInfo, ...]:
@@ -403,63 +419,9 @@ def metadata_for_reader(
         metadata["local_sha256"] = (
             sha256_file(path)
             if isinstance(resolved.source, DatasetReader)
-            else _cached_sha256(path)
+            else ValidationCache.default().sha256_for(path)
         )
     return metadata
-
-
-def receipt_population_total(resolved: ResolvedPopulation) -> float | None:
-    """Return the population total saved in a verified receipt, if there is one.
-
-    Only a catalog file that was found with a receipt that still matches it
-    has one. Open readers and files the user supplied do not.
-
-    Args:
-        resolved: The result of ``resolve_for_assignment``.
-
-    Returns:
-        The total the receipt recorded when the file was checked, or None if
-        there is no receipt or its total is missing or not a usable number.
-
-    Examples:
-        >>> receipt_population_total(ResolvedPopulation(Path("a.tif"), {}))
-    """
-    if isinstance(resolved.source, DatasetReader) or not resolved.metadata:
-        return None
-    observed = resolved.metadata.get("observed")
-    if not isinstance(observed, dict):
-        return None
-    total = observed.get("population_total")
-    if isinstance(total, (int, float)) and total_is_usable(total):
-        return float(total)
-    return None
-
-
-def _cached_sha256(path: Path) -> str:
-    """Return a file's SHA-256 fingerprint, reusing one worked out earlier.
-
-    A saved fingerprint is used only if the file's full path, size and
-    modification time are unchanged.
-
-    Args:
-        path: Path to a local file.
-
-    Returns:
-        The fingerprint as 64 lowercase hexadecimal characters.
-
-    Examples:
-        >>> _cached_sha256(Path("population.tif"))  # doctest: +SKIP
-        'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
-    """
-    key = key_for_path(path)
-    if key is not None:
-        saved = lookup(key).get("sha256")
-        if isinstance(saved, str):
-            return saved
-    digest = sha256_file(path)
-    if key is not None:
-        remember(key, sha256=digest)
-    return digest
 
 
 def _download_raster(

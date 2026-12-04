@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
@@ -18,12 +18,15 @@ from rasterio.transform import from_origin
 from shapely.geometry import box
 
 import population_exposure.populations as populations
-from population_exposure import _validation_cache, assign_population, raster
+from population_exposure import assign_population, raster
+from population_exposure._validation_cache import (
+    FileKey,
+    PopulationCheck,
+    ValidationCache,
+)
 from population_exposure.populations import _cache
+from population_exposure.populations._api import ResolvedPopulation
 from population_exposure.populations._http import sha256_file
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 PROFILE = {
     "driver": "GTiff",
@@ -60,13 +63,13 @@ def bump_time(path: Path) -> None:
 def scans(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """Count how many times the whole raster is read cell by cell."""
     calls: list[int] = []
-    original = raster._scan_population_values
+    original = raster.scan_population_values
 
     def spy(population):
         calls.append(1)
         return original(population)
 
-    monkeypatch.setattr(raster, "_scan_population_values", spy)
+    monkeypatch.setattr(raster, "scan_population_values", spy)
     return calls
 
 
@@ -84,7 +87,7 @@ def test_saved_record_is_used_by_a_fresh_process(
 ) -> None:
     path = write_population(tmp_path / "pop.tif")
     assign_population(hazard(), path)
-    _validation_cache._memory.clear()
+    ValidationCache.default().forget_memory()
     assign_population(hazard(), path)
     assert len(scans) == 1
 
@@ -111,9 +114,9 @@ def test_changed_size_is_read_again(tmp_path: Path, scans: list[int]) -> None:
     write_population(path, [[1.0, 1.0], [1.0, 1.0]])
     stale = path.stat()
     os.utime(path, ns=(stale.st_atime_ns, stale.st_mtime_ns))
-    key = _validation_cache.key_for_path(path)
+    key = FileKey.from_path(path)
     assert key is not None
-    _validation_cache._memory.clear()
+    ValidationCache.default().forget_memory()
     # Same name, different time or size means a different key and a new read.
     bump_time(path)
     result = assign_population(hazard(), path)
@@ -129,7 +132,7 @@ def test_garbled_record_is_ignored(tmp_path: Path, scans: list[int]) -> None:
     assert records
     for record in records:
         record.write_text("{not json", encoding="utf-8")
-    _validation_cache._memory.clear()
+    ValidationCache.default().forget_memory()
     assert assign_population(hazard(), path)["population"].iloc[0] == 10.0
     assert len(scans) == 2
 
@@ -145,7 +148,7 @@ def test_record_for_other_file_version_is_ignored(
         data["population_total"] = 999.0
         data["mtime_ns"] += 1
         record.write_text(json.dumps(data), encoding="utf-8")
-    _validation_cache._memory.clear()
+    ValidationCache.default().forget_memory()
     assert assign_population(hazard(), path)["population"].iloc[0] == 10.0
     assert len(scans) == 2
 
@@ -239,7 +242,7 @@ def test_huge_number_in_a_record_is_ignored(tmp_path: Path, scans: list[int]) ->
         data = json.loads(text)
         data["population_total"] = 10**400
         record.write_text(json.dumps(data), encoding="utf-8")
-    _validation_cache._memory.clear()
+    ValidationCache.default().forget_memory()
     assert assign_population(hazard(), path)["population"].iloc[0] == 10.0
     assert len(scans) == 2
 
@@ -263,7 +266,7 @@ def test_virtual_raster_file_is_never_cached(tmp_path: Path, scans: list[int]) -
         assert dataset.driver == "GTiff"
     with rasterio.open(virtual) as dataset:
         assert dataset.driver == "VRT"
-        assert _validation_cache.key_for_path(dataset.name) is not None
+        assert FileKey.from_path(dataset.name) is not None
         assign_population(hazard(), dataset)
         assign_population(hazard(), dataset)
     assert len(scans) == 2
@@ -357,7 +360,9 @@ def test_saved_answer_always_matches_a_fresh_check(values: list[float]) -> None:
         for _ in range(2):
             with rasterio.open(path) as dataset:
                 try:
-                    outcomes.append(raster.population_total_for_assignment(dataset))
+                    outcomes.append(
+                        PopulationCheck().total(dataset, ResolvedPopulation(path, {}))
+                    )
                 except ValueError as error:
                     outcomes.append(str(error))
         with rasterio.open(path) as dataset:
@@ -366,3 +371,71 @@ def test_saved_answer_always_matches_a_fresh_check(values: list[float]) -> None:
             except ValueError as error:
                 fresh = str(error)
         assert outcomes == [fresh, fresh]
+
+
+def _spoil(change) -> dict:
+    """Return a saved record's fields after applying one change to them."""
+    fields = {
+        "path": "/x.tif",
+        "size_bytes": 1,
+        "mtime_ns": 2,
+        "population_total": 10.0,
+        "sha256": "a" * 64,
+    }
+    change(fields)
+    return fields
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda f: f.update(population_total=float("nan")),
+        lambda f: f.update(population_total=float("inf")),
+        lambda f: f.update(population_total=-1.0),
+        lambda f: f.update(population_total=True),
+        lambda f: f.update(population_total="10"),
+        lambda f: f.update(population_total=10**400),
+        lambda f: f.update(sha256="not-a-fingerprint"),
+        lambda f: f.update(sha256="A" * 64),
+        lambda f: f.update(size_bytes="1"),
+        lambda f: f.update(mtime_ns=True),
+        lambda f: f.update(extra_field=1),
+        lambda f: f.pop("path"),
+        lambda f: f.pop("size_bytes"),
+        lambda f: f.pop("mtime_ns"),
+    ],
+)
+def test_bad_saved_record_is_ignored_and_the_file_is_read_again(
+    tmp_path: Path, scans: list[int], change
+) -> None:
+    path = write_population(tmp_path / "pop.tif")
+    assign_population(hazard(), path)
+    key = FileKey.from_path(path)
+    assert key is not None
+    record = _cache.cache_root(None) / "validation" / key.record_name
+    fields = json.loads(record.read_text(encoding="utf-8"))
+    fields["population_total"] = 999.0
+    change(fields)
+    record.write_text(json.dumps(fields), encoding="utf-8")
+    ValidationCache.default().forget_memory()
+    assert assign_population(hazard(), path)["population"].iloc[0] == 10.0
+    assert len(scans) == 2
+
+
+def test_a_bad_receipt_total_is_not_trusted() -> None:
+    for bad in (float("nan"), float("inf"), -1.0, True, "10", 10**400):
+        resolved = ResolvedPopulation(
+            Path("a.tif"), {"observed": {"population_total": bad}}
+        )
+        assert resolved.receipt_total() is None
+    good = ResolvedPopulation(Path("a.tif"), {"observed": {"population_total": 5}})
+    assert good.receipt_total() == 5.0
+
+
+def test_a_cache_with_its_own_folder_keeps_its_own_records(tmp_path: Path) -> None:
+    key = FileKey("/a.tif", 1, 2)
+    cache = ValidationCache(tmp_path / "records")
+    cache.remember(key, population_total=3.0, sha256="b" * 64)
+    other = ValidationCache(tmp_path / "records")
+    assert other.lookup(key) == {"population_total": 3.0, "sha256": "b" * 64}
+    assert ValidationCache(tmp_path / "elsewhere").lookup(key) == {}

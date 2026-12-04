@@ -12,20 +12,28 @@ cache folder cannot be used, the caller simply does the work again.
 from __future__ import annotations
 
 import hashlib
-import json
-import math
 import os
-import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Annotated
 
 from filelock import FileLock, Timeout
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from rasterio.io import DatasetReader
+
+from population_exposure import raster
+
+if TYPE_CHECKING:
+    from population_exposure.populations._api import ResolvedPopulation
 
 _FOLDER_NAME = "validation"
 _LOCK_SECONDS = 2.0
-_SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
-_memory: dict[FileKey, dict[str, object]] = {}
+_SHA256_PATTERN = r"^[0-9a-f]{64}$"
+
+PopulationTotal = Annotated[float, Field(strict=True, ge=0, allow_inf_nan=False)]
+"""A plain number that is zero or more. Not text, True or False, infinity or NaN."""
+_TOTAL_CHECKER: TypeAdapter[float] = TypeAdapter(PopulationTotal)
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,202 +50,413 @@ class FileKey:
     size_bytes: int
     mtime_ns: int
 
+    @classmethod
+    def from_path(cls, path: str | os.PathLike[str]) -> FileKey | None:
+        """Describe the current version of a local file.
 
-def key_for_path(path: str | os.PathLike[str]) -> FileKey | None:
-    """Describe the current version of a local file.
+        Args:
+            path: A path that may or may not be a real file on this computer.
 
-    Args:
-        path: A path that may or may not be a real file on this computer.
+        Returns:
+            The file's key, or None if the path is not a regular file (for
+            example, the name of an in-memory raster).
 
-    Returns:
-        The file's key, or None if the path is not a regular file (for example,
-        the name of an in-memory raster).
+        Examples:
+            >>> FileKey.from_path("/vsimem/not-a-real-file.tif") is None
+            True
+        """
+        try:
+            resolved = Path(path).resolve()
+            stat = resolved.stat()
+        except (OSError, RuntimeError, ValueError):
+            return None
+        if not resolved.is_file():
+            return None
+        return cls(str(resolved), stat.st_size, stat.st_mtime_ns)
+
+    @property
+    def record_name(self) -> str:
+        """The file name of this key's saved record.
+
+        Returns:
+            A ``.json`` name made from a fingerprint of the full path.
+
+        Examples:
+            >>> FileKey("/a.tif", 1, 2).record_name.endswith(".json")
+            True
+        """
+        digest = hashlib.sha256(self.path.encode("utf-8", "surrogateescape"))
+        return f"{digest.hexdigest()}.json"
+
+
+class ValidationRecord(BaseModel):
+    """The saved JSON record for one version of one file.
+
+    Anything that does not fit exactly (wrong types, a negative or infinite
+    total, a fingerprint that is not 64 hexadecimal characters, a missing
+    path, size or time, or extra fields) is rejected, and the caller then
+    does the work again.
+
+    Attributes:
+        path: The full path the facts were saved for.
+        size_bytes: The file size when the facts were saved.
+        mtime_ns: The last-modified time in nanoseconds when they were saved.
+        population_total: The total of the population values, if known.
+        sha256: The file's SHA-256 fingerprint, if known.
 
     Examples:
-        >>> key_for_path("/vsimem/not-a-real-file.tif") is None
+        >>> ValidationRecord(path="/a.tif", size_bytes=1, mtime_ns=2).sha256 is None
         True
     """
-    try:
-        resolved = Path(path).resolve()
-        stat = resolved.stat()
-    except (OSError, RuntimeError, ValueError):
-        return None
-    if not resolved.is_file():
-        return None
-    return FileKey(str(resolved), stat.st_size, stat.st_mtime_ns)
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+
+    path: str
+    size_bytes: int
+    mtime_ns: int
+    population_total: PopulationTotal | None = None
+    sha256: Annotated[str, Field(pattern=_SHA256_PATTERN)] | None = None
+
+    @staticmethod
+    def clean_total(value: object) -> float | None:
+        """Return a value as a float if it is a usable population total.
+
+        Args:
+            value: Any value, such as a number read from a receipt.
+
+        Returns:
+            The total as a float, or None if it is text, True or False,
+            negative, infinite, NaN, or too big for a float.
+
+        Examples:
+            >>> ValidationRecord.clean_total(10)
+            10.0
+            >>> ValidationRecord.clean_total(float("inf")) is None
+            True
+            >>> ValidationRecord.clean_total(True) is None
+            True
+            >>> ValidationRecord.clean_total(10**400) is None
+            True
+        """
+        try:
+            return _TOTAL_CHECKER.validate_python(value)
+        except (ValidationError, OverflowError):
+            return None
+
+    @classmethod
+    def for_key(cls, key: FileKey, facts: dict[str, object]) -> ValidationRecord:
+        """Build the record for a file version from the facts known about it.
+
+        Args:
+            key: The file's key.
+            facts: ``population_total`` and/or ``sha256``.
+
+        Returns:
+            The checked record.
+
+        Examples:
+            >>> ValidationRecord.for_key(FileKey("/a.tif", 1, 2), {}).size_bytes
+            1
+        """
+        return cls.model_validate(
+            {
+                "path": key.path,
+                "size_bytes": key.size_bytes,
+                "mtime_ns": key.mtime_ns,
+                **facts,
+            }
+        )
+
+    def facts(self) -> dict[str, object]:
+        """Return just the saved facts, leaving out the ones not known.
+
+        Returns:
+            A dictionary that may hold ``population_total`` and ``sha256``.
+
+        Examples:
+            >>> ValidationRecord(path="/a", size_bytes=1, mtime_ns=2).facts()
+            {}
+        """
+        found = {"population_total": self.population_total, "sha256": self.sha256}
+        return {name: value for name, value in found.items() if value is not None}
 
 
-def lookup(key: FileKey) -> dict[str, object]:
-    """Return the saved facts for this exact version of a file.
+class ValidationCache:
+    """Saved facts about population files, kept in memory and in the cache folder.
+
+    Each instance has its own memory. Most code should use ``default()``, so
+    that every call in a program shares one memory. Problems with the cache
+    folder never raise: the caller just does the work again.
 
     Args:
-        key: The file's key.
-
-    Returns:
-        A dictionary that may hold ``population_total`` (a float) and
-        ``sha256`` (text). It is empty if nothing usable was saved.
+        folder: Where the records are saved. If None, a ``validation`` folder
+            inside the library's cache folder, looked up each time it is used.
 
     Examples:
-        >>> lookup(FileKey("/nowhere/file.tif", 1, 1))
+        >>> ValidationCache(Path("records")).lookup(FileKey("/a.tif", 1, 1))
         {}
     """
-    if key in _memory:
-        return dict(_memory[key])
-    facts = _read_record(key)
-    if facts:
-        _memory[key] = facts
-    return dict(facts)
+
+    _default: ValidationCache | None = None
+
+    def __init__(self, folder: Path | None = None) -> None:
+        """Start with an empty memory.
+
+        Args:
+            folder: Where the records are saved, or None for the usual place.
+
+        Examples:
+            >>> ValidationCache(Path("records")).folder.name
+            'records'
+        """
+        self._folder = folder
+        self._memory: dict[FileKey, dict[str, object]] = {}
+
+    @classmethod
+    def default(cls) -> ValidationCache:
+        """Return the one cache that the library shares, making it if needed.
+
+        Returns:
+            The shared cache.
+
+        Examples:
+            >>> ValidationCache.default() is ValidationCache.default()
+            True
+        """
+        if cls._default is None:
+            cls._default = cls()
+        return cls._default
+
+    @property
+    def folder(self) -> Path:
+        """The folder that holds the records. It may not exist yet.
+
+        Returns:
+            The folder path.
+
+        Examples:
+            >>> ValidationCache().folder.name
+            'validation'
+        """
+        if self._folder is not None:
+            return self._folder
+        # Imported here because the populations package imports raster code.
+        from population_exposure.populations._cache import cache_root
+
+        return cache_root(None) / _FOLDER_NAME
+
+    def forget_memory(self) -> None:
+        """Empty the memory, leaving the saved records alone.
+
+        Returns:
+            None.
+
+        Examples:
+            >>> ValidationCache().forget_memory()
+        """
+        self._memory.clear()
+
+    def lookup(self, key: FileKey) -> dict[str, object]:
+        """Return the saved facts for this exact version of a file.
+
+        Args:
+            key: The file's key.
+
+        Returns:
+            A dictionary that may hold ``population_total`` (a float) and
+            ``sha256`` (text). It is empty if nothing usable was saved.
+
+        Examples:
+            >>> ValidationCache(Path("records")).lookup(FileKey("/a.tif", 1, 1))
+            {}
+        """
+        if key in self._memory:
+            return dict(self._memory[key])
+        facts = self._read_record(key)
+        if facts:
+            self._memory[key] = facts
+        return dict(facts)
+
+    def remember(self, key: FileKey, **facts: object) -> None:
+        """Save facts about this exact version of a file, in memory and on disk.
+
+        Facts that cannot be saved to disk are still kept in memory.
+
+        Args:
+            key: The file's key.
+            **facts: The facts to add, ``population_total`` and/or ``sha256``.
+
+        Returns:
+            None.
+
+        Examples:
+            >>> cache = ValidationCache(Path("records"))
+            >>> cache.remember(
+            ...     FileKey("/a.tif", 1, 1), population_total=1.0
+            ... )  # doctest: +SKIP
+        """
+        try:
+            folder = self.folder
+            folder.mkdir(parents=True, exist_ok=True)
+            with FileLock(folder / ".lock", timeout=_LOCK_SECONDS):
+                merged = self._read_record(key)
+                merged.update(facts)
+                self._memory[key] = merged
+                self._write_record(key, merged)
+        except (OSError, Timeout, ValueError):
+            self._memory[key] = {**self._memory.get(key, {}), **facts}
+
+    def sha256_for(self, path: Path) -> str:
+        """Return a file's SHA-256 fingerprint, reusing one worked out earlier.
+
+        A saved fingerprint is used only if the file's full path, size and
+        modification time are unchanged.
+
+        Args:
+            path: Path to a local file.
+
+        Returns:
+            The fingerprint as 64 lowercase hexadecimal characters.
+
+        Examples:
+            >>> ValidationCache.default().sha256_for(Path("a.tif"))  # doctest: +SKIP
+            'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+        """
+        from population_exposure.populations._http import sha256_file
+
+        key = FileKey.from_path(path)
+        if key is not None:
+            saved = self.lookup(key).get("sha256")
+            if isinstance(saved, str):
+                return saved
+        digest = sha256_file(path)
+        if key is not None:
+            self.remember(key, sha256=digest)
+        return digest
+
+    def _read_record(self, key: FileKey) -> dict[str, object]:
+        """Read the saved facts for a file, trusting nothing that does not match.
+
+        Args:
+            key: The file's key.
+
+        Returns:
+            The usable facts, or an empty dictionary if the record is missing,
+            unreadable, or describes a different version of the file.
+
+        Examples:
+            >>> cache = ValidationCache(Path("records"))
+            >>> cache._read_record(FileKey("/a.tif", 1, 1))
+            {}
+        """
+        try:
+            text = (self.folder / key.record_name).read_text(encoding="utf-8")
+            record = ValidationRecord.model_validate_json(text)
+        except (OSError, ValueError):
+            return {}
+        if (record.path, record.size_bytes, record.mtime_ns) != (
+            key.path,
+            key.size_bytes,
+            key.mtime_ns,
+        ):
+            return {}
+        return record.facts()
+
+    def _write_record(self, key: FileKey, facts: dict[str, object]) -> None:
+        """Save a record by writing a temporary file and then swapping it in.
+
+        Args:
+            key: The file's key.
+            facts: The facts to save.
+
+        Returns:
+            None. Errors from writing the file are left for the caller.
+
+        Examples:
+            >>> cache = ValidationCache(Path("records"))
+            >>> cache._write_record(FileKey("/a.tif", 1, 2), {})  # doctest: +SKIP
+        """
+        record = ValidationRecord.for_key(key, facts)
+        folder = self.folder
+        descriptor, temporary = tempfile.mkstemp(dir=folder, suffix=".partial")
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+                output.write(record.model_dump_json(exclude_none=True))
+            Path(temporary).replace(folder / key.record_name)
+        except BaseException:
+            Path(temporary).unlink(missing_ok=True)
+            raise
 
 
-def remember(key: FileKey, **facts: object) -> None:
-    """Save facts about this exact version of a file, in memory and on disk.
+class PopulationCheck:
+    """Decides where the total of a population raster comes from.
 
-    Facts that cannot be saved to disk are still kept in memory. Problems with
-    the cache folder never raise.
+    The quick checks always run. The slow read of every cell is skipped when
+    the total is already known for this exact version of the file: either from
+    a verified receipt, or from an earlier check of a local GeoTIFF with the
+    same full path, size and modification time. Rasters with no stable file on
+    disk (such as in-memory rasters) are always read in full, and so are
+    GeoTIFFs with other files beside them (such as a ``.msk`` mask or
+    ``.aux.xml`` file), because those can change without changing the GeoTIFF.
+    A raster that fails the check is never remembered as valid.
 
     Args:
-        key: The file's key.
-        **facts: The facts to add, ``population_total`` and/or ``sha256``.
-
-    Returns:
-        None.
+        cache: Where saved totals are kept. Defaults to the shared cache.
 
     Examples:
-        >>> remember(FileKey("/a.tif", 1, 1), population_total=1.0)  # doctest: +SKIP
+        >>> PopulationCheck().cache is ValidationCache.default()
+        True
     """
-    try:
-        folder = _folder()
-        folder.mkdir(parents=True, exist_ok=True)
-        with FileLock(folder / ".lock", timeout=_LOCK_SECONDS):
-            merged = _read_record(key)
-            merged.update(facts)
-            _memory[key] = merged
-            _write_record(folder, key, merged)
-    except (OSError, Timeout, ValueError):
-        _memory[key] = {**_memory.get(key, {}), **facts}
 
+    def __init__(self, cache: ValidationCache | None = None) -> None:
+        """Choose the cache to use.
 
-def total_is_usable(value: object) -> bool:
-    """Say whether a value is a plain, finite, non-negative number.
+        Args:
+            cache: Where saved totals are kept, or None for the shared cache.
 
-    Args:
-        value: Any value.
+        Examples:
+            >>> PopulationCheck(ValidationCache()).cache.folder.name
+            'validation'
+        """
+        self.cache = cache if cache is not None else ValidationCache.default()
 
-    Returns:
-        True for a real number that is zero or more. False for text, True or
-        False, infinity and NaN.
+    def total(self, reader: DatasetReader, resolved: ResolvedPopulation) -> float:
+        """Check a population raster for an assignment and return its total.
 
-    Examples:
-        >>> total_is_usable(10.5), total_is_usable(float("inf")), total_is_usable(True)
-        (True, False, False)
-        >>> total_is_usable(10**400)
-        False
-    """
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return False
-    try:
-        number = float(value)
-    except OverflowError:
-        return False
-    return math.isfinite(number) and number >= 0
+        Args:
+            reader: The open population raster.
+            resolved: The result of ``resolve_for_assignment``. A saved total
+                is neither used nor recorded when the caller opened the
+                reader, because the file on disk may have been replaced while
+                the reader stayed open.
 
+        Returns:
+            The sum of all the population values that are not no-data. A raster
+            that is not a valid population raster raises the same
+            ``ValueError`` that ``validate_population_raster`` does.
 
-def _folder() -> Path:
-    """Return the folder that holds the records, inside the library's cache folder.
-
-    Returns:
-        The folder path. It may not exist yet.
-
-    Examples:
-        >>> _folder().name
-        'validation'
-    """
-    # Imported here because the populations package itself imports raster code.
-    from population_exposure.populations._cache import cache_root
-
-    return cache_root(None) / _FOLDER_NAME
-
-
-def _record_path(folder: Path, key: FileKey) -> Path:
-    """Return where the record for one file is saved.
-
-    Args:
-        folder: The folder that holds the records.
-        key: The file's key.
-
-    Returns:
-        A path named after a fingerprint of the file's full path.
-
-    Examples:
-        >>> _record_path(Path("v"), FileKey("/a.tif", 1, 2)).suffix
-        '.json'
-    """
-    name = hashlib.sha256(key.path.encode("utf-8", "surrogateescape")).hexdigest()
-    return folder / f"{name}.json"
-
-
-def _read_record(key: FileKey) -> dict[str, object]:
-    """Read the saved facts for a file, trusting nothing that does not match.
-
-    Args:
-        key: The file's key.
-
-    Returns:
-        The usable facts, or an empty dictionary if the record is missing,
-        unreadable, or describes a different version of the file.
-
-    Examples:
-        >>> _read_record(FileKey("/nowhere/file.tif", 1, 1))
-        {}
-    """
-    try:
-        path = _record_path(_folder(), key)
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    if (
-        data.get("path") != key.path
-        or data.get("size_bytes") != key.size_bytes
-        or data.get("mtime_ns") != key.mtime_ns
-    ):
-        return {}
-    facts: dict[str, object] = {}
-    total = data.get("population_total")
-    if isinstance(total, (int, float)) and total_is_usable(total):
-        facts["population_total"] = float(total)
-    sha256 = data.get("sha256")
-    if isinstance(sha256, str) and _SHA256_PATTERN.fullmatch(sha256):
-        facts["sha256"] = sha256
-    return facts
-
-
-def _write_record(folder: Path, key: FileKey, facts: dict[str, object]) -> None:
-    """Save a record by writing a temporary file and then swapping it in.
-
-    Args:
-        folder: The folder that holds the records.
-        key: The file's key.
-        facts: The facts to save.
-
-    Returns:
-        None. Errors from writing the file are left for the caller to handle.
-
-    Examples:
-        >>> _write_record(Path("v"), FileKey("/a.tif", 1, 2), {})  # doctest: +SKIP
-    """
-    record = {
-        "path": key.path,
-        "size_bytes": key.size_bytes,
-        "mtime_ns": key.mtime_ns,
-        **facts,
-    }
-    descriptor, temporary = tempfile.mkstemp(dir=folder, suffix=".partial")
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump(record, output, allow_nan=False, sort_keys=True)
-        Path(temporary).replace(_record_path(folder, key))
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+        Examples:
+            >>> PopulationCheck().total(reader, resolved)  # doctest: +SKIP
+            10.0
+        """
+        raster.check_population_structure(reader)
+        key = None
+        if not isinstance(resolved.source, DatasetReader) and len(reader.files) == 1:
+            receipt_total = resolved.receipt_total()
+            if receipt_total is not None:
+                return receipt_total
+            if reader.driver == "GTiff":
+                key = FileKey.from_path(reader.name)
+        if key is not None:
+            saved = self.cache.lookup(key).get("population_total")
+            if isinstance(saved, float):
+                return saved
+        total = raster.scan_population_values(reader)
+        # Remember the answer only if the file did not change while it was read.
+        if (
+            key is not None
+            and ValidationRecord.clean_total(total) is not None
+            and FileKey.from_path(key.path) == key
+        ):
+            self.cache.remember(key, population_total=total)
+        return total

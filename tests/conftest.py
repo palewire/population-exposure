@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from population_exposure import _validation_cache
+from population_exposure._validation_cache import ValidationCache
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -20,4 +20,4 @@ def isolated_validation_cache(
     """Keep every test's saved validation records away from the real cache folder."""
     folder: Path = tmp_path_factory.mktemp("cache")
     monkeypatch.setenv("POPULATION_EXPOSURE_CACHE_DIR", str(folder))
-    _validation_cache._memory.clear()
+    ValidationCache.default().forget_memory()
