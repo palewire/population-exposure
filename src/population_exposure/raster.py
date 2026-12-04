@@ -142,7 +142,7 @@ class RasterAssignment:
         if area is None:
             return hazard_values, population_values
         (area_row, _), (area_col, _) = (
-            (round(low), round(high)) for low, high in area.toranges()
+            (int(low), int(high)) for low, high in area.toranges()
         )
         with open_raster(self._population, parameter="population") as population:
             for block in _split_window(area, self._block_shape):
@@ -154,7 +154,7 @@ class RasterAssignment:
                 ) as aligned:
                     values = aligned.read(1, masked=True)
                 (row_start, row_stop), (col_start, col_stop) = (
-                    (round(low), round(high)) for low, high in block.toranges()
+                    (int(low), int(high)) for low, high in block.toranges()
                 )
                 population_values[
                     row_start - area_row : row_stop - area_row,
@@ -1199,7 +1199,11 @@ def _aligned_population_reader(
     The view is virtual. Nothing is copied to disk. Values are worked out as
     they are read. Each view covers only one small block, because some GDAL
     versions (the one inside Rasterio 1.4.x) lose part of the last source
-    column when a single large view is warped in one step.
+    column when a single large view is warped in one step. Making one view
+    for each block costs some speed. On the real world-wide population file it
+    added about a quarter to the run time with GDAL 3.10, which was judged a
+    fair price for never losing people. Block windows hold whole numbers, so
+    their sizes are converted with ``int``.
 
     Args:
         population: The open population raster.
@@ -1228,8 +1232,8 @@ def _aligned_population_reader(
         population,
         crs=crs,
         transform=window_transform(window, transform),
-        height=round(window.height),
-        width=round(window.width),
+        height=int(window.height),
+        width=int(window.width),
         src_nodata=population.nodata,
         nodata=np.nan,
         resampling=Resampling.sum,
@@ -1332,8 +1336,8 @@ def _split_window(window: Window, block_shape: tuple[int, int]) -> Iterator[Wind
         4
     """
     (row_start, row_stop), (col_start, col_stop) = window.toranges()
-    row_start, row_stop = round(row_start), round(row_stop)
-    col_start, col_stop = round(col_start), round(col_stop)
+    row_start, row_stop = int(row_start), int(row_stop)
+    col_start, col_stop = int(col_start), int(col_stop)
     for row in range(row_start, row_stop, block_shape[0]):
         for column in range(col_start, col_stop, block_shape[1]):
             yield Window.from_slices(

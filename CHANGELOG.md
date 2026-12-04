@@ -18,8 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- The raster path no longer loses people when the GDAL inside Rasterio 1.4.x
-  (the version used on Python 3.11) mishandles one large warp. On a wide hazard
+- The raster path no longer loses people when the GDAL inside some Rasterio
+  1.4.x builds mishandles one large warp. On a wide hazard
   grid it dropped part of the last source column of a destination column, for
   example 0.016% of the world's people on a 0.25 degree grid. Population is now
   moved onto the hazard grid by warping one small block at a time, so no single
