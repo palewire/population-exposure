@@ -62,6 +62,16 @@ project you run can share the same checked files. If you call it again with the
 same selection, it reuses the saved file unless you pass `refresh=True`. To save
 somewhere else, use `cache_dir=` or set `POPULATION_EXPOSURE_CACHE_DIR`.
 
+Every assignment checks that the population values are real, not negative, and
+not all missing. Reading every cell of a world-sized grid takes several seconds,
+so the answer is remembered. For catalog files it comes from the saved receipt.
+For a GeoTIFF you supply, a small record is kept in memory and in a `validation`
+folder inside the same cache folder. It is used only while the file's full path,
+size and modification time are unchanged. If the file changes, or the record
+cannot be read or written, the whole grid is checked again. In-memory and
+virtual rasters, rasters you open yourself and pass in, and GeoTIFFs with
+sidecar files (such as a `.msk` mask) are always checked in full.
+
 LandScan needs a separate yearly GeoTIFF that you get by hand. A GeoTIFF is an
 ordinary image file that also stores map locations. First accept the ORNL terms
 and download the 2019 file. Then register it once, which gives you the local

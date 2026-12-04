@@ -249,6 +249,7 @@ def assign_raster_population(
         )
         footprint = raster_footprint(hazard_reader)
 
+    from population_exposure._validation_cache import PopulationCheck
     from population_exposure.populations._api import (
         metadata_for_reader,
         resolve_for_assignment,
@@ -259,6 +260,8 @@ def assign_raster_population(
         resolved_population.source,
         parameter="population",
     )
+    check = PopulationCheck()
+    seen = check.identify(resolved_population)
     with open_raster(population_source, parameter="population") as population_reader:
         validate_raster_grid(population_reader, name="population")
         reprojecting = require_matching_crs(
@@ -267,7 +270,7 @@ def assign_raster_population(
             hazard_kind="raster",
             allow_reprojection=allow_reprojection,
         )
-        source_total = validate_population_raster(population_reader)
+        source_total = check.total(population_reader, resolved_population, seen)
         population_metadata = metadata_for_reader(
             resolved_population,
             population_reader,
@@ -482,23 +485,45 @@ def open_raster(
 def validate_population_raster(population: DatasetReader) -> float:
     """Check a population raster that has one band of counts, and return its total.
 
+    Every cell is read, every time. A ``ValueError`` is raised if the raster has
+    more than one band, has a no-data value that cannot be used, describes
+    density instead of counts, holds negative values or values that are not real
+    numbers, or has no valid cells.
+
     Args:
         population: An open population raster.
 
     Returns:
         float: The sum of all the population values that are not no-data.
 
-    Raises:
-        ValueError: If the raster has more than one band, has a no-data value that
-            cannot be used, describes density instead of counts, holds
-            negative values or values that are not real numbers, or has no
-            valid cells.
-
     Examples:
         >>> import rasterio
         >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
         ...     validate_population_raster(raster)
         10.0
+    """
+    check_population_structure(population)
+    return scan_population_values(population)
+
+
+def check_population_structure(population: DatasetReader) -> None:
+    """Check the parts of a population raster that can be read without its cells.
+
+    Args:
+        population: An open population raster.
+
+    Returns:
+        None.
+
+    Raises:
+        ValueError: If the raster has no usable grid, has more than one band,
+            has a no-data value that cannot be used, or describes density
+            instead of counts.
+
+    Examples:
+        >>> import rasterio
+        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+        ...     check_population_structure(raster)
     """
     validate_raster_grid(population, name="population")
     if population.count != 1:
@@ -513,6 +538,26 @@ def validate_population_raster(population: DatasetReader) -> float:
         )
     _validate_count_metadata(population)
 
+
+def scan_population_values(population: DatasetReader) -> float:
+    """Read every cell of a population raster, check the values, and total them.
+
+    Args:
+        population: An open population raster.
+
+    Returns:
+        float: The sum of all the population values that are not no-data.
+
+    Raises:
+        ValueError: If any value is negative or not a real number, or if no
+            cell has a valid count.
+
+    Examples:
+        >>> import rasterio
+        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+        ...     scan_population_values(raster)
+        10.0
+    """
     total = 0.0
     valid_cells = 0
     for _, window in population.block_windows(1):

@@ -8,6 +8,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Stop re-reading the whole population grid on every assignment. The check
+  that every population value is real, not negative, and not all missing used
+  to read every cell each time, which took about 7 seconds on a world-sized
+  grid even for one small shape. The total is now reused when the answer
+  cannot have changed: for downloaded catalog files, from the total saved in
+  their verified receipt; for GeoTIFF files you supply, from a small record kept
+  in memory and in a `validation` folder inside the library's cache folder. The
+  record is keyed on the file's full path, size and modification time, so any
+  change to the file triggers a full check, and a file that fails the check is
+  never remembered as valid. In-memory and virtual rasters, rasters you open
+  yourself and pass in, and GeoTIFFs with sidecar files such as a `.msk` mask are
+  always checked in full. If the cache folder cannot be used, the check simply runs again. The
+  SHA-256 fingerprint of a supplied file is remembered the same way. The
+  fingerprint appears in the result's metadata. On a world-sized grid, a single-shape
+  call went from about 7 seconds to about 12 milliseconds. The library now
+  depends on `pydantic` (2.7 or newer), which checks the saved records and
+  receipt totals.
 - The library now requires affine 3.0 or newer. Older versions (such as 2.4.0,
   which Rasterio still allows) crashed with a `TypeError` when the library
   worked out a raster's corners.

@@ -18,6 +18,7 @@ from zipfile import BadZipFile, ZipFile
 from filelock import FileLock, Timeout
 from rasterio.io import DatasetReader
 
+from population_exposure._validation_cache import ValidationCache, ValidationRecord
 from population_exposure.populations._cache import (
     assignment_metadata,
     cache_entry,
@@ -67,6 +68,27 @@ class ResolvedPopulation:
 
     source: RasterSource
     metadata: Mapping[str, object]
+
+    def receipt_total(self) -> float | None:
+        """Return the population total saved in a verified receipt, if any.
+
+        Only a catalog file that was found with a receipt that still matches
+        it has one. Open readers and files the user supplied do not.
+
+        Returns:
+            The total the receipt recorded when the file was checked, or None
+            if there is no receipt or its total is missing or not usable.
+
+        Examples:
+            >>> ResolvedPopulation(Path("a.tif"), {}).receipt_total() is None
+            True
+        """
+        if isinstance(self.source, DatasetReader) or not self.metadata:
+            return None
+        observed = self.metadata.get("observed")
+        if not isinstance(observed, dict):
+            return None
+        return ValidationRecord.clean_total(observed.get("population_total"))
 
 
 def list() -> tuple[SourceInfo, ...]:
@@ -394,7 +416,11 @@ def metadata_for_reader(
     path = _reader_local_path(resolved.source, reader)
     if path is not None:
         metadata["local_path"] = str(path.resolve())
-        metadata["local_sha256"] = sha256_file(path)
+        metadata["local_sha256"] = (
+            sha256_file(path)
+            if isinstance(resolved.source, DatasetReader)
+            else ValidationCache.default().sha256_for(path)
+        )
     return metadata
 
 
