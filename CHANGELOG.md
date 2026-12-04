@@ -24,7 +24,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   degrees can take the sliver from the other end of the raster. Cells with no
   data are `NaN` unless you ask for a fill value. The raster is read a few rows
   of cells at a time, and the function raises an error if any people are lost
-  or added.
+  or added. It refuses a raster that is tilted (rotated or sheared), a raster
+  whose units are not degrees, and a raster whose band has a scale or offset,
+  because the totals would not mean what they seem to. Each cell's share of
+  the raster is worked out in degrees on the flat map, not on the ground.
 - Add the `keep_polygon_parts` option for map-shape footprints. Some boundary
   files hold GeometryCollections, which mix polygons with lines or points.
   With the option on, only the polygon parts are counted and the lines and
@@ -53,6 +56,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `NaN` only for the rows that have no values, and show how to round population
   to whole people with `.round()`. The library has no rounding option on
   purpose.
+- Stop re-reading the whole population grid on every assignment. The check
+  that every population value is real, not negative, and not all missing used
+  to read every cell each time, which took about 7 seconds on a world-sized
+  grid even for one small shape. The total is now reused when the answer
+  cannot have changed: for downloaded catalog files, from the total saved in
+  their verified receipt; for GeoTIFF files you supply, from a small record kept
+  in memory and in a `validation` folder inside the library's cache folder. The
+  record is keyed on the file's full path, size and modification time, so any
+  change to the file triggers a full check, and a file that fails the check is
+  never remembered as valid. In-memory and virtual rasters, rasters you open
+  yourself and pass in, and GeoTIFFs with sidecar files such as a `.msk` mask are
+  always checked in full. If the cache folder cannot be used, the check simply runs again. The
+  SHA-256 fingerprint of a supplied file is remembered the same way. The
+  fingerprint appears in the result's metadata. On a world-sized grid, a single-shape
+  call went from about 7 seconds to about 12 milliseconds. The library now
+  depends on `pydantic` (2.7 or newer), which checks the saved records and
+  receipt totals.
+- The library now requires affine 3.0 or newer. Older versions (such as 2.4.0,
+  which Rasterio still allows) crashed with a `TypeError` when the library
+  worked out a raster's corners.
+- Accept Rasterio 1.5 and newer. The old upper limit (below 1.5) was removed,
+  and the lock file now uses the latest release, Rasterio 1.5.2. The lowest
+  supported version is still 1.4.4.
 
 ### Fixed
 
@@ -75,33 +101,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The coverage error no longer says "covered 100.0%" while refusing. It shows
   as many digits as needed and, for one feature, says how far the footprint
   reaches past each side of the grid.
-
-### Changed
-
-- Stop re-reading the whole population grid on every assignment. The check
-  that every population value is real, not negative, and not all missing used
-  to read every cell each time, which took about 7 seconds on a world-sized
-  grid even for one small shape. The total is now reused when the answer
-  cannot have changed: for downloaded catalog files, from the total saved in
-  their verified receipt; for GeoTIFF files you supply, from a small record kept
-  in memory and in a `validation` folder inside the library's cache folder. The
-  record is keyed on the file's full path, size and modification time, so any
-  change to the file triggers a full check, and a file that fails the check is
-  never remembered as valid. In-memory and virtual rasters, rasters you open
-  yourself and pass in, and GeoTIFFs with sidecar files such as a `.msk` mask are
-  always checked in full. If the cache folder cannot be used, the check simply runs again. The
-  SHA-256 fingerprint of a supplied file is remembered the same way. The
-  fingerprint appears in the result's metadata. On a world-sized grid, a single-shape
-  call went from about 7 seconds to about 12 milliseconds. The library now
-  depends on `pydantic` (2.7 or newer), which checks the saved records and
-  receipt totals.
-- The library now requires affine 3.0 or newer. Older versions (such as 2.4.0,
-  which Rasterio still allows) crashed with a `TypeError` when the library
-  worked out a raster's corners.
-
-- Accept Rasterio 1.5 and newer. The old upper limit (below 1.5) was removed,
-  and the lock file now uses the latest release, Rasterio 1.5.2. The lowest
-  supported version is still 1.4.4.
 
 ## [0.1.0rc2] - 2026-09-01
 
