@@ -334,17 +334,25 @@ def assign_raster_population(
         # Check for population values before converting the raster, so a hazard
         # with none fails fast, without the slow step of moving population onto
         # the hazard grid first.
-        _require_raster_population_data(
-            data_fraction,
-            allow_missing_population_data=allow_missing_population_data,
-        )
-        aligned_total = _aligned_population_total(
-            population_reader,
-            crs=hazard_crs,
-            transform=transform,
-            shape=shape,
-            block_shape=block_shape,
-        )
+        # A hazard grid entirely outside the population raster was already
+        # allowed by partial coverage, so only grids that overlap are checked.
+        if coverage_fraction > 0.0:
+            _require_raster_population_data(
+                data_fraction,
+                allow_missing_population_data=allow_missing_population_data,
+            )
+        if coverage_fraction == 0.0:
+            # Nothing overlaps the population grid, so there is nothing to move
+            # and no reason to warp every block just to add up zeros.
+            aligned_total = 0.0
+        else:
+            aligned_total = _aligned_population_total(
+                population_reader,
+                crs=hazard_crs,
+                transform=transform,
+                shape=shape,
+                block_shape=block_shape,
+            )
 
     tolerance = resolve_conservation_tolerance(
         conservation_tolerance,
@@ -1043,9 +1051,9 @@ def _require_raster_coverage(
         population raster, from 0 to 1.
 
     Raises:
-        PartialCoverageError: If the two footprints share no area, or if the hazard reaches
-            outside the population raster and partial coverage was not
-            allowed.
+        PartialCoverageError: If the hazard reaches outside the population raster and
+            partial coverage was not allowed. When partial coverage is allowed
+            and the two footprints share no area, it returns 0.0 instead.
 
     Examples:
         >>> import rasterio
@@ -1064,12 +1072,17 @@ def _require_raster_coverage(
     fraction = float(np.clip(inside / area, 0.0, 1.0)) if area > 0 else 0.0
     hazard_bounds = ", ".join(f"{value:g}" for value in footprint.bounds)
     population_bounds = ", ".join(f"{value:g}" for value in population.bounds)
+    if fraction <= 0.0 and allow_partial_coverage:
+        return 0.0
     if fraction <= 0.0:
         raise PartialCoverageError(
             "The hazard raster lies entirely outside the population raster. "
             f"Hazard edges on the population grid: ({hazard_bounds}). "
             f"Population edges: ({population_bounds}). Use a population raster "
-            "that overlaps the hazard raster."
+            "that overlaps the hazard raster, or allow partial coverage with "
+            "pe.assign_population(hazard, population, "
+            "allow_partial_coverage=True). That records a coverage fraction "
+            "of 0 and leaves every cell without population."
         )
     # A hazard within a tiny distance of the raster edge counts as complete and
     # is reported as exactly 1, so the share and the "complete" flag agree.

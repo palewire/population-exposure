@@ -162,7 +162,7 @@ def test_partial_extent_and_nodata_are_accounted_for(tmp_path: Path) -> None:
     assert result.attrs["population_data_complete"] is False
 
 
-def test_fully_outside_raster_raises_coverage_error(tmp_path: Path) -> None:
+def test_fully_outside_raster_raises_coverage_error_by_default(tmp_path: Path) -> None:
     population = write_raster(
         tmp_path / "population.tif",
         np.array([[1.0, 2.0], [3.0, 4.0]]),
