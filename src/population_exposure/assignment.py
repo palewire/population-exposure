@@ -182,8 +182,9 @@ def assign_population(
             with no polygon parts still raises an error. The geometry you get
             back is not changed, and the rows that lost parts are listed under
             ``"rows_with_dropped_parts"`` in the ``population_assignment``
-            entry of ``attrs``. The default, False, rejects collections. The list appears only when the option is on. It
-            applies only to vector hazards.
+            entry of ``attrs``. The list appears only when the option is on.
+            The default, False, rejects collections. It applies only to
+            vector hazards.
         allow_reprojection: True to convert vector shapes into the CRS of the
             population raster. For raster hazards, True converts the
             population raster into the CRS and grid of the hazard. It applies

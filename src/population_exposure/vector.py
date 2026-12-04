@@ -381,13 +381,12 @@ def _with_polygon_parts_only(
             )
         if other_parts:
             dropped.append(label)
-        geometries[position] = (
-            _combine_polygons(polygons)
-            if merge
-            else polygons[0]
-            if len(polygons) == 1
-            else shapely.MultiPolygon(polygons)
-        )
+        if merge:
+            geometries[position] = _combine_polygons(polygons)
+        elif len(polygons) == 1:
+            geometries[position] = polygons[0]
+        else:
+            geometries[position] = shapely.MultiPolygon(polygons)
     cleaned = cast("gpd.GeoDataFrame", hazard.copy())
     cleaned[hazard.geometry.name] = gpd.GeoSeries(
         geometries, index=hazard.index, crs=hazard.crs
@@ -602,30 +601,38 @@ def _geometries_on_population_grid(
             else None
         )
         merging = set(merge_rows or [])
-        # Parts of a collection are split one at a time, so overlapping or
-        # neighbouring parts are never mistaken for one invalid shape.
-        flat: list[BaseGeometry] = []
-        owners: list[int] = []
-        for position, geometry in enumerate(geometries):
-            parts = (
-                list(geometry.geoms)
-                if position in merging and isinstance(geometry, shapely.MultiPolygon)
-                else [geometry]
+        if not merging:
+            geometries = split_wrapped_geometries(
+                geometries,
+                hazard_crs=hazard_crs,
+                target_longitude_bounds=target_bounds,
             )
-            flat.extend(parts)
-            owners.extend([position] * len(parts))
-        split = split_wrapped_geometries(
-            flat,
-            hazard_crs=hazard_crs,
-            target_longitude_bounds=target_bounds,
-        )
-        grouped: list[list[BaseGeometry]] = [[] for _ in range(len(hazard))]
-        for owner, piece in zip(owners, split, strict=True):
-            grouped[owner].append(piece)
-        geometries = [
-            _merge_split_parts(pieces) if position in merging else pieces[0]
-            for position, pieces in enumerate(grouped)
-        ]
+        else:
+            # Parts of a collection are split one at a time, so overlapping or
+            # neighbouring parts are never mistaken for one invalid shape.
+            flat: list[BaseGeometry] = []
+            owners: list[int] = []
+            for position, geometry in enumerate(geometries):
+                parts = (
+                    list(geometry.geoms)
+                    if position in merging
+                    and isinstance(geometry, shapely.MultiPolygon)
+                    else [geometry]
+                )
+                flat.extend(parts)
+                owners.extend([position] * len(parts))
+            split = split_wrapped_geometries(
+                flat,
+                hazard_crs=hazard_crs,
+                target_longitude_bounds=target_bounds,
+            )
+            grouped: list[list[BaseGeometry]] = [[] for _ in range(len(hazard))]
+            for owner, piece in zip(owners, split, strict=True):
+                grouped[owner].append(piece)
+            geometries = [
+                _merge_split_parts(pieces) if position in merging else pieces[0]
+                for position, pieces in enumerate(grouped)
+            ]
     if not reprojecting:
         return cast("list[BaseGeometry]", geometries)
     return transform_geometries(

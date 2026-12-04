@@ -176,10 +176,10 @@ cells it covers) and from the exact table match shown below.
 ## `assign_population()` options
 
 `assign_population(hazard, population, *, cell_columns=("longitude",
-"latitude"), population_column="population", antimeridian="error", allow_overlaps=False,
-keep_polygon_parts=False, allow_reprojection=False, allow_partial_coverage=False,
-allow_missing_population_data=False, hazard_band=None,
-conservation_tolerance=None)` picks the right method based on the kinds of
+"latitude"), population_column="population", antimeridian="error",
+allow_overlaps=False, keep_polygon_parts=False, allow_reprojection=False,
+allow_partial_coverage=False, allow_missing_population_data=False,
+hazard_band=None, conservation_tolerance=None)` picks the right method based on the kinds of
 inputs you give it.
 
 | Option | Meaning |
