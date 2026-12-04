@@ -26,8 +26,11 @@ from population_exposure._crs import (
 )
 from population_exposure._errors import MissingPopulationDataError, PartialCoverageError
 from population_exposure.raster import (
-    COVERAGE_TOLERANCE,
     RasterSource,
+    covered_by_raster,
+    data_is_complete,
+    describe_overhang,
+    format_percent,
     normalize_raster_source,
     open_raster,
     raster_footprint,
@@ -204,7 +207,7 @@ def assign_vector_population(
             total=population_total,
         )
         coverage = _coverage_fractions(geometries, population_reader)
-        covered = coverage >= 1.0 - COVERAGE_TOLERANCE
+        covered = coverage == 1.0
         _require_coverage(
             coverage,
             index=source.index,
@@ -469,7 +472,12 @@ def _coverage_fractions(
         out=np.zeros(len(values), dtype=float),
         where=areas > 0,
     )
-    return np.clip(fractions, 0.0, 1.0)
+    fractions = np.clip(fractions, 0.0, 1.0)
+    # A shape within a tiny distance of the raster edge counts as fully
+    # covered and reports exactly 1. Any other shape stays just below 1, so a
+    # share of 1 always means complete.
+    covered = covered_by_raster(values, population)
+    return np.where(covered, 1.0, np.minimum(fractions, _JUST_BELOW_ONE))
 
 
 def _surface_coverage_fractions(
@@ -856,18 +864,27 @@ def _require_coverage(
         )
     if allow_partial_coverage:
         return
-    partial = coverage < 1.0 - COVERAGE_TOLERANCE
+    partial = coverage < 1.0
     if not partial.any():
         return
     count = int(partial.sum())
     noun = "feature" if count == 1 else "features"
     verb = "reaches" if count == 1 else "reach"
+    # With one feature, say how far it reaches past each side, so the message
+    # explains why a share that looks like 100 percent is still refused.
+    overhang = (
+        describe_overhang(
+            geometries[int(np.flatnonzero(partial)[0])].bounds, population
+        )
+        if count == 1
+        else ""
+    )
     raise PartialCoverageError(
         f"{count} hazard {noun} {verb} outside the population raster: "
         f"{_describe_rows(index, partial, coverage)}. By default, coverage "
         "must be complete, because otherwise the population returned would "
         "leave out everyone in the part of the feature that the raster does "
-        f"not reach. {_wrapping_note(population, geometries, partial)}"
+        f"not reach. {overhang}{_wrapping_note(population, geometries, partial)}"
         "Clip or fix the geometry so it fits inside the raster, or allow "
         "partial coverage with pe.assign_population(hazard, population, "
         "allow_partial_coverage=True). That returns the partial total plus "
@@ -909,7 +926,8 @@ def _describe_rows(
     positions = np.flatnonzero(selected)
     shown = positions[:_REPORTED_ROWS]
     described = ", ".join(
-        f"{index[position]!r} {measure} {coverage[position]:.1%}" for position in shown
+        f"{index[position]!r} {measure} {format_percent(coverage[position])}"
+        for position in shown
     )
     remaining = len(positions) - len(shown)
     if remaining > 0:
@@ -1105,7 +1123,8 @@ def _data_fractions(
         array([1.])
     """
     cell_area = abs(population.transform.determinant)
-    areas = shapely.area(np.asarray(geometries, dtype=object))
+    shapes = np.asarray(geometries, dtype=object)
+    areas = shapely.area(shapes)
     supported = valid_cells * cell_area
     fractions = np.divide(
         supported,
@@ -1114,12 +1133,10 @@ def _data_fractions(
         where=areas > 0,
     )
     fractions = np.clip(fractions, 0.0, 1.0)
-    # Compare against the size of one cell, not against the whole feature. A
-    # share of a feature that spans a billion cells would round away a whole
-    # missing cell. A gap this much smaller than one cell is only a tiny
-    # rounding error in the computer's math, at any size. A feature with no
-    # cells that have values is never complete, however small it is.
-    complete = (valid_cells > 0) & (areas - supported <= COVERAGE_TOLERANCE * cell_area)
+    # A gap is forgiven when it is a tiny distance at the raster edge, or a
+    # rounding error far smaller than one cell. A feature with no cells that
+    # have values is never complete, however small it is.
+    complete = data_is_complete(valid_cells, shapes, population)
     # Report exactly 1 when complete, and just under 1 otherwise, so the share
     # and the "complete" flag can never disagree.
     return np.where(complete, 1.0, np.minimum(fractions, _JUST_BELOW_ONE))

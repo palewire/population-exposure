@@ -1,0 +1,257 @@
+"""Tests for the distance-based coverage tolerance at the edge of a world grid."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import geopandas as gpd
+import numpy as np
+import pytest
+import rasterio
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from rasterio.transform import Affine, from_origin
+from shapely.geometry import box
+
+import population_exposure as pe
+import population_exposure.raster as raster_module
+from population_exposure import PartialCoverageError
+from population_exposure.raster import (
+    COVERAGE_TOLERANCE,
+    covered_by_raster,
+    format_percent,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+CELL = 10.0
+EAST_GAP = 1.4e-8  # what the LandScan file stops short of +180 degrees
+SOUTH_GAP = 7e-10  # what the LandScan file stops short of -90 degrees
+FRACTION = "population_coverage_fraction"
+COMPLETE = "population_coverage_complete"
+
+
+def write_world(
+    path: Path,
+    *,
+    east_gap: float = EAST_GAP,
+    south_gap: float = SOUTH_GAP,
+) -> Path:
+    """Write a coarse world grid that stops a hair short of 180 and -90.
+
+    Args:
+        path: Where to write the raster.
+        east_gap: How far the grid stops short of +180 degrees.
+        south_gap: How far the grid stops short of -90 degrees.
+
+    Returns:
+        pathlib.Path: The raster path.
+
+    Examples:
+        >>> write_world(tmp_path / "world.tif")  # doctest: +SKIP
+    """
+    width, height = 36, 18
+    transform = from_origin(
+        -180.0,
+        90.0,
+        (360.0 - east_gap) / width,
+        (180.0 - south_gap) / height,
+    )
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=height,
+        width=width,
+        count=1,
+        dtype="float64",
+        crs="EPSG:4326",
+        transform=transform,
+        nodata=-9999,
+    ) as dataset:
+        dataset.write(np.ones((1, height, width)))
+    return path
+
+
+def write_corner_hazard(path: Path) -> Path:
+    """Write a small hazard grid that reaches exactly to +180 and -90.
+
+    Args:
+        path: Where to write the raster.
+
+    Returns:
+        pathlib.Path: The raster path.
+
+    Examples:
+        >>> write_corner_hazard(tmp_path / "hazard.tif")  # doctest: +SKIP
+    """
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=2,
+        width=2,
+        count=1,
+        dtype="int16",
+        crs="EPSG:4326",
+        transform=from_origin(160.0, -70.0, CELL, CELL),
+        nodata=-1,
+    ) as dataset:
+        dataset.write(np.ones((1, 2, 2), dtype="int16"))
+    return path
+
+
+def test_vector_at_the_world_edge_is_covered(tmp_path: Path) -> None:
+    population = write_world(tmp_path / "world.tif")
+    hazard = gpd.GeoDataFrame(geometry=[box(160, -90, 180, -70)], crs="EPSG:4326")
+
+    result = pe.assign_population(hazard, population)
+    allowed = pe.assign_population(hazard, population, allow_partial_coverage=True)
+
+    assert result["population"].iloc[0] == pytest.approx(allowed["population"].iloc[0])
+    assert allowed[COMPLETE].iloc[0]
+    assert allowed[FRACTION].iloc[0] == 1.0
+    assert allowed["population_data_complete"].iloc[0]
+
+
+def test_raster_at_the_world_edge_is_covered(tmp_path: Path) -> None:
+    population = write_world(tmp_path / "world.tif")
+    hazard = write_corner_hazard(tmp_path / "hazard.tif")
+
+    result = pe.assign_population(hazard, population)
+
+    assert result.attrs[COMPLETE]
+    assert result.attrs[FRACTION] == 1.0
+    assert result.attrs["population_data_complete"]
+
+
+def test_vector_past_the_edge_by_a_real_amount_is_refused(tmp_path: Path) -> None:
+    population = write_world(tmp_path / "world.tif")
+    # One hundredth of a cell past the east edge is real, not rounding.
+    hazard = gpd.GeoDataFrame(
+        geometry=[box(160, -90, 180 + 0.01 * CELL, -70)], crs="EPSG:4326"
+    )
+
+    with pytest.raises(PartialCoverageError) as error:
+        pe.assign_population(hazard, population)
+    assert "past the east edge" in str(error.value)
+
+    allowed = pe.assign_population(hazard, population, allow_partial_coverage=True)
+    assert not allowed[COMPLETE].iloc[0]
+    assert allowed[FRACTION].iloc[0] < 1.0
+
+
+def test_message_shows_enough_digits_and_the_missing_distance(tmp_path: Path) -> None:
+    population = write_world(tmp_path / "world.tif")
+    overhang = 2e-3
+    hazard = gpd.GeoDataFrame(
+        geometry=[box(160, -90, 180 + overhang, -70)], crs="EPSG:4326"
+    )
+
+    with pytest.raises(PartialCoverageError) as error:
+        pe.assign_population(hazard, population)
+
+    message = str(error.value)
+    assert "100.0%" not in message
+    assert "99.99" in message
+    assert "degrees past the east edge" in message
+    assert "0.002 degrees" in message
+
+
+def test_raster_past_the_edge_by_a_real_amount_is_refused(tmp_path: Path) -> None:
+    population = write_world(tmp_path / "world.tif", east_gap=0.5)
+
+    with pytest.raises(PartialCoverageError) as error:
+        pe.assign_population(write_corner_hazard(tmp_path / "hazard.tif"), population)
+    assert "degrees past the east edge" in str(error.value)
+
+    allowed = pe.assign_population(
+        write_corner_hazard(tmp_path / "hazard2.tif"),
+        population,
+        allow_partial_coverage=True,
+    )
+    assert not allowed.attrs[COMPLETE]
+    assert allowed.attrs[FRACTION] < 1.0
+
+
+def test_format_percent_never_shows_a_refused_share_as_one_hundred() -> None:
+    assert format_percent(0.5) == "50.0%"
+    assert format_percent(1.0) == "100.0%"
+    assert format_percent(1 - 1e-7) == "99.99999%"
+    assert format_percent(float(np.nextafter(1.0, 0.0))) != "100.0%"
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    gap=st.floats(min_value=1e-12, max_value=5 * CELL, allow_nan=False),
+    side=st.sampled_from(["east", "south"]),
+)
+def test_gaps_under_the_tolerance_pass_and_gaps_over_fail(
+    gap: float,
+    side: str,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """A hazard reaching past the grid passes only if the gap is a tiny distance."""
+    allowed = COVERAGE_TOLERANCE * CELL
+    if 0.5 * allowed < gap < 2 * allowed:
+        return  # too close to the line to judge without rounding trouble
+    path = (
+        write_world(tmp_path_factory.mktemp("world"), east_gap=0.0, south_gap=0.0)
+        if False
+        else None
+    )
+    assert path is None
+    with rasterio.MemoryFile() as memory:
+        with memory.open(
+            driver="GTiff",
+            height=18,
+            width=36,
+            count=1,
+            dtype="float64",
+            crs="EPSG:4326",
+            transform=Affine(CELL, 0, -180, 0, -CELL, 90),
+        ) as dataset:
+            dataset.write(np.ones((1, 18, 36)))
+        with memory.open() as dataset:
+            hazard = box(160, -90, 180, -70)
+            if side == "east":
+                hazard = box(160, -90, 180 + gap, -70)
+            else:
+                hazard = box(160, -90 - gap, 180, -70)
+            covered = covered_by_raster(np.asarray([hazard], dtype=object), dataset)[0]
+    assert bool(covered) == (gap <= allowed)
+
+
+def test_shape_wholly_outside_the_edge_is_not_forgiven(tmp_path: Path) -> None:
+    population = write_world(tmp_path / "world.tif")
+    # Past the east edge by 0.0002 degrees: inside the allowance, but with no
+    # area on the raster at all.
+    outside = box(180.0002, -80, 180.0005, -70)
+
+    with rasterio.open(population) as dataset:
+        covered = covered_by_raster(np.asarray([outside], dtype=object), dataset)[0]
+    assert not covered
+
+    hazard = gpd.GeoDataFrame(geometry=[outside], crs="EPSG:4326")
+    with pytest.raises(PartialCoverageError):
+        pe.assign_population(hazard, population)
+
+
+def test_incomplete_raster_message_never_says_one_hundred_percent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    population = write_world(tmp_path / "world.tif")
+    # Pretend the allowance does not apply, with a hazard whose share rounds
+    # to exactly 1. The message must still not claim 100.0%.
+    monkeypatch.setattr(
+        raster_module,
+        "covered_by_raster",
+        lambda geometries, dataset: np.zeros(len(geometries), dtype=bool),
+    )
+    with rasterio.open(population) as dataset:
+        with pytest.raises(PartialCoverageError) as error:
+            raster_module._require_raster_coverage(
+                box(0, 0, 10, 10), dataset, allow_partial_coverage=False
+            )
+    assert "100.0%" not in str(error.value)

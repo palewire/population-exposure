@@ -404,7 +404,7 @@ def test_surface_coverage_fraction_is_bounded_for_full_and_tiny_overhangs(
     )
     full = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 80)], crs="EPSG:4326")
     overhanging = gpd.GeoDataFrame(
-        geometry=[box(-1e-6, 0, 2, 80)],
+        geometry=[box(-1e-3, 0, 2, 80)],
         crs="EPSG:4326",
     )
 
@@ -416,7 +416,7 @@ def test_surface_coverage_fraction_is_bounded_for_full_and_tiny_overhangs(
     )
 
     assert complete[FRACTION].item() == pytest.approx(1.0)
-    assert 0.999999 < partial[FRACTION].item() < 1.0
+    assert 0.999 < partial[FRACTION].item() < 1.0
 
 
 def test_longitudes_past_the_raster_edge_are_named_in_the_error(

@@ -379,9 +379,21 @@ complete one:
 | `population_coverage_fraction` | The share of the feature's **physical surface area on Earth** that sits inside the raster, from 0 to 1. It is measured along the curve of the Earth, using the WGS84 ellipsoid (the standard model of the Earth's shape). It is not the share of people counted. Do not use it to scale up or guess at the partial population total, because people are not spread evenly. A feature that is fully covered reports exactly `1.0`. |
 | `population_coverage_complete` | `True` when the whole feature sits inside the raster. It uses the population grid to decide, which is the same test the strict default uses. It is exactly the same as `population_coverage_fraction == 1.0`, so the two can never disagree. |
 
-The share counts as 1 if it is within `1e-9` of 1. That margin is only there to
-absorb tiny rounding errors in computer arithmetic. It does not hide a real
-sliver of missing area. For longitude-latitude coordinates, the package breaks
+A hazard that reaches past the raster's edge by a tiny **distance** still
+counts as fully covered. The allowance is one ten-thousandth of the shorter side
+of one population cell, so it is about 0.09 meters for LandScan. It is measured
+as a distance along the edge, not as a share of the hazard's area. This matters
+because real world files often stop a hair short of the edge of the world. The
+LandScan file ends 1.4e-8 degrees short of 180 degrees east and 7e-10 degrees
+short of 90 degrees south. A hazard that reaches those edges is covered, and
+`population_coverage_fraction` is exactly `1.0`. A hazard that reaches past the
+edge by more than the allowance is partial. Its fraction is the real share
+inside the raster, kept just under 1 if the share is that close to 1. The error
+names how far the hazard reaches past each side, and shows enough digits to
+tell, for example, `99.99%` from `100.0%`. The same allowance applies to
+vector hazards, to raster hazards, and to the population data check.
+
+For longitude-latitude coordinates, the package breaks
 each boundary edge into pieces no longer than 0.1 degrees. In the package's
 testing, this kept the area error in each latitude band below `1e-6` of the
 total.

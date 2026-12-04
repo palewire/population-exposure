@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, TypeAlias
 import geopandas as gpd
 import numpy as np
 import rasterio
+import shapely
 from exactextract import exact_extract
 from rasterio.enums import Resampling
 from rasterio.errors import RasterioIOError
@@ -42,11 +43,18 @@ if TYPE_CHECKING:
 RasterSource: TypeAlias = str | PathLike[str] | DatasetReader
 _DEFAULT_BLOCK_SHAPE = (256, 256)
 
-# A hazard counts as fully inside the population raster when the share of its
-# area inside the raster is within this much of 1. The allowance covers tiny
-# rounding errors in the computer's math. It does not cover a real sliver of
-# missing area.
-COVERAGE_TOLERANCE = 1e-9
+# A hazard counts as fully inside the population raster when it reaches past the
+# raster's outer edge by no more than this share of the shorter side of one population cell.
+# Real world files stop a hair short of the edge of the world because of
+# rounding in how they were made. For example, the LandScan file stops 1.4e-8
+# degrees short of 180 degrees, which is 0.0017 percent of one of its cells.
+# One ten-thousandth of a cell (under 10 centimeters on a one kilometer cell)
+# forgives that, and is far too small to hide a real sliver of missing ground.
+COVERAGE_TOLERANCE = 1e-4
+
+# Rounding noise allowed when comparing the area of cells that have data with
+# the area they should cover. It is a share of one cell's area.
+_AREA_ROUNDING = 1e-9
 
 # The largest number just below 1. It stops a share that is not complete from
 # rounding up to a complete-looking 1.0.
@@ -711,6 +719,204 @@ def _select_hazard_band(
     return requested
 
 
+def coverage_gap_distance(dataset: DatasetReader) -> float:
+    """Return how far a hazard may reach past the raster edge and still count as covered.
+
+    Args:
+        dataset: An open population raster.
+
+    Returns:
+        float: A distance in the units of the raster's coordinate system. It is
+        ``COVERAGE_TOLERANCE`` times the shorter side of one cell.
+
+    Examples:
+        >>> import rasterio
+        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+        ...     coverage_gap_distance(raster)
+        8.3e-07
+    """
+    transform = dataset.transform
+    width = float(np.hypot(transform.a, transform.d))
+    height = float(np.hypot(transform.b, transform.e))
+    return COVERAGE_TOLERANCE * min(width, height)
+
+
+def covered_by_raster(
+    geometries: np.ndarray,
+    dataset: DatasetReader,
+) -> np.ndarray:
+    """Say which shapes sit inside the raster, forgiving a tiny gap at the edge.
+
+    A shape counts as inside when every part of it is within
+    ``coverage_gap_distance`` of the raster's outer edge. The gap is a
+    distance, not a share of the shape's area, so a huge shape is not forgiven
+    more than a small one. A shape with no area on the raster at all, even one
+    just past the edge, never counts as inside.
+
+    Args:
+        geometries: An array of shapes in the raster's coordinate system.
+        dataset: An open population raster.
+
+    Returns:
+        numpy.ndarray: True for each shape that counts as inside.
+
+    Examples:
+        >>> import numpy as np
+        >>> import rasterio
+        >>> from shapely.geometry import box
+        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+        ...     covered_by_raster(np.asarray([box(0, 0, 1, 1)], dtype=object), raster)
+        array([ True])
+    """
+    allowed = raster_footprint(dataset).buffer(
+        coverage_gap_distance(dataset), join_style="mitre"
+    )
+    inside_allowance = np.asarray(shapely.covers(allowed, geometries), dtype=bool)
+    # A shape that sits wholly outside the raster, even by a hair, is not
+    # forgiven. Some of its area must lie on the raster itself.
+    shares_area = (
+        shapely.area(shapely.intersection(raster_footprint(dataset), geometries)) > 0.0
+    )
+    return inside_allowance & shares_area
+
+
+def required_data_areas(
+    geometries: np.ndarray,
+    dataset: DatasetReader,
+) -> np.ndarray:
+    """Return the area of each shape that should have population data.
+
+    This is the whole area of the shape, except that a tiny gap at the raster's
+    edge (see ``covered_by_raster``) is not counted as missing.
+
+    Args:
+        geometries: An array of shapes in the raster's coordinate system.
+        dataset: An open population raster.
+
+    Returns:
+        numpy.ndarray: One area per shape, in squared units of the raster's
+        coordinate system.
+
+    Examples:
+        >>> import numpy as np
+        >>> import rasterio
+        >>> from shapely.geometry import box
+        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+        ...     required_data_areas(np.asarray([box(0, 0, 1, 1)], dtype=object), raster)
+        array([1.])
+    """
+    areas = np.asarray(shapely.area(geometries), dtype=float)
+    covered = covered_by_raster(geometries, dataset)
+    if not covered.any():
+        return areas
+    inside = shapely.area(shapely.intersection(geometries, raster_footprint(dataset)))
+    return np.where(covered, inside, areas)
+
+
+def format_percent(share: float) -> str:
+    """Write a share as a percent, with enough digits to show it is not 100.
+
+    Args:
+        share: A share from 0 to 1.
+
+    Returns:
+        str: The percent with one decimal place. A share just under 1 gets more
+        decimal places, so it never reads as ``100.0%``.
+
+    Examples:
+        >>> format_percent(0.5)
+        '50.0%'
+        >>> format_percent(1 - 1e-7)
+        '99.99999%'
+    """
+    for places in range(1, 16):
+        text = f"{share * 100:.{places}f}"
+        if share >= 1.0 or float(text) < 100.0:
+            return f"{text}%"
+    return f"{share * 100!r}%"
+
+
+def describe_overhang(
+    bounds: tuple[float, float, float, float],
+    dataset: DatasetReader,
+) -> str:
+    """Say how far a shape reaches past each side of an upright raster.
+
+    Args:
+        bounds: The shape's ``(left, bottom, right, top)`` edges in the
+            raster's coordinate system.
+        dataset: An open population raster.
+
+    Returns:
+        str: A sentence such as ``"It reaches 1.2e-04 degrees past the east
+        edge. "``. It is empty when the raster is tilted or the shape does not
+        reach past any side.
+
+    Examples:
+        >>> import rasterio
+        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+        ...     describe_overhang((0, 0, 181, 1), raster)
+        'It reaches 1 degrees past the east edge. '
+    """
+    transform = dataset.transform
+    if transform.b != 0 or transform.d != 0:
+        return ""
+    left, bottom, right, top = dataset.bounds
+    crs = dataset.crs
+    unit = "degrees" if crs is not None and crs.is_geographic else "map units"
+    sides = (
+        ("west", left - bounds[0]),
+        ("south", bottom - bounds[1]),
+        ("east", bounds[2] - right),
+        ("north", bounds[3] - top),
+    )
+    parts = [
+        f"{amount:.3g} {unit} past the {name} edge"
+        for name, amount in sides
+        if amount > 0
+    ]
+    if not parts:
+        return ""
+    return f"It reaches {', '.join(parts)}. "
+
+
+def data_is_complete(
+    valid_cells: np.ndarray,
+    geometries: np.ndarray,
+    dataset: DatasetReader,
+) -> np.ndarray:
+    """Say which shapes have population values everywhere they should.
+
+    Args:
+        valid_cells: The count of cells with values under each shape, in whole
+            and partial cells.
+        geometries: An array of shapes in the raster's coordinate system.
+        dataset: An open population raster.
+
+    Returns:
+        numpy.ndarray: True for each shape whose cells with values add up to
+        its whole area. A tiny gap at the raster edge is forgiven (see
+        ``covered_by_raster``), and so is rounding noise far smaller than one
+        cell. A shape with no cells that have values is never complete.
+
+    Examples:
+        >>> import numpy as np
+        >>> import rasterio
+        >>> from shapely.geometry import box
+        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+        ...     data_is_complete(
+        ...         np.array([1.0]), np.asarray([box(0, 0, 1, 1)], dtype=object), raster
+        ...     )
+        array([ True])
+    """
+    cell_area = abs(dataset.transform.determinant)
+    supported = np.asarray(valid_cells, dtype=float) * cell_area
+    needed = required_data_areas(geometries, dataset)
+    return (np.asarray(valid_cells) > 0) & (
+        needed - supported <= _AREA_ROUNDING * cell_area
+    )
+
+
 def raster_footprint(dataset: DatasetReader) -> Polygon:
     """Return the outer edge of the raster grid, even if the grid is tilted.
 
@@ -832,17 +1038,21 @@ def _require_raster_coverage(
             f"Population edges: ({population_bounds}). Use a population raster "
             "that overlaps the hazard raster."
         )
-    # Round coverage that is nearly complete up to exactly 1, so the reported
-    # share and the "complete" flag never disagree.
-    if fraction >= 1.0 - COVERAGE_TOLERANCE:
+    # A hazard within a tiny distance of the raster edge counts as complete and
+    # is reported as exactly 1, so the share and the "complete" flag agree.
+    if covered_by_raster(np.asarray([footprint], dtype=object), population)[0]:
         return 1.0
+    # Rounding can push a nearly complete share up to exactly 1. It is known to
+    # be incomplete here, so keep it just below 1 for the message and the result.
+    fraction = min(fraction, _JUST_BELOW_ONE)
     if allow_partial_coverage:
-        return min(fraction, _JUST_BELOW_ONE)
+        return fraction
     raise PartialCoverageError(
         f"The hazard raster reaches outside the population raster. Only "
-        f"{fraction:.1%} of its grid sits inside. By default, coverage must be "
-        "complete, because cells beyond the population raster would come back "
-        "masked (hidden) instead of being reported as unknown. Hazard edges on "
+        f"{format_percent(fraction)} of its grid sits inside. "
+        f"{describe_overhang(footprint.bounds, population)}By default, coverage "
+        "must be complete, because cells beyond the population raster would "
+        "come back masked (hidden) instead of being reported as unknown. Hazard edges on "
         f"the population grid: ({hazard_bounds}). Population edges: "
         f"({population_bounds}). Use a population raster that reaches past the "
         "hazard grid, clip the hazard raster, or allow partial coverage with "
@@ -938,11 +1148,10 @@ def _population_in_footprint(
     area = footprint.area
     if area <= 0:  # pragma: no cover
         return total, 0.0
-    supported = valid_cells * cell_area
-    # Compare against the size of one cell, not against the whole footprint, so
-    # a fully missing cell is never rounded away on a very large hazard grid.
-    if area - supported <= COVERAGE_TOLERANCE * cell_area:
+    shapes = np.asarray([footprint], dtype=object)
+    if data_is_complete(np.array([valid_cells]), shapes, population)[0]:
         return total, 1.0
+    supported = valid_cells * cell_area
     # Stay just below 1, so the share and the "complete" flag agree.
     return total, min(float(np.clip(supported / area, 0.0, 1.0)), _JUST_BELOW_ONE)
 
