@@ -16,6 +16,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   shape takes about 3 milliseconds less than a call with a file path. The
   results and errors are the same. The docs now say that one call with many
   shapes is the fastest way of all.
+- Add `sum_population_to_grid()`, which adds up a population raster onto a
+  regular grid of larger cells, such as quarter-degree cells over the world, and
+  returns a table with each cell's center, its population and the share of its
+  area that has data. Cells can be centered on multiples of the cell size or
+  have their edges on them. The cell that straddles the line at -180 and 180
+  degrees can take the sliver from the other end of the raster. Cells with no
+  data are `NaN` unless you ask for a fill value. The raster is read a few rows
+  of cells at a time, and the function raises an error if any people are lost
+  or added.
 - Add the `keep_polygon_parts` option for map-shape hazards. Some boundary
   files hold GeometryCollections, which mix polygons with lines or points.
   With the option on, only the polygon parts are counted and the lines and

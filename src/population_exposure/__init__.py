@@ -8,6 +8,7 @@ from population_exposure._errors import (
 )
 from population_exposure.assignment import assign_population
 from population_exposure.grid import PopulationGrid
+from population_exposure.grid_sum import sum_population_to_grid
 from population_exposure.raster import RasterAssignment
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "RasterAssignment",
     "assign_population",
     "populations",
+    "sum_population_to_grid",
 ]
