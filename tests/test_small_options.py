@@ -12,6 +12,7 @@ from rasterio.transform import from_origin
 from shapely.geometry import box
 
 import population_exposure as pe
+from population_exposure import raster as raster_module
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -168,7 +169,13 @@ def test_outside_and_no_data_rows_together_with_both_options(tmp_path: Path) -> 
     assert result["population_coverage_complete"].tolist() == [True, True, False]
 
 
-def test_hazard_raster_outside_the_grid_with_partial_coverage(tmp_path: Path) -> None:
+def test_hazard_raster_outside_the_grid_with_partial_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*args: object, **kwargs: object) -> float:
+        raise AssertionError("A hazard outside the grid should not be warped.")
+
+    monkeypatch.setattr(raster_module, "_aligned_population_total", fail)
     population = write_grid(tmp_path / "p.tif", GRID, nodata=NODATA)
     hazard = write_grid(
         tmp_path / "h.tif",
@@ -181,6 +188,8 @@ def test_hazard_raster_outside_the_grid_with_partial_coverage(tmp_path: Path) ->
     result = pe.assign_population(hazard, population, allow_partial_coverage=True)
 
     assert result.attrs["population_coverage_fraction"] == 0.0
+    assert result.attrs["population_aligned_total"] == 0.0
+    assert result.attrs["population_covered_total"] == 0.0
     assert result.attrs["population_coverage_complete"] is False
     assert result.attrs["population_data_fraction"] == 0.0
     assert result.attrs["population_data_complete"] is False

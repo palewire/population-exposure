@@ -341,13 +341,18 @@ def assign_raster_population(
                 data_fraction,
                 allow_missing_population_data=allow_missing_population_data,
             )
-        aligned_total = _aligned_population_total(
-            population_reader,
-            crs=hazard_crs,
-            transform=transform,
-            shape=shape,
-            block_shape=block_shape,
-        )
+        if coverage_fraction == 0.0:
+            # Nothing overlaps the population grid, so there is nothing to move
+            # and no reason to warp every block just to add up zeros.
+            aligned_total = 0.0
+        else:
+            aligned_total = _aligned_population_total(
+                population_reader,
+                crs=hazard_crs,
+                transform=transform,
+                shape=shape,
+                block_shape=block_shape,
+            )
 
     tolerance = resolve_conservation_tolerance(
         conservation_tolerance,
