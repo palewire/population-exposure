@@ -6,6 +6,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, cast
 
 import geopandas as gpd
+import numpy as np
 import pytest
 import rasterio
 from geopandas.testing import assert_geodataframe_equal
@@ -158,3 +159,33 @@ def test_changing_one_result_does_not_change_the_next(tmp_path: Path) -> None:
         first.attrs["population_source"]["extra"] = True
         second = assign_population(shape, grid)
     assert dict(second.attrs["population_source"]) == expected
+
+
+def test_unreadable_cells_give_the_same_error_as_the_plain_path(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "pop.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=512,
+        width=512,
+        count=1,
+        dtype="float32",
+        crs="EPSG:4326",
+        transform=rasterio.transform.from_origin(0, 512, 1, 1),
+        tiled=True,
+        blockxsize=256,
+        blockysize=256,
+    ) as dataset:
+        dataset.write(np.ones((1, 512, 512), dtype="float32"))
+    path.write_bytes(path.read_bytes()[: 512 * 512 * 2])
+    shape = gpd.GeoDataFrame({"id": [1]}, geometry=[box(0, 0, 1, 1)], crs="EPSG:4326")
+
+    with pytest.raises(ValueError, match="population") as plain:
+        assign_population(shape, path)
+    with pytest.raises(ValueError, match="population") as grid:
+        PopulationGrid(path)
+
+    assert type(grid.value) is type(plain.value)

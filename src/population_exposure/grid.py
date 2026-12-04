@@ -86,8 +86,10 @@ class PopulationGrid:
             )
             total = check.total(reader, resolved, seen)
             metadata = metadata_for_reader(resolved, reader, total=total)
-        except BaseException:
-            self._stack.close()
+        except BaseException as error:
+            # Tell the open file about the error, so it can turn a read
+            # failure into the same plain ValueError a file path gives.
+            self._stack.__exit__(type(error), error, error.__traceback__)
             raise
         self._name = str(population)
         self._resolved: ResolvedPopulation = replace(
