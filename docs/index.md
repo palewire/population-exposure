@@ -645,7 +645,12 @@ with pe.PopulationGrid("landscan-global-2024.tif") as grid:
 ```
 
 Close the grid when you finish (the `with` block does it). Do not replace the
-file while the grid is open. A grid takes a file path or a catalog choice, not
+file while the grid is open. A raster hazard gives back a `RasterAssignment`
+that keeps using the grid's open reader. Keep the grid open until you have
+finished calling `read()` or `iter_blocks()` on every raster result, not just
+until the `assign_population` calls return. After the grid closes, those calls
+raise a "population raster reader is closed" error, unlike a result made from
+a file path. A grid takes a file path or a catalog choice, not
 an open reader.
 
 ## Bring your own population raster

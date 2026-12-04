@@ -31,6 +31,11 @@ class PopulationGrid:
     raises the same error as a closed reader. Do not replace the file while
     the grid is open.
 
+    A raster hazard gives back a ``RasterAssignment`` that keeps using the
+    grid's open reader. Keep the grid open until you have finished calling
+    ``read()`` or ``iter_blocks()`` on every raster result, not just until the
+    ``assign_population`` calls return.
+
     Args:
         population: A population-count GeoTIFF path, or a catalog choice such
             as ``"worldpop-global-1km:2020"``.
