@@ -284,6 +284,22 @@ def test_a_geodataframe_that_is_also_a_path_stays_a_vector_frame(
     assert type(_pick_kind(PathFrame(geometry=[], crs="EPSG:4326"))) is _VectorKind
 
 
+def test_a_path_wrapper_that_reports_another_class_is_still_a_path(
+    tmp_path: Path,
+) -> None:
+    path = empty_file(tmp_path, "wrapped.tif")
+
+    class Wrapper:
+        @property
+        def __class__(self) -> type:
+            return bytes
+
+        def __fspath__(self) -> str:
+            return str(path)
+
+    assert type(_pick_kind(Wrapper())) is _RasterKind
+
+
 def test_an_option_that_equals_none_still_counts_as_set() -> None:
     class EqualsEverything(int):
         def __eq__(self, other: object) -> bool:

@@ -641,6 +641,10 @@ def _pick_kind(hazard: object) -> _Kind:
         ...
         TypeError: hazard must be a pandas DataFrame, a GeoDataFrame, a path to a vector file, a path to a GeoTIFF, or an open Rasterio DatasetReader.
     """
+    # Dispatch goes by ``hazard.__class__``, which a path wrapper may point at
+    # some other type. Anything that still acts as a path is read as a path.
+    if isinstance(hazard, (str, PathLike)):
+        return _pick_path(hazard)
     raise TypeError(
         "hazard must be a pandas DataFrame, a GeoDataFrame, a path to a vector "
         "file, a path to a GeoTIFF, or an open Rasterio DatasetReader."
