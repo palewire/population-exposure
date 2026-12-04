@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from copy import deepcopy
 from dataclasses import replace
 from os import PathLike
 from typing import TYPE_CHECKING, TypeAlias
@@ -98,13 +99,15 @@ class PopulationGrid:
         """The open raster and its saved facts, for the assignment code.
 
         Returns:
-            The raster and facts that ``assign_population`` uses.
+            The raster and facts that ``assign_population`` uses. The facts
+            are a fresh copy each time, so changing the ``attrs`` of one
+            result never changes the grid or another result.
 
         Examples:
             >>> PopulationGrid("population.tif").resolved  # doctest: +SKIP
             ResolvedPopulation(...)
         """
-        return self._resolved
+        return replace(self._resolved, metadata=deepcopy(self._resolved.metadata))
 
     @property
     def closed(self) -> bool:

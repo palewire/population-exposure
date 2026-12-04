@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import TYPE_CHECKING, cast
 
 import geopandas as gpd
@@ -145,3 +146,15 @@ def test_grid_works_for_raster_hazards(tmp_path: Path) -> None:
         through_grid = assign_population(population, grid)
         for seen, expected in zip(through_grid.read(), plain.read(), strict=True):
             assert seen.tolist() == expected.tolist()
+
+
+def test_changing_one_result_does_not_change_the_next(tmp_path: Path) -> None:
+    path = write_population(tmp_path / "pop.tif")
+    shape = gpd.GeoDataFrame({"id": [1]}, geometry=[box(0, 0, 1, 1)], crs="EPSG:4326")
+    with PopulationGrid(path) as grid:
+        first = assign_population(shape, grid)
+        expected = deepcopy(dict(first.attrs["population_source"]))
+        first.attrs["population_source"]["observed"]["units"] = "edited"
+        first.attrs["population_source"]["extra"] = True
+        second = assign_population(shape, grid)
+    assert dict(second.attrs["population_source"]) == expected
