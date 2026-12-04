@@ -14,6 +14,7 @@ from rasterio.transform import Affine, from_origin
 from shapely.geometry import box
 
 import population_exposure as pe
+import population_exposure.raster as raster_module
 from population_exposure import PartialCoverageError
 from population_exposure.raster import (
     COVERAGE_TOLERANCE,
@@ -220,3 +221,37 @@ def test_gaps_under_the_tolerance_pass_and_gaps_over_fail(
                 hazard = box(160, -90 - gap, 180, -70)
             covered = covered_by_raster(np.asarray([hazard], dtype=object), dataset)[0]
     assert bool(covered) == (gap <= allowed)
+
+
+def test_shape_wholly_outside_the_edge_is_not_forgiven(tmp_path: Path) -> None:
+    population = write_world(tmp_path / "world.tif")
+    # Past the east edge by 0.0002 degrees: inside the allowance, but with no
+    # area on the raster at all.
+    outside = box(180.0002, -80, 180.0005, -70)
+
+    with rasterio.open(population) as dataset:
+        covered = covered_by_raster(np.asarray([outside], dtype=object), dataset)[0]
+    assert not covered
+
+    hazard = gpd.GeoDataFrame(geometry=[outside], crs="EPSG:4326")
+    with pytest.raises(PartialCoverageError):
+        pe.assign_population(hazard, population)
+
+
+def test_incomplete_raster_message_never_says_one_hundred_percent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    population = write_world(tmp_path / "world.tif")
+    # Pretend the allowance does not apply, with a hazard whose share rounds
+    # to exactly 1. The message must still not claim 100.0%.
+    monkeypatch.setattr(
+        raster_module,
+        "covered_by_raster",
+        lambda geometries, dataset: np.zeros(len(geometries), dtype=bool),
+    )
+    with rasterio.open(population) as dataset:
+        with pytest.raises(PartialCoverageError) as error:
+            raster_module._require_raster_coverage(
+                box(0, 0, 10, 10), dataset, allow_partial_coverage=False
+            )
+    assert "100.0%" not in str(error.value)

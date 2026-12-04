@@ -750,7 +750,8 @@ def covered_by_raster(
     A shape counts as inside when every part of it is within
     ``coverage_gap_distance`` of the raster's outer edge. The gap is a
     distance, not a share of the shape's area, so a huge shape is not forgiven
-    more than a small one.
+    more than a small one. A shape with no area on the raster at all, even one
+    just past the edge, never counts as inside.
 
     Args:
         geometries: An array of shapes in the raster's coordinate system.
@@ -770,7 +771,13 @@ def covered_by_raster(
     allowed = raster_footprint(dataset).buffer(
         coverage_gap_distance(dataset), join_style="mitre"
     )
-    return np.asarray(shapely.covers(allowed, geometries), dtype=bool)
+    inside_allowance = np.asarray(shapely.covers(allowed, geometries), dtype=bool)
+    # A shape that sits wholly outside the raster, even by a hair, is not
+    # forgiven. Some of its area must lie on the raster itself.
+    shares_area = (
+        shapely.area(shapely.intersection(raster_footprint(dataset), geometries)) > 0.0
+    )
+    return inside_allowance & shares_area
 
 
 def required_data_areas(
@@ -1035,8 +1042,11 @@ def _require_raster_coverage(
     # is reported as exactly 1, so the share and the "complete" flag agree.
     if covered_by_raster(np.asarray([footprint], dtype=object), population)[0]:
         return 1.0
+    # Rounding can push a nearly complete share up to exactly 1. It is known to
+    # be incomplete here, so keep it just below 1 for the message and the result.
+    fraction = min(fraction, _JUST_BELOW_ONE)
     if allow_partial_coverage:
-        return min(fraction, _JUST_BELOW_ONE)
+        return fraction
     raise PartialCoverageError(
         f"The hazard raster reaches outside the population raster. Only "
         f"{format_percent(fraction)} of its grid sits inside. "
