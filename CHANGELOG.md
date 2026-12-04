@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A hazard that reaches the very edge of a world population grid is no longer
+  refused. Real files stop a hair short of the world's edge (the LandScan file
+  ends 1.4e-8 degrees short of 180 degrees east and 7e-10 degrees short of 90
+  degrees south), and the old allowance, a share of area, was smaller than that
+  gap. The allowance is now a distance: one ten-thousandth of the shorter side
+  of a population cell. It applies the same way to vector hazards, raster
+  hazards and the population data check. A hazard inside the allowance reports
+  coverage of exactly 1 and complete. A hazard that reaches farther past the
+  edge is still refused, or flagged when partial coverage is allowed.
+- The coverage error no longer says "covered 100.0%" while refusing. It shows
+  as many digits as needed and, for one feature, says how far the hazard
+  reaches past each side of the grid.
+
 ### Changed
 
 - Stop re-reading the whole population grid on every assignment. The check
