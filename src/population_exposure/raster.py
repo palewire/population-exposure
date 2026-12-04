@@ -34,7 +34,8 @@ from population_exposure._errors import MissingPopulationDataError, PartialCover
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator, Mapping
 
-    from rasterio import CRS, Affine
+    from affine import Affine
+    from rasterio import CRS
     from rasterio.coords import BoundingBox
     from shapely.geometry.base import BaseGeometry
 
@@ -665,32 +666,6 @@ def _select_hazard_band(
     return requested
 
 
-def _apply_transform(transform: Affine, x: float, y: float) -> tuple[float, float]:
-    """Move one point through a grid transform without using the `@` operator.
-
-    Older releases of the affine package cannot multiply a transform by a
-    point, so this uses the six coefficients directly.
-
-    Args:
-        transform: The rule that turns column and row positions into map
-            positions.
-        x: The first coordinate of the point, such as a column position.
-        y: The second coordinate of the point, such as a row position.
-
-    Returns:
-        tuple[float, float]: The point on the map.
-
-    Examples:
-        >>> from affine import Affine
-        >>> _apply_transform(Affine(10, 0, 100, 0, -10, 500), 2, 3)
-        (120.0, 470.0)
-    """
-    return (
-        transform.a * x + transform.b * y + transform.c,
-        transform.d * x + transform.e * y + transform.f,
-    )
-
-
 def raster_footprint(dataset: DatasetReader) -> Polygon:
     """Return the outer edge of the raster grid, even if the grid is tilted.
 
@@ -710,10 +685,10 @@ def raster_footprint(dataset: DatasetReader) -> Polygon:
     transform = dataset.transform
     return Polygon(
         [
-            _apply_transform(transform, 0, 0),
-            _apply_transform(transform, dataset.width, 0),
-            _apply_transform(transform, dataset.width, dataset.height),
-            _apply_transform(transform, 0, dataset.height),
+            transform @ (0, 0),
+            transform @ (dataset.width, 0),
+            transform @ (dataset.width, dataset.height),
+            transform @ (0, dataset.height),
         ]
     )
 

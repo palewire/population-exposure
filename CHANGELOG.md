@@ -6,14 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-### Fixed
-
-- Raster footprints no longer fail with a `TypeError` when an older release of
-  the affine package (such as 2.4.0, which Rasterio still allows) is installed.
-  The library now works out grid corner positions itself instead of relying on
-  a feature that only newer affine releases have. Results are unchanged.
-
 ### Changed
+
+- The library now requires affine 3.0 or newer. Older versions (such as 2.4.0,
+  which Rasterio still allows) crashed with a `TypeError` when the library
+  worked out a raster's corners.
 
 - Accept Rasterio 1.5 and newer. The old upper limit (below 1.5) was removed,
   and the lock file now uses the latest release, Rasterio 1.5.2. The lowest

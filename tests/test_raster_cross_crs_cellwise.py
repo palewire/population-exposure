@@ -13,7 +13,6 @@ from shapely.geometry import box
 from shapely.ops import transform as transform_geometry
 
 import population_exposure as pe
-from population_exposure.raster import _apply_transform
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -88,13 +87,11 @@ def test_cross_crs_cells_match_independent_area_oracle(tmp_path: Path) -> None:
 
     projected_source_cells = []
     for source_row, source_column in np.ndindex(source_counts.shape):
-        source_west, source_north = _apply_transform(
-            source_transform,
+        source_west, source_north = source_transform @ (
             source_column,
             source_row,
         )
-        source_east, source_south = _apply_transform(
-            source_transform,
+        source_east, source_south = source_transform @ (
             source_column + 1,
             source_row + 1,
         )
@@ -115,13 +112,11 @@ def test_cross_crs_cells_match_independent_area_oracle(tmp_path: Path) -> None:
     expected_counts = np.zeros(destination_shape)
     source_coverage = np.zeros(source_counts.shape)
     for destination_row, destination_column in np.ndindex(destination_shape):
-        destination_west, destination_north = _apply_transform(
-            destination_transform,
+        destination_west, destination_north = destination_transform @ (
             destination_column,
             destination_row,
         )
-        destination_east, destination_south = _apply_transform(
-            destination_transform,
+        destination_east, destination_south = destination_transform @ (
             destination_column + 1,
             destination_row + 1,
         )
