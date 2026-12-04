@@ -129,10 +129,13 @@ class RasterAssignment:
             area: Window | None = whole
         else:
             try:
-                # Round the way Rasterio does, so the same cells are read
-                # from the hazard and from the population.
-                area = window.round_offsets().round_lengths().intersection(whole)
+                # Trim to the grid first and round afterwards, the same order
+                # Rasterio uses, so the same cells are read from the hazard
+                # and from the population.
+                area = window.intersection(whole).round_offsets().round_lengths()
             except WindowError:
+                area = None
+            if area is not None and (area.width <= 0 or area.height <= 0):
                 area = None
         with open_raster(self._hazard, parameter="hazard") as hazard:
             hazard_values = hazard.read(

@@ -179,6 +179,9 @@ def test_a_window_wholly_off_the_grid_reads_nothing(tmp_path: Path) -> None:
         Window(0.6, 0.6, 3.5, 3.5),
         Window(1.5, 1.5, 3.2, 3.2),
         Window(594.5, 295.5, 20.4, 10.7),
+        Window(-0.25, 0, 1, 1),
+        Window(-0.25, 0, 3, 3),
+        Window(598.6, 298.6, 5, 5),
     ],
 )
 def test_fractional_windows_read_the_same_cells_as_the_hazard(
