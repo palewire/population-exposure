@@ -697,7 +697,7 @@ The result has one row per cell, from north to south and from west to east:
 
 - `longitude` and `latitude` are the center of the cell.
 - `population` is the number of people in the cell.
-- `data_fraction` is the share of the cell's area that has population data.
+- `data_fraction` is the share of the cell's area that has population data. It is measured over the part of the cell that lies inside the raster, so a cell at the edge, such as one centered on a pole, is not marked down for the part that sticks out past the edge.
 
 Some choices matter when you compare the result with another grid:
 

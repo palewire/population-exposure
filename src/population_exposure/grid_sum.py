@@ -463,9 +463,12 @@ def sum_population_to_grid(
         * ``longitude`` and ``latitude``: the cell's center, in degrees.
         * ``population``: the people in the cell. NaN when no part of the cell
           has population data, unless ``fill_value`` is set.
-        * ``data_fraction``: the share, from 0 to 1, of the cell's area that
-          has population data. It is below 1 where the raster has no-data
-          cells or ends inside the cell.
+        * ``data_fraction``: the share, from 0 to 1, of the part of the cell
+          that lies inside the raster that has population data. A cell at the
+          edge of the raster, such as one centered on a pole, is measured
+          only over the part inside the raster, so the part that sticks
+          out past the edge does not lower the share. It is below 1 where
+          the raster has no-data cells.
 
     Raises:
         ValueError: If a choice cannot be used, the raster is not in degrees
