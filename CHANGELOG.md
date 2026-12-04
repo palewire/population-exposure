@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Add the `keep_polygon_parts` option for map-shape hazards. Some boundary
+  files hold GeometryCollections, which mix polygons with lines or points.
+  With the option on, only the polygon parts are counted and the lines and
+  points are dropped. The default is still to refuse them, and the error now
+  points to the option. A collection with no polygons still raises an error.
+  The returned shapes are not changed, and the rows that lost parts are listed
+  under `rows_with_dropped_parts` in the result's `attrs`.
+
 ### Fixed
 
 - A hazard that reaches the very edge of a world population grid is no longer

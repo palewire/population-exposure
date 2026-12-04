@@ -88,6 +88,7 @@ def assign_vector_population(
     population_column: str,
     antimeridian: AntimeridianMode,
     allow_overlaps: bool,
+    keep_polygon_parts: bool,
     allow_reprojection: bool,
     allow_partial_coverage: bool,
     allow_missing_population_data: bool,
@@ -127,6 +128,10 @@ def assign_vector_population(
             without being split, or ``"split"`` to fix them for the
             calculation.
         allow_overlaps: True to allow polygons that overlap each other.
+        keep_polygon_parts: True to keep only the polygon parts of a
+            GeometryCollection and drop its lines and points. The returned
+            geometry is not changed. The index labels of rows that lost parts
+            are listed in ``attrs``.
         allow_reprojection: True to automatically convert the hazard shapes to
             the population coordinate system.
         allow_partial_coverage: True to allow features that reach outside the
@@ -155,14 +160,19 @@ def assign_vector_population(
         ...     population_column="population",
         ...     antimeridian="error",
         ...     allow_overlaps=False,
+        ...     keep_polygon_parts=False,
         ...     allow_reprojection=False,
         ...     allow_partial_coverage=False,
         ...     allow_missing_population_data=False,
         ... )
     """
     source = _load_vector(hazard)
+    checked = source
+    dropped_rows: list[object] = []
+    if keep_polygon_parts:
+        checked, dropped_rows = _with_polygon_parts_only(source)
     _validate_vector(
-        source,
+        checked,
         population_column=population_column,
         antimeridian=antimeridian,
         allow_partial_coverage=allow_partial_coverage,
@@ -189,7 +199,7 @@ def assign_vector_population(
             allow_reprojection=allow_reprojection,
         )
         geometries = _geometries_on_population_grid(
-            source,
+            checked,
             population_reader,
             reprojecting=reprojecting,
             antimeridian=antimeridian,
@@ -272,6 +282,7 @@ def assign_vector_population(
             "reprojected": reprojecting,
             "partial_coverage_allowed": allow_partial_coverage,
             "missing_population_data_allowed": allow_missing_population_data,
+            **({"rows_with_dropped_parts": dropped_rows} if keep_polygon_parts else {}),
         },
         "population_source": population_metadata,
     }
@@ -304,6 +315,94 @@ def _load_vector(hazard: gpd.GeoDataFrame | Path) -> gpd.GeoDataFrame:
         return cast("gpd.GeoDataFrame", gpd.read_file(hazard, engine="pyogrio"))
     except DataSourceError as error:
         raise ValueError(f"The hazard vector could not be read: {hazard}.") from error
+
+
+def _with_polygon_parts_only(
+    hazard: gpd.GeoDataFrame,
+) -> tuple[gpd.GeoDataFrame, list[object]]:
+    """Replace each GeometryCollection with only its polygon parts.
+
+    Nested collections are flattened. Lines, points and empty parts are
+    dropped, never widened into polygons. Other shapes, and rows with no
+    geometry, are left as they are for the usual checks.
+
+    Args:
+        hazard: The loaded hazard features. This table is not changed.
+
+    Returns:
+        tuple[geopandas.GeoDataFrame, list[object]]: A copy of the table with
+        collections replaced by a Polygon or MultiPolygon, and the index
+        labels of the rows that lost parts.
+
+    Raises:
+        ValueError: If a collection has no polygon parts at all.
+
+    Examples:
+        >>> import geopandas as gpd
+        >>> from shapely.geometry import GeometryCollection, LineString, box
+        >>> hazard = gpd.GeoDataFrame(
+        ...     geometry=[
+        ...         GeometryCollection([box(0, 0, 1, 1), LineString([(0, 0), (1, 1)])])
+        ...     ],
+        ...     crs="EPSG:3857",
+        ... )
+        >>> cleaned, dropped = _with_polygon_parts_only(hazard)
+        >>> cleaned.geometry.iloc[0].geom_type, dropped
+        ('Polygon', [0])
+    """
+    geometries = list(hazard.geometry.to_numpy())
+    dropped: list[object] = []
+    for position, geometry in enumerate(geometries):
+        if not isinstance(geometry, shapely.GeometryCollection):
+            continue
+        polygons, other_parts = _flat_polygons(geometry)
+        label = hazard.index[position]
+        if not polygons:
+            raise ValueError(
+                f"The hazard vector has a GeometryCollection at row {label!r} "
+                "with no polygon parts, so there is nothing to count."
+            )
+        if other_parts:
+            dropped.append(label)
+        geometries[position] = (
+            polygons[0] if len(polygons) == 1 else shapely.MultiPolygon(polygons)
+        )
+    cleaned = cast("gpd.GeoDataFrame", hazard.copy())
+    cleaned[hazard.geometry.name] = gpd.GeoSeries(
+        geometries, index=hazard.index, crs=hazard.crs
+    )
+    return cleaned, dropped
+
+
+def _flat_polygons(geometry: BaseGeometry) -> tuple[list[shapely.Polygon], int]:
+    """Return every non-empty polygon inside a shape, looking through nesting.
+
+    Args:
+        geometry: Any shape.
+
+    Returns:
+        tuple[list[shapely.Polygon], int]: The polygons found, and how many
+        non-empty lines or points were left out.
+
+    Examples:
+        >>> from shapely.geometry import GeometryCollection, Point, box
+        >>> polygons, left_out = _flat_polygons(
+        ...     GeometryCollection([box(0, 0, 1, 1), Point(0, 0)])
+        ... )
+        >>> len(polygons), left_out
+        (1, 1)
+    """
+    if isinstance(geometry, shapely.Polygon):
+        return ([] if geometry.is_empty else [geometry]), 0
+    if hasattr(geometry, "geoms"):
+        polygons: list[shapely.Polygon] = []
+        left_out = 0
+        for item in geometry.geoms:
+            found, skipped = _flat_polygons(item)
+            polygons.extend(found)
+            left_out += skipped
+        return polygons, left_out
+    return [], 0 if geometry.is_empty else 1
 
 
 def _validate_vector(
@@ -376,6 +475,12 @@ def _validate_vector(
         raise ValueError(
             "The hazard vector must contain only Polygon or MultiPolygon geometry. "
             f"Found {found}."
+            + (
+                " To keep only the polygon parts of a GeometryCollection, "
+                "pass keep_polygon_parts=True."
+                if "GeometryCollection" in found
+                else ""
+            )
         )
 
 
