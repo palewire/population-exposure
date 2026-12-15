@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import inspect
 import json
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from http.client import IncompleteRead
 from pathlib import Path
 from types import MappingProxyType
+from urllib.error import URLError
 from zipfile import ZipFile
 
 import geopandas as gpd
@@ -20,7 +24,13 @@ from rasterio.transform import from_origin
 from shapely.geometry import box
 
 from population_exposure import assign_population, populations
-from population_exposure.populations import _api, _cache, _selection, _sources
+from population_exposure.populations import (
+    _api,
+    _cache,
+    _landscan,
+    _selection,
+    _sources,
+)
 from population_exposure.populations._http import DownloadResult, sha256_file
 
 
@@ -78,7 +88,7 @@ def use_tiny_source(
         url_template="https://example.test/{year}",
         filename_template=f"{source_id}-{{year}}.tif",
         archive_member_template=f"{source_id}-{{year}}.tif"
-        if (delivery or source.delivery) == "zip"
+        if (delivery or source.delivery) in {"zip", "landscan"}
         else None,
         crs="EPSG:4326",
         expected_width=2,
@@ -87,6 +97,7 @@ def use_tiny_source(
         expected_bounds=(0.0, 0.0, 2.0, 2.0),
         expected_nodata=(-9999.0,),
         expected_bounds_by_year=MappingProxyType({}),
+        expected_height_by_year=MappingProxyType({}),
         expected_nodata_by_year=MappingProxyType({}),
         plausible_total=(0.0, 1_000.0),
         max_download_bytes=1_000_000,
@@ -117,6 +128,96 @@ def test_landscan_2024_grid_covers_the_full_global_extent() -> None:
         179.99999998559997,
         89.999999999999,
     )
+
+
+@pytest.mark.parametrize(
+    ("year", "height", "north"),
+    [
+        (2000, 21_120, 86.0),
+        (2001, 20_880, 84.0),
+        (2012, 20_880, 84.0),
+        (2013, 21_600, 90.0),
+        (2024, 21_600, 90.0),
+    ],
+)
+def test_landscan_grid_checks_follow_each_release(
+    year: int,
+    height: int,
+    north: float,
+) -> None:
+    """Older LandScan releases stop short of the North Pole."""
+    source = _sources.LANDSCAN
+    bounds = source.expected_bounds_for(year)
+
+    assert source.expected_height_for(year) == height
+    assert bounds is not None
+    assert bounds[3] == pytest.approx(north, abs=1e-6)
+    assert (bounds[3] - bounds[1]) * 120 == pytest.approx(height, abs=1e-3)
+
+
+def test_registration_uses_the_height_recorded_for_that_year(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A year with its own height passes, and the wrong height is refused."""
+    tiny = use_tiny_source(monkeypatch, "landscan-global")
+    shorter = replace(
+        tiny,
+        expected_height_by_year=MappingProxyType({2019: 3}),
+        expected_bounds_by_year=MappingProxyType({2019: (0.0, 0.0, 2.0, 3.0)}),
+    )
+    catalog = MappingProxyType({**_sources.SOURCES, "landscan-global": shorter})
+    for module in (_sources, _selection, _api):
+        monkeypatch.setattr(module, "SOURCES", catalog)
+    three_rows = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
+
+    registered = populations.register(
+        "landscan-global:2019",
+        write_population(
+            tmp_path / "landscan-global-2019.tif",
+            year=2019,
+            values=three_rows,
+            height=3,
+        ),
+        cache_dir=tmp_path / "cache",
+    )
+    assert registered.is_file()
+
+    with pytest.raises(ValueError, match="requires height 3 for 2019"):
+        populations.register(
+            "landscan-global:2019",
+            write_population(tmp_path / "two-rows-2019.tif", year=2019),
+            cache_dir=tmp_path / "other-cache",
+        )
+    with pytest.raises(ValueError, match="requires height 2 for 2024"):
+        populations.register(
+            "landscan-global:2024",
+            write_population(
+                tmp_path / "three-rows-2024.tif",
+                year=2024,
+                values=three_rows,
+                height=3,
+            ),
+            cache_dir=tmp_path / "other-cache",
+        )
+
+
+def test_landscan_includes_2026_and_skips_2025() -> None:
+    """ORNL released LandScan Global 2026 after 2024, with no 2025 edition."""
+    years = populations.info("landscan-global:2026")
+    assert years.doi == "10.48690/LSG/0EXD-MK45"
+    assert years.citation.startswith("Lebakula, V., Nukavarapu, N.")
+    assert "https://doi.org/10.48690/LSG/0EXD-MK45" in years.citation
+    assert _sources.LANDSCAN.expected_height_for(2026) == 21_600
+    assert _sources.LANDSCAN.expected_bounds_for(2026) == (
+        _sources.LANDSCAN.expected_bounds_for(2024)
+    )
+    assert 2025 not in _sources.LANDSCAN.years
+    with pytest.raises(
+        ValueError,
+        match=re.escape("does not support 2025. Supported years: 2000-2024, 2026."),
+    ):
+        populations.info("landscan-global:2025")
 
 
 def fake_downloader_from(
@@ -193,7 +294,11 @@ def test_list_and_info_expose_curated_source_facts() -> None:
     landscan_2024 = populations.info("landscan-global:2024")
     assert landscan_2024.meaning == "ambient"
     assert landscan_2024.doi == "10.48690/1532445"
-    assert "redistribution" in landscan_2024.license
+    assert (
+        landscan_2024.license
+        == "Creative Commons Attribution 4.0 International (CC BY 4.0)"
+    )
+    assert landscan_2024.acquisition == "automatic"
     assert landscan_2024.citation == (
         "Lebakula, V., Gonzales, J., Stipek, C., Tsybina, E., Zimmer, A., "
         "Nukavarapu, N., Byeonghwa, J., Reynolds, B., Kaufman, J., Fan, J., "
@@ -568,17 +673,359 @@ def test_gpw_requires_a_user_token_before_network(
         )
 
 
-def test_landscan_guides_manual_acquisition_and_registration(
+class FakeFormReply:
+    """A stand-in for ORNL's reply to the LandScan download form."""
+
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+        self.status = 200
+        self.headers = {}
+
+    def read(self, size: int = -1) -> bytes:
+        return self.body if size < 0 else self.body[:size]
+
+    def close(self) -> None:
+        return None
+
+    def __enter__(self) -> FakeFormReply:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+
+def fake_landscan_form(
+    monkeypatch: pytest.MonkeyPatch,
+    requests: list[dict[str, object]],
+    reply: bytes = b"https://bucket.example/global/2024/assets.zip?signature=1",
+) -> None:
+    """Record what is sent to ORNL's form and answer with a download link."""
+
+    def send(request):
+        requests.append(
+            {
+                "url": request.full_url,
+                "method": request.get_method(),
+                "body": json.loads(request.data),
+            }
+        )
+        return FakeFormReply(reply)
+
+    monkeypatch.setattr(_landscan, "_open_url", send)
+
+
+def landscan_archive(tmp_path: Path, year: int = 2024) -> Path:
+    """Write a ZIP file laid out like ORNL's LandScan download."""
+    fixture = write_population(tmp_path / f"fixture-{year}.tif", year=year)
+    archive = tmp_path / f"landscan-global-{year}-assets.zip"
+    with ZipFile(archive, "w") as output:
+        output.write(fixture, arcname=f"landscan-global-{year}.tif")
+        output.writestr(f"landscan-global-{year}-colorized.tif", b"not population")
+        output.writestr("readme_global_colorized.txt", "ignored")
+    return archive
+
+
+def test_landscan_download_fills_in_the_form_with_default_answers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     use_tiny_source(monkeypatch, "landscan-global")
-    with pytest.raises(ValueError, match="official ORNL LandScan portal"):
-        populations.download(
-            "landscan-global:2024",
-            cache_dir=tmp_path / "cache",
-        )
+    requests: list[dict[str, object]] = []
+    fake_landscan_form(monkeypatch, requests)
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        _api, "download_file", fake_downloader_from(landscan_archive(tmp_path), calls)
+    )
 
+    result = populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
+
+    assert requests == [
+        {
+            "url": _landscan.FORM_URL,
+            "method": "POST",
+            "body": {
+                "email": "b@palewi.re",
+                "primary_use": "Other",
+                "sector": "Other",
+                "product": "global",
+                "productModifier1": "2024",
+            },
+        }
+    ]
+    assert [call["url"] for call in calls] == [
+        "https://bucket.example/global/2024/assets.zip?signature=1"
+    ]
+    assert result.name == "landscan-global-2024.tif"
+    receipt = result.with_suffix(".tif.json").read_text()
+    assert "ORNL's LandScan download form" in receipt
+    assert "b@palewi.re" not in receipt
+    assert "signature" not in receipt
+
+
+def test_landscan_download_sends_the_answers_you_choose(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_tiny_source(monkeypatch, "landscan-global")
+    requests: list[dict[str, object]] = []
+    fake_landscan_form(monkeypatch, requests)
+    monkeypatch.setattr(
+        _api, "download_file", fake_downloader_from(landscan_archive(tmp_path), [])
+    )
+
+    result = populations.download(
+        "landscan-global:2024",
+        cache_dir=tmp_path / "cache",
+        landscan_email=" reader@example.org ",
+        landscan_primary_use=populations.LandScanPrimaryUse.ANALYST,
+        landscan_sector=populations.LandScanSector.NONPROFIT,
+    )
+
+    body = requests[0]["body"]
+    assert body["email"] == "reader@example.org"
+    assert body["primary_use"] == "Analyst"
+    assert body["sector"] == "Nonprofit"
+    assert "reader@example.org" not in result.with_suffix(".tif.json").read_text()
+
+
+@pytest.mark.parametrize(
+    ("options", "error", "message"),
+    [
+        ({"landscan_email": "not an email"}, ValueError, "landscan_email must be"),
+        ({"landscan_email": "me@localhost"}, ValueError, "landscan_email must be"),
+        ({"landscan_email": "a b@example.com"}, ValueError, "landscan_email must be"),
+        ({"landscan_email": "a@@example.com"}, ValueError, "landscan_email must be"),
+        (
+            {"landscan_email": "me@" + "a" * 260 + ".com"},
+            ValueError,
+            "landscan_email must be",
+        ),
+        ({"landscan_email": ""}, ValueError, "landscan_email must be"),
+        ({"landscan_email": None}, TypeError, "landscan_email must be text"),
+        (
+            {"landscan_primary_use": "Reporter"},
+            ValueError,
+            "landscan_primary_use must be one of 'Scientist/Researcher'",
+        ),
+        ({"landscan_primary_use": "analyst"}, ValueError, "got 'analyst'"),
+        (
+            {"landscan_primary_use": 1},
+            TypeError,
+            "landscan_primary_use must be a LandScanPrimaryUse member",
+        ),
+        (
+            {"landscan_sector": "Media"},
+            ValueError,
+            "landscan_sector must be one of 'Commercial'",
+        ),
+        (
+            {"landscan_sector": populations.LandScanPrimaryUse.OTHER},
+            TypeError,
+            "landscan_sector must be a LandScanSector member",
+        ),
+        (
+            {"landscan_sector": None},
+            TypeError,
+            "landscan_sector must be a LandScanSector member",
+        ),
+    ],
+)
+def test_landscan_form_answers_are_checked_before_any_request(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    options: dict[str, object],
+    error: type[Exception],
+    message: str,
+) -> None:
+    use_tiny_source(monkeypatch, "landscan-global")
+    monkeypatch.setattr(
+        _landscan, "_open_url", lambda request: pytest.fail("form was sent")
+    )
+    monkeypatch.setattr(
+        _api, "download_file", lambda *args, **kwargs: pytest.fail("network called")
+    )
+
+    with pytest.raises(error, match=re.escape(message)) as raised:
+        populations.download(
+            "landscan-global:2024", cache_dir=tmp_path / "cache", **options
+        )
+    assert "pydantic" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        b"",
+        b"http://bucket.example/file.zip",
+        b'{"message": "Internal server error"}',
+        b'"https://bucket.example/file with space.zip"',
+        b"{not json",
+        b"https://bucket.example/" + b"x" * 20_000,
+    ],
+)
+def test_landscan_form_reply_without_an_https_link_is_an_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reply: bytes,
+) -> None:
+    use_tiny_source(monkeypatch, "landscan-global")
+    fake_landscan_form(monkeypatch, [], reply=reply)
+    monkeypatch.setattr(
+        _api, "download_file", lambda *args, **kwargs: pytest.fail("network called")
+    )
+
+    with pytest.raises(ValueError, match="did not reply with a download link"):
+        populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
+
+
+def test_landscan_form_that_cannot_be_reached_is_an_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_tiny_source(monkeypatch, "landscan-global")
+
+    def refuse(request):
+        raise URLError("connection reset")
+
+    monkeypatch.setattr(_landscan, "_open_url", refuse)
+
+    with pytest.raises(ValueError, match="Could not get a LandScan Global 2024"):
+        populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
+
+
+@pytest.mark.parametrize(
+    "email",
+    [
+        "a@b..com",
+        "a@.com",
+        "<a>@b.com",
+        "a,b@c.com",
+        "a@b.c",
+        ".a@b.com",
+        "a.@b.com",
+        "a..b@c.com",
+        "a@-b.com",
+        "a@b-.com",
+        "a@b.com.",
+        "a\x00@b.com",
+        "x" * 65 + "@b.com",
+        "é@example.com",
+        "a@exämple.com",
+    ],
+)
+def test_malformed_landscan_email_is_refused(email: str) -> None:
+    with pytest.raises(ValueError, match="landscan_email must be an email address"):
+        _landscan.LandScanForm.from_options(email=email)
+
+
+@pytest.mark.parametrize(
+    "email",
+    [
+        "b@palewi.re",
+        "first.last+tag@sub.example.co.uk",
+        "o'brien@example.org",
+        "x@a-b.io",
+    ],
+)
+def test_ordinary_landscan_email_is_accepted(email: str) -> None:
+    assert _landscan.LandScanForm.from_options(email=email).email == email
+
+
+def test_landscan_answers_do_not_affect_other_sources(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bad LandScan answer is ignored when downloading another source."""
+    use_tiny_source(monkeypatch, "worldpop-global-1km")
+    fixture = write_population(tmp_path / "fixture-2020.tif")
+    monkeypatch.setattr(_api, "download_file", fake_downloader_from(fixture, []))
+    monkeypatch.setattr(
+        _landscan, "_open_url", lambda request: pytest.fail("form was sent")
+    )
+
+    result = populations.download(
+        "worldpop-global-1km:2020",
+        cache_dir=tmp_path / "cache",
+        landscan_email="not an email",
+        landscan_sector="Media",
+    )
+
+    assert result.is_file()
+
+
+def test_landscan_form_reply_cut_short_is_an_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_tiny_source(monkeypatch, "landscan-global")
+
+    class CutShort(FakeFormReply):
+        def read(self, size: int = -1) -> bytes:
+            raise IncompleteRead(b"https://bucket", 40)
+
+    monkeypatch.setattr(_landscan, "_open_url", lambda request: CutShort(b""))
+
+    with pytest.raises(ValueError, match="Could not get a LandScan Global 2024"):
+        populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
+
+
+def test_landscan_download_starts_over_instead_of_resuming(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_tiny_source(monkeypatch, "landscan-global")
+    fake_landscan_form(monkeypatch, [])
+    entry = _cache.cache_entry(
+        tmp_path / "cache", _sources.SOURCES["landscan-global"], 2024
+    )
+    stale = entry.partial.with_suffix(".zip.partial")
+    stale.parent.mkdir(parents=True)
+    stale.write_bytes(b"bytes from a link that has expired")
+    seen_stale: list[bool] = []
+    archive = landscan_archive(tmp_path)
+
+    def download(url, partial_path, **kwargs):
+        seen_stale.append(partial_path.exists())
+        return fake_downloader_from(archive, [])(url, partial_path, **kwargs)
+
+    monkeypatch.setattr(_api, "download_file", download)
+
+    populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
+
+    assert seen_stale == [False]
+
+
+def test_landscan_enums_match_ornl_form_spelling() -> None:
+    """Each enum value must be spelled exactly as ORNL's form spells it."""
+    assert [member.value for member in populations.LandScanPrimaryUse] == [
+        "Scientist/Researcher",
+        "Geospatial Engineer",
+        "Policymaker",
+        "Analyst",
+        "Professor/Teacher/Educator",
+        "Student",
+        "Hobbiest",
+        "Other",
+    ]
+    assert [member.value for member in populations.LandScanSector] == [
+        "Commercial",
+        "Government",
+        "Education",
+        "Nonprofit",
+        "Other",
+    ]
+    parameters = inspect.signature(populations.download).parameters
+    assert parameters["landscan_primary_use"].default is (
+        populations.LandScanPrimaryUse.OTHER
+    )
+    assert parameters["landscan_sector"].default is populations.LandScanSector.OTHER
+
+
+def test_landscan_accepts_a_copy_registered_by_hand(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_tiny_source(monkeypatch, "landscan-global")
     original = write_population(tmp_path / "landscan-global-2024.tif", year=2024)
     original_bytes = original.read_bytes()
     registered = populations.register(
@@ -600,16 +1047,13 @@ def test_landscan_guides_manual_acquisition_and_registration(
     )
     assert "original file was not modified" in receipt["processing_note"]
 
-    with pytest.raises(
-        ValueError,
-        match="structurally checked cached file was kept",
-    ):
-        populations.download(
-            "landscan-global:2024",
-            cache_dir=tmp_path / "cache",
-            refresh=True,
-        )
-    assert registered.read_bytes() == original_bytes
+    monkeypatch.setattr(
+        _landscan, "_open_url", lambda request: pytest.fail("form was sent")
+    )
+    assert (
+        populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
+        == registered
+    )
 
 
 @pytest.mark.parametrize(

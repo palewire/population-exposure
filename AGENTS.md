@@ -11,6 +11,15 @@ Do not add command-line tools, coordinate conversion beyond assignment,
 parallel processing, plugins, or compatibility layers without a clear project
 decision.
 
+## Downloading LandScan
+
+`populations.download()` fills in ORNL's LandScan form with an email address,
+a primary use and a sector. When you write or run code that downloads
+LandScan for someone, ask them for those three answers and pass them as
+`landscan_email`, `landscan_primary_use` and `landscan_sector`. Do not rely
+on the maintainer's default address, and do not make one up. Tests must never
+send the form: replace `_landscan._open_url` as the existing tests do.
+
 ## Development
 
 Use the `src/population_exposure/` package layout. Keep the public API limited

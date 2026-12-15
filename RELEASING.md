@@ -18,10 +18,16 @@ of the project) without needing anyone's approval:
 
    A new clone or worktree does not come with the test tools that
    `make verify` needs, such as `pytest-cov`.
-2. Read through `CHANGELOG.md`. Move the right `Unreleased` entries into a new
+2. Check for new population releases. The catalog lists each source's years
+   by hand, so a new release is not picked up on its own. Look at each
+   publisher's download page, especially [LandScan](https://landscan.ornl.gov/)
+   (ORNL releases a new year about every year, and does not always release
+   every year), and add any new year to `populations/_sources.py` with its
+   grid, DOI and citation, plus a test.
+3. Read through `CHANGELOG.md`. Move the right `Unreleased` entries into a new
    section with the version number and date.
-3. Set the trial version number in `pyproject.toml`, such as `0.1.0rc2`.
-4. Open a pull request for the trial release, get it reviewed, and merge it.
+4. Set the trial version number in `pyproject.toml`, such as `0.1.0rc2`.
+5. Open a pull request for the trial release, get it reviewed, and merge it.
 
 ## Steps that need a person's clear approval
 

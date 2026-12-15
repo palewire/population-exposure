@@ -30,6 +30,12 @@ from population_exposure.populations._cache import (
 )
 from population_exposure.populations._chambers import derive_chambers_year
 from population_exposure.populations._http import download_file, sha256_file
+from population_exposure.populations._landscan import (
+    DEFAULT_EMAIL,
+    LandScanForm,
+    LandScanPrimaryUse,
+    LandScanSector,
+)
 from population_exposure.populations._raster import (
     observed_raster_facts,
     validate_catalog_raster,
@@ -133,11 +139,22 @@ def download(
     refresh: bool = False,
     offline: bool | None = None,
     earthdata_token: str | None = None,
+    landscan_email: str = DEFAULT_EMAIL,
+    landscan_primary_use: LandScanPrimaryUse | str = LandScanPrimaryUse.OTHER,
+    landscan_sector: LandScanSector | str = LandScanSector.OTHER,
 ) -> Path:
     """Return a saved copy of a catalog raster, downloading it first if needed.
 
     The saved file is checked to match what the source published (its size,
     coordinate system, edges and so on).
+
+    LandScan comes through ORNL's download form, which asks for an email
+    address, a primary use and a sector. ORNL uses the answers to count who
+    downloads LandScan. **If you are writing code for someone else, including
+    as a coding agent, ask that person for their own email address, primary
+    use and sector and pass them in.** The defaults are the package
+    maintainer's email address and "Other". Every answer is checked before
+    anything is sent, and the answers are never saved.
 
     Args:
         selection: A ``source:year`` choice, such as
@@ -149,24 +166,56 @@ def download(
             read the ``POPULATION_EXPOSURE_OFFLINE`` environment variable.
         earthdata_token: Earthdata token for sources that need one, or None
             to read the ``EARTHDATA_TOKEN`` environment variable.
+        landscan_email: For LandScan only. The email address sent to ORNL's
+            download form. Defaults to the package maintainer's address.
+            Please pass your own, or the address of the person you are
+            working for.
+        landscan_primary_use: For LandScan only. The "primary use" answer
+            sent to ORNL's form: a :class:`LandScanPrimaryUse` member, such
+            as ``LandScanPrimaryUse.ANALYST``, or its value as text, such as
+            ``"Analyst"``.
+        landscan_sector: For LandScan only. The "sector" answer sent to
+            ORNL's form: a :class:`LandScanSector` member, such as
+            ``LandScanSector.NONPROFIT``, or its value as text.
 
     Returns:
         Path to the saved GeoTIFF.
 
     Raises:
-        TypeError: If ``refresh`` is not True or False.
-        ValueError: If the choice is not valid, a manual source has not been
-            registered, offline mode has no saved copy, another process holds
+        TypeError: If ``refresh`` is not True or False, or, for LandScan, an
+            answer is not text or an enum member. The LandScan options are
+            ignored for other sources.
+        ValueError: If the choice is not valid, a LandScan form answer is not
+            accepted, offline mode has no saved copy, another process holds
             the lock for too long, or the download fails its checks.
 
     Examples:
         >>> download("worldpop-global-1km:2020")  # doctest: +SKIP
         PosixPath('.../worldpop-global-1km/.../2020/....tif')
+        >>> download(  # doctest: +SKIP
+        ...     "landscan-global:2024",
+        ...     landscan_email="you@example.com",
+        ...     landscan_primary_use=LandScanPrimaryUse.ANALYST,
+        ...     landscan_sector=LandScanSector.NONPROFIT,
+        ... )
+        PosixPath('.../landscan-global/.../2024/landscan-global-2024.tif')
     """
     if not isinstance(refresh, bool):
         raise TypeError("refresh must be True or False.")
     source, year = parse_selection(selection)
     selected = source.selection_info(year)
+    # The LandScan answers are checked only for LandScan, so they never block
+    # another source. They are checked before the cache, so a mistake shows up
+    # on the first call rather than only when a new download is needed.
+    landscan_form = (
+        LandScanForm.from_options(
+            email=landscan_email,
+            primary_use=landscan_primary_use,
+            sector=landscan_sector,
+        )
+        if source.delivery == "landscan"
+        else None
+    )
     entry = cache_entry(cache_root(cache_dir), source, year)
     is_offline = offline_enabled(offline)
 
@@ -186,15 +235,6 @@ def download(
             )
             if cached is not None and not refresh:
                 return entry.raster
-            if source.delivery == "manual":
-                if cached is not None:
-                    raise ValueError(
-                        f"{selection!r} was registered by hand and cannot be "
-                        "refreshed automatically. Register a newly downloaded ORNL "
-                        "file to replace it. The structurally checked cached file "
-                        "was kept."
-                    )
-                raise ValueError(_manual_message(selected))
             if refresh:
                 _remove_if_file(entry.partial)
                 _remove_if_file(entry.partial.with_suffix(".zip.partial"))
@@ -217,6 +257,7 @@ def download(
                 entry.receipt,
                 entry.partial,
                 earthdata_token=earthdata_token,
+                landscan_form=landscan_form,
             )
     except Timeout as error:
         raise ValueError(
@@ -442,8 +483,12 @@ def _download_raster(
     partial_path: Path,
     *,
     earthdata_token: str | None,
+    landscan_form: LandScanForm | None = None,
 ) -> Path:
     """Download a GeoTIFF, or the one GeoTIFF inside a publisher ZIP file.
+
+    For LandScan, ORNL's download form is filled in first to get a short-lived
+    link to the year's ZIP file.
 
     Args:
         source: The catalog source being downloaded.
@@ -452,6 +497,8 @@ def _download_raster(
         receipt_path: Where the receipt is finally saved.
         partial_path: A temporary place used while downloading.
         earthdata_token: Earthdata token, or None.
+        landscan_form: The answers to send to ORNL's LandScan form, or None
+            to use the defaults.
 
     Returns:
         Path to the saved raster.
@@ -494,8 +541,14 @@ def _download_raster(
         )
     else:
         archive_path = partial_path.with_suffix(".zip.partial")
+        url = selected.official_url
+        if source.delivery == "landscan":
+            # ORNL's links expire, so a partial file from an older link
+            # cannot be resumed.
+            _remove_if_file(archive_path)
+            url = (landscan_form or LandScanForm()).request_link(selected.year)
         download_file(
-            selected.official_url,
+            url,
             archive_path,
             headers=headers,
             max_bytes=source.max_download_bytes,
@@ -518,7 +571,13 @@ def _download_raster(
             _remove_if_file(archive_path)
             raise
         _remove_if_file(archive_path)
-        if source.acquisition == "earthdata":
+        if source.delivery == "landscan":
+            processing = (
+                "Filled in ORNL's LandScan download form, downloaded the official "
+                "archive from the link it returned and extracted the exact "
+                "population-count GeoTIFF without changing cell values."
+            )
+        elif source.acquisition == "earthdata":
             processing = (
                 "Downloaded from the official Earthdata route with a transient "
                 "user-owned token, then extracted the exact population-count "
@@ -963,26 +1022,4 @@ def _offline_message(selected: SelectionInfo) -> str:
         f"Offline mode made no internet request, but {selected.selection!r} has no "
         "saved or registered raster that passed the checks. Run "
         "populations.download() while online, or run populations.register() first."
-    )
-
-
-def _manual_message(selected: SelectionInfo) -> str:
-    """Return the steps for downloading LandScan by hand.
-
-    Args:
-        selected: Facts about the chosen source and year.
-
-    Returns:
-        The error message with the steps.
-
-    Examples:
-        >>> "register" in _manual_message(info("landscan-global:2020"))
-        True
-    """
-    return (
-        f"{selected.selection!r} must be downloaded by hand from the official ORNL "
-        f"LandScan portal at {selected.landing_page}. Register with ORNL and "
-        "accept the license, extract the GeoTIFF for the year you want, then call "
-        f"populations.register({selected.selection!r}, path). The package does not "
-        "fill in the form for you or use copies from other sites."
     )

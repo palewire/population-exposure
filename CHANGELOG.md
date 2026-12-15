@@ -8,6 +8,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Download LandScan Global with `populations.download()`, like the other
+  catalog sources. ORNL gives out LandScan through a short form, and the
+  package fills it in. New `landscan_email`, `landscan_primary_use` and
+  `landscan_sector` options let you send your own answers, and the new
+  `populations.LandScanPrimaryUse` and `populations.LandScanSector` enums list
+  the choices ORNL's form offers. Every answer is checked before anything is
+  sent. By default the form gets the package maintainer's email address and
+  "Other"; the docs ask people and coding agents to send the real user's own
+  answers. The answers go only to ORNL and are not saved.
+  `populations.register()` still accepts a copy you downloaded by hand.
+- Add LandScan Global 2026, ORNL's newest release. ORNL skipped 2025, so
+  asking for `landscan-global:2025` stops with an error that lists the
+  supported years.
 - Add `PopulationGrid`, for calling `assign_population` many times with the
   same population file. It opens the file and checks every cell once, then you
   pass it as `population` on every call. Before, an open Rasterio reader was
@@ -82,6 +95,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- List LandScan Global under its real license, CC BY 4.0. The catalog said it
+  was under an ORNL end-user license that did not allow redistribution, but
+  ORNL has published LandScan under CC BY 4.0 since 2022.
+- Accept every LandScan Global year. The catalog expected the 2024 grid for all
+  years, so older files failed the checks even when registered by hand.
+  Releases for 2000 end at 86 degrees north, 2001 through 2012 end at 84
+  degrees north, and the edges of later years differ by tiny rounding amounts.
 - The raster path no longer loses people when the GDAL inside some Rasterio
   1.4.x builds mishandles one large warp. On a wide footprint
   grid it dropped part of the last source column of a destination column, for

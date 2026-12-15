@@ -84,11 +84,43 @@ def parse_selection(selection: str) -> tuple[SourceSpec, int]:
 
     year = int(match.group("year"))
     if year not in source.years:
-        if source.years == tuple(range(source.years[0], source.years[-1] + 1)):
-            supported = f"{source.years[0]}-{source.years[-1]}"
-        else:
-            supported = ", ".join(str(value) for value in source.years)
+        supported = _describe_years(source.years)
         raise ValueError(
             f"{source_id!r} does not support {year}. Supported years: {supported}."
         )
     return source, year
+
+
+def _describe_years(years: tuple[int, ...]) -> str:
+    """Write a list of years briefly, joining runs of yearly releases.
+
+    Runs of three or more back-to-back years become a range. Other years are
+    listed one by one, so five-year epochs stay readable.
+
+    Args:
+        years: The supported years, in order.
+
+    Returns:
+        A short description, such as ``"2000-2024, 2026"``.
+
+    Examples:
+        >>> _describe_years((*range(2000, 2025), 2026))
+        '2000-2024, 2026'
+        >>> _describe_years((2000, 2005, 2010))
+        '2000, 2005, 2010'
+        >>> _describe_years((2019, 2020))
+        '2019, 2020'
+    """
+    parts: list[str] = []
+    start = previous = years[0]
+    for year in (*years[1:], None):
+        if year is not None and year == previous + 1:
+            previous = year
+            continue
+        if previous - start >= 2:
+            parts.append(f"{start}-{previous}")
+        else:
+            parts.extend(str(value) for value in range(start, previous + 1))
+        if year is not None:
+            start = previous = year
+    return ", ".join(parts)

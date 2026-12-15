@@ -19,7 +19,7 @@ from population_exposure.populations._models import (
     SourceInfo,
 )
 
-Delivery = Literal["geotiff", "zip", "chambers", "manual"]
+Delivery = Literal["geotiff", "zip", "chambers", "landscan"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,6 +66,9 @@ class SourceSpec:
     )
     expected_bounds_by_year: Mapping[int, tuple[float, float, float, float] | None] = (
         field(default_factory=lambda: MappingProxyType({}))
+    )
+    expected_height_by_year: Mapping[int, int | None] = field(
+        default_factory=lambda: MappingProxyType({})
     )
     expected_nodata_by_year: Mapping[int, tuple[float, ...] | None] = field(
         default_factory=lambda: MappingProxyType({})
@@ -179,6 +182,23 @@ class SourceSpec:
         if year in self.expected_bounds_by_year:
             return self.expected_bounds_by_year[year]
         return self.expected_bounds
+
+    def expected_height_for(self, year: int) -> int | None:
+        """Return the number of rows the source documents for one year.
+
+        Args:
+            year: The year to look up.
+
+        Returns:
+            The number of rows, or None if none is documented.
+
+        Examples:
+            >>> GPW.expected_height_for(2020)
+            21600
+        """
+        if year in self.expected_height_by_year:
+            return self.expected_height_by_year[year]
+        return self.expected_height
 
     def expected_nodata_for(self, year: int) -> tuple[float, ...] | None:
         """Return the no-data values the source documents for one year.
@@ -425,18 +445,20 @@ LANDSCAN = SourceSpec(
     release="annual release selected by year",
     title="LandScan Global ambient population",
     publisher="Oak Ridge National Laboratory",
-    years=tuple(range(2000, 2025)),
-    acquisition="manual",
-    delivery="manual",
+    # ORNL skipped 2025: LandScan Global 2026 followed 2024.
+    years=(*range(2000, 2025), 2026),
+    acquisition="automatic",
+    delivery="landscan",
     landing_page="https://landscan.ornl.gov/",
     url_template="https://landscan.ornl.gov/",
     doi=None,
     doi_by_year=MappingProxyType(
         {
             2024: "10.48690/1532445",
+            2026: "10.48690/LSG/0EXD-MK45",
         }
     ),
-    license="ORNL LandScan End User License Agreement; redistribution not granted",
+    license=_CC_BY_4,
     citation_template=(
         "Oak Ridge National Laboratory. ({year}). LandScan Global {year}. "
         "Oak Ridge National Laboratory."
@@ -445,21 +467,30 @@ LANDSCAN = SourceSpec(
     meaning="ambient",
     crs="EPSG:4326",
     resolution="30 arc-seconds (about 1 km at the equator)",
-    format="manually acquired single-band GeoTIFF",
-    download_size="release-dependent manual download from the ORNL portal",
+    format="ZIP archive from ORNL containing a single-band GeoTIFF",
+    download_size="about 130 MB per year",
     notes=(
         "Ambient, un-warned estimates describe average 24-hour presence, not "
         "residents or event-time occupancy.",
-        "Annual releases can change methods and inputs. Acquire the selected year "
-        "from ORNL after registration and license acceptance, then call "
-        "populations.register().",
-        "Registration checks the declared year, grid, and count values; confirming "
-        "that a file is an ORNL LandScan release remains the registrant's responsibility.",
-        "The catalog does not automate the form, use undocumented endpoints, or "
-        "redistribute LandScan files.",
+        "Annual releases can change methods and inputs, so years are not strictly "
+        "comparable.",
+        "ORNL did not release a 2025 edition; LandScan Global 2026 followed 2024. "
+        "The 2026 release was built with machine-learning models trained in part "
+        "on LandScan 2024.",
+        "Releases before 2013 stop short of the North Pole: 2000 ends at 86 degrees "
+        "north and 2001 through 2012 end at 84 degrees north.",
+        "Downloads fill in ORNL's LandScan download form, which asks for an email "
+        "address, a primary use and a sector. The defaults are the package "
+        "maintainer's address and 'Other'; pass landscan_email, "
+        "landscan_primary_use and landscan_sector to populations.download() to "
+        "send your own answers. The form is not a documented ORNL service and "
+        "may change.",
+        "A copy downloaded by hand can be added with populations.register(); "
+        "confirming that it is an ORNL LandScan release remains the registrant's "
+        "responsibility.",
     ),
     filename_template="landscan-global-{year}.tif",
-    archive_member_template=None,
+    archive_member_template="landscan-global-{year}.tif",
     expected_width=43_200,
     expected_height=21_600,
     expected_resolution=(1 / 120, 1 / 120),
@@ -472,6 +503,50 @@ LANDSCAN = SourceSpec(
     expected_nodata=None,
     plausible_total=_GLOBAL_TOTAL,
     max_download_bytes=10_000_000_000,
+    expected_bounds_by_year=MappingProxyType(
+        {
+            2000: (-180.0, -90.0, 179.99999999999858, 85.99999999999929),
+            2001: (-180.0, -90.0, 179.99999999999858, 83.99999999999932),
+            2002: (-180.0, -89.99999999999999, 179.99999999999858, 83.99999999999933),
+            2003: (-180.0, -90.0, 179.99999999999858, 83.99999999999932),
+            2004: (-180.0, -90.0, 179.99999999999858, 83.99999999999932),
+            2005: (-180.0, -90.0, 179.99999999985602, 83.99999999993042),
+            2006: (-180.0, -90.0, 179.99999999999858, 83.99999999999932),
+            2007: (-180.0, -90.0, 179.99999999985602, 83.99999999993042),
+            2008: (-180.0, -90.00000000000003, 179.99999999999858, 83.99999999999929),
+            2009: (-180.0, -90.00000000000003, 179.99999999999858, 83.99999999999929),
+            2010: (-180.0, -90.0, 179.99999999999858, 83.99999999999932),
+            2011: (-180.0, -90.0, 179.99999999999858, 83.99999999999932),
+            2012: (-180.0, -90.0, 179.99999999985602, 83.99999999993042),
+            2013: (-180.0, -90.0, 179.99999999985602, 89.99999999992801),
+            2014: (-180.0, -90.0, 179.99999999999858, 89.99999999999929),
+            2015: (-180.0, -90.0, 179.99999999999858, 89.99999999999929),
+            2016: (-180.0, -90.0, 179.99999999999858, 89.99999999999929),
+            2017: (-180.0, -90.0, 179.99999999999858, 89.99999999999929),
+            2018: (-180.0, -90.0, 179.99999999999858, 89.99999999999929),
+            2019: (-180.0, -90.0, 179.99999999999858, 89.99999999999929),
+            2020: (-180.0, -90.0, 179.99999999999858, 89.99999999999929),
+            2021: (-180.0, -90.0, 179.99999999999858, 89.99999999999929),
+            2022: (-180.0, -90.0, 179.99999999999858, 89.99999999999929),
+        }
+    ),
+    expected_height_by_year=MappingProxyType(
+        {
+            2000: 21120,
+            2001: 20880,
+            2002: 20880,
+            2003: 20880,
+            2004: 20880,
+            2005: 20880,
+            2006: 20880,
+            2007: 20880,
+            2008: 20880,
+            2009: 20880,
+            2010: 20880,
+            2011: 20880,
+            2012: 20880,
+        }
+    ),
     citation_by_year=MappingProxyType(
         {
             2024: (
@@ -480,6 +555,12 @@ LANDSCAN = SourceSpec(
                 "Martin, A., Buck, W., Basford, S., Faxon, A., Meade, S., & "
                 "Urban, M. (2024). LandScan 2024 [Dataset]. Oak Ridge National Laboratory. "
                 "https://doi.org/10.48690/1532445"
+            ),
+            2026: (
+                "Lebakula, V., Nukavarapu, N., Gonzales, J., Reynolds, B., "
+                "Martin, A., Basford, S., Sorokine, A., Buck, W., & Urban, M. "
+                "(2026). LandScan 2026 [Dataset]. Oak Ridge National Laboratory. "
+                "https://doi.org/10.48690/LSG/0EXD-MK45"
             ),
         }
     ),
