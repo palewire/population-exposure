@@ -1243,6 +1243,13 @@ def _download_failure_message(
         lines.append(
             f"- The server asked to wait about {minutes} minutes. Try again then."
         )
+    elif error.retryable and selected.source_id == "landscan-global":
+        # ORNL's links expire, so a new run asks for a new link and starts over.
+        lines.append(
+            "- Run the same command again later. LandScan's download links "
+            "expire, so a new run starts the file over. Pass retries= to try "
+            "more times within one run."
+        )
     elif error.retryable:
         lines.append(
             "- Run the same command again later. Anything already downloaded was "

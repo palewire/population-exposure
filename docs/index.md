@@ -152,7 +152,9 @@ cases for you:
 
 If a download keeps failing:
 
-1. Run the same command again later. Anything already downloaded is kept.
+1. Run the same command again later. Anything already downloaded is kept,
+   except for LandScan: ORNL's download links expire, so a new run starts the
+   LandScan file over.
 2. Open the address from the error in a web browser. If it opens there but not
    in Python, a firewall or proxy on your network may be in the way. Python
    uses the `HTTPS_PROXY` setting, and your network team can tell you what it

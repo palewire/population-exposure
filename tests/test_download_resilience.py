@@ -584,6 +584,17 @@ def test_chambers_failures_do_not_suggest_registering_by_hand() -> None:
     assert "shared source file" in message
 
 
+def test_landscan_failures_say_a_new_run_starts_over() -> None:
+    error = DownloadError("https://bucket.example/f.zip", "the connection was reset")
+
+    message = _api._download_failure_message(
+        populations.info("landscan-global:2024"), error, 4
+    )
+
+    assert "links expire, so a new run starts the file over" in message
+    assert "picks up where it stopped" not in message
+
+
 def test_retry_after_dates_and_seconds_are_read() -> None:
     assert (
         _http.download_error("https://a.test/f", _http_error(503, "12")).retry_after
