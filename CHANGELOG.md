@@ -107,6 +107,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and the lock file now uses the latest release, Rasterio 1.5.2. The lowest
   supported version is still 1.4.4.
 
+### Removed
+
+- Remove the Chambers Hybrid population source (`chambers-hybrid`) and the
+  `h5py` dependency it needed, until how its grid lines up with ERA5 is
+  confirmed with the dataset's author. Its cells appear to be labeled by their
+  top-left corner, not their center, despite the Zenodo description. See
+  issue #106. The code is kept in a pull request that can be merged once that
+  is settled.
+
 ### Fixed
 
 - List LandScan Global under its real license, CC BY 4.0. The catalog said it

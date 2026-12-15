@@ -27,7 +27,6 @@ file really came from the publisher.
 | [`worldpop-global-1km`](https://doi.org/10.5258/SOTON/WP00647) | **Residential**, modeled estimates.<br>2000-2020, yearly.<br>30 arc-seconds (about 1 km). | The archived, unconstrained Global 2000-2020 1 km mosaic, not its separately published UN-adjusted branch. | Annual residential estimates. | Automatic CC BY download (about 0.8-1.2 GB/year).<br>**Limitation:** annual model layers, not annual local census observations. |
 | [`ghsl-r2023a-mollweide-1km`](https://doi.org/10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE) | **Residential**, modeled and harmonized estimates.<br>1975-2020, five-year epochs.<br>1 km World Mollweide equal-area grid. | Census and administrative totals are distributed with built-up data. | Comparable historical residential snapshots and area-based work. | Automatic download under the [European Commission reuse notice](https://eur-lex.europa.eu/eli/dec/2011/833/oj).<br>**Limitation:** not independent of built-up footprints; nominal cell size is not source-total precision. |
 | [`gpwv4-r11-count`](https://doi.org/10.7927/H4JW8BX5) | **Residential** reference-year estimates.<br>2000-2020, five-year epochs.<br>30 arc-seconds (about 1 km). | Census and register totals are allocated proportionally from source units. | A transparent census-based baseline. | CC BY download with Earthdata authentication (about 405 MB/epoch).<br>**Limitation:** source units vary by place; 1 km cells are not 1 km enumeration. |
-| [`chambers-hybrid`](https://doi.org/10.5281/zenodo.6011021) | **Residential** counts.<br>1950-2020, yearly.<br>0.25 degrees. | Histsoc (1950-1999), GPWv4 (2000-2020), and UN World Population Prospects demographic data. | Long annual history, especially climate work aligned to ERA5. | Automatic CC BY download; 4.1 GB shared source.<br>**Limitation:** pre-2000 0.5-degree data were upscaled; treat local outliers as best-effort, and do not assume consistency across the 2000 seam. |
 | [`landscan-global`](https://doi.org/10.48690/1532445) | **Ambient**, un-warned average 24-hour presence.<br>2000-2024 yearly, then 2026 (no 2025 release).<br>30 arc-seconds (about 1 km). | Ambient counts estimate where people may be present, rather than home residence. | Disaster response and presence-style exposure. | Download through ORNL's form under CC BY 4.0 (about 130 MB/year).<br>**Limitation:** not residents or event-time occupancy; annual releases can change methods and inputs. |
 
 Choose first by what the population numbers mean, the year they describe, and
@@ -41,7 +40,7 @@ does not count the people who were physically there during an event.
 
 GPW needs an Earthdata token (a login key from NASA's Earthdata service).
 LandScan comes through a short form on ORNL's website, which the package fills
-in for you (see below). WorldPop, GHSL, and Chambers download straight from
+in for you (see below). WorldPop and GHSL download straight from
 their publishers, but the files can still be big.
 
 Download a population raster once, then reuse the local file path it gives you
@@ -161,9 +160,7 @@ If a download keeps failing:
    should be.
 3. Download the file by hand from the publisher's page, then add it with
    `pe.populations.register()`. Registered files get the same checks,
-   including the fingerprint check when one is known. This does not work for
-   Chambers, whose yearly files are made from one shared multi-year file that
-   only the package's own download can use.
+   including the fingerprint check when one is known.
 
 ## Quick start with a registry source
 
@@ -804,20 +801,17 @@ in the grid do not match the people in the raster.
 
 ## Tabular heat exposure
 
-ERA5 temperature data (a widely used global weather dataset) and the Chambers
-0.25-degree grid both use the same longitude and latitude points for their cell
-centers. When both tables are keyed by those center points,
-`pe.assign_population()` does an exact match on cell coordinates. It does not
-overlay shapes on a map. The values below are a small set of high temperatures.
+ERA5 temperature data (a widely used global weather dataset) comes as a grid
+of 0.25-degree cells keyed by their center points. A population table keyed by
+the same longitude and latitude points, such as one made with
+`pe.sum_population_to_grid()`, can be joined to it with an exact match on cell
+coordinates. `pe.assign_population()` does that match. It does not overlay
+shapes on a map. The values below are small, made-up numbers.
 
 ```python
 import pandas as pd
 
 import population_exposure as pe
-
-chambers = pe.populations.info("chambers-hybrid:2020")
-print(chambers.resolution)  # 0.25 degrees
-population_selection = "chambers-hybrid:2020"
 
 temperature = pd.DataFrame(
     {
@@ -836,12 +830,12 @@ population = pd.DataFrame(
 
 exposed = pe.assign_population(temperature, population)
 hot_population = exposed.loc[exposed["daily_max_c"] >= 38, "population"].sum()
-print(f"{population_selection} residential reference: {hot_population:,.1f}")
+print(f"People in cells at or above 38 C: {hot_population:,.1f}")
 ```
 
 `exposed` keeps the temperature columns, the index, and the row order, and it
-adds a new `population` column. This example uses the Chambers hybrid **2020
-residential reference year**. Report that source and year with the result.
+adds a new `population` column. With real data, report the population source
+and year with the result.
 
 ## Reporting checklist
 

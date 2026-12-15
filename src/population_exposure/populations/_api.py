@@ -26,11 +26,9 @@ from population_exposure.populations._cache import (
     cache_entry,
     cache_root,
     offline_enabled,
-    source_cache_directory,
     verified_receipt,
     write_receipt,
 )
-from population_exposure.populations._chambers import derive_chambers_year
 from population_exposure.populations._http import (
     DownloadError,
     download_file,
@@ -73,7 +71,6 @@ _LONGEST_WAIT_SECONDS = 60.0
 _LONGEST_RETRY_AFTER_SECONDS = 300.0
 _sleep = time.sleep
 _T = TypeVar("_T")
-_CHAMBERS_FILENAME = "demographics_hybrid_1950_2020_15_min.nc"
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,14 +112,14 @@ class ResolvedPopulation:
 
 
 def list() -> tuple[SourceInfo, ...]:
-    """Return the five built-in population sources, always in the same order.
+    """Return the four built-in population sources, always in the same order.
 
     Returns:
         A tuple with one ``SourceInfo`` record for each source.
 
     Examples:
         >>> len(list())
-        5
+        4
     """
     return tuple(source.source_info() for source in SOURCES.values())
 
@@ -248,7 +245,7 @@ def download(
     if cached is not None and not refresh:
         _require_cached_fingerprint(source, selected, cached)
         return entry.raster
-    if is_offline and (source.delivery != "chambers" or refresh):
+    if is_offline:
         raise ValueError(_offline_message(selected))
 
     entry.directory.mkdir(parents=True, exist_ok=True)
@@ -265,19 +262,6 @@ def download(
             if refresh:
                 _remove_if_file(entry.partial)
                 _remove_if_file(entry.partial.with_suffix(".zip.partial"))
-            if source.delivery == "chambers":
-                return _download_chambers(
-                    source,
-                    selected,
-                    entry.raster,
-                    entry.receipt,
-                    entry.partial,
-                    root=cache_root(cache_dir),
-                    refresh=refresh,
-                    offline=is_offline,
-                    earthdata_token=earthdata_token,
-                    retries=retries,
-                )
             return _download_raster(
                 source,
                 selected,
@@ -641,143 +625,6 @@ def _download_raster(
     return raster_path
 
 
-def _download_chambers(
-    source: SourceSpec,
-    selected: SelectionInfo,
-    raster_path: Path,
-    receipt_path: Path,
-    partial_path: Path,
-    *,
-    root: Path,
-    refresh: bool,
-    offline: bool,
-    earthdata_token: str | None,
-    retries: int = 0,
-) -> Path:
-    """Make a one-year raster from the shared multi-year Chambers file.
-
-    The big shared file is downloaded once and reused. Each year is worked out
-    from it by adding up its age bands.
-
-    Args:
-        source: The catalog source being worked out.
-        selected: Facts about the chosen source and year.
-        raster_path: Where the one-year raster is finally saved.
-        receipt_path: Where the receipt is finally saved.
-        partial_path: A temporary place used while working it out.
-        root: The top folder of the cache.
-        refresh: Whether to download the shared file again.
-        offline: Whether using the internet is forbidden.
-        earthdata_token: Earthdata token, or None.
-        retries: How many more times to try after a network failure.
-
-    Returns:
-        Path to the saved one-year raster.
-
-    Raises:
-        OSError: If a file cannot be read or written. The unfinished file is
-            removed first.
-        ValueError: If offline mode has no saved copy of the shared file, another
-            process holds the lock for too long, or the new raster fails its
-            checks.
-
-    Examples:
-        >>> _download_chambers(
-        ...     source,
-        ...     selected,
-        ...     raster,
-        ...     receipt,
-        ...     partial,
-        ...     root=Path("cache"),
-        ...     refresh=False,
-        ...     offline=False,
-        ...     earthdata_token=None,
-        ... )  # doctest: +SKIP
-    """
-    shared = source_cache_directory(root, source) / "source"
-    source_path = shared / _CHAMBERS_FILENAME
-    source_receipt_path = source_path.with_suffix(f"{source_path.suffix}.json")
-    source_partial = shared / f"{_CHAMBERS_FILENAME}.partial"
-    source_lock = shared / ".lock"
-    shared.mkdir(parents=True, exist_ok=True)
-    try:
-        with FileLock(source_lock, timeout=_LOCK_TIMEOUT_SECONDS):
-            cached_source = verified_receipt(
-                source_path,
-                source_receipt_path,
-                selection=None,
-            )
-            if refresh:
-                _remove_if_file(source_partial)
-                cached_source = None
-            if cached_source is None:
-                if offline:
-                    raise ValueError(_offline_message(selected))
-                headers = _authentication_headers(source, earthdata_token)
-                result = _with_retries(
-                    lambda: download_file(
-                        selected.official_url,
-                        source_partial,
-                        headers=headers,
-                        max_bytes=source.max_download_bytes,
-                        exact_bytes=source.exact_download_bytes,
-                        publisher_checksum=source.publisher_checksum,
-                    ),
-                    selected,
-                    retries=retries,
-                )
-                cached_source = _install_with_receipt(
-                    source_partial,
-                    source_path,
-                    source_receipt_path,
-                    info=selected,
-                    sha256=result.sha256,
-                    observed={
-                        "format": "NetCDF-4",
-                        "variable": "demographic_totals",
-                        "year_coverage": "1950-2020",
-                        "age_bands": 14,
-                    },
-                    processing_note=(
-                        "Downloaded once from Zenodo record 6011021, which never changes, "
-                        "so it can be reused for every requested year."
-                    ),
-                )
-    except Timeout as error:
-        raise ValueError(
-            "Timed out waiting for another process to finish the Chambers source."
-        ) from error
-
-    try:
-        derive_chambers_year(source_path, partial_path, selected.year)
-        observed = validate_catalog_raster(
-            partial_path,
-            source,
-            selected.year,
-            require_year_marker=True,
-        )
-        sha256 = sha256_file(partial_path)
-    except (OSError, ValueError):
-        _remove_if_file(partial_path)
-        raise
-    source_sha256 = cached_source.get("local_sha256")
-    assert isinstance(source_sha256, str)
-    _install_with_receipt(
-        partial_path,
-        raster_path,
-        receipt_path,
-        info=selected,
-        sha256=sha256,
-        observed=observed,
-        source_file_sha256=source_sha256,
-        processing_note=(
-            "Worked out from the one saved NetCDF-4 source by adding up the "
-            "selected year's 14 age bands, one block of cells at a time."
-        ),
-    )
-    return raster_path
-
-
 def _install_with_receipt(
     staged_path: Path,
     final_path: Path,
@@ -1092,7 +939,9 @@ def _require_known_checksum(
 
     Examples:
         >>> _require_known_checksum(
-        ...     SOURCES["chambers-hybrid"], info("chambers-hybrid:2020"), "0" * 64
+        ...     SOURCES["worldpop-global-1km"],
+        ...     info("worldpop-global-1km:2020"),
+        ...     "0" * 64,
         ... )
     """
     known = source.known_sha256_for(selected.year)
@@ -1261,19 +1110,10 @@ def _download_failure_message(
         "Check that the address opens in a web browser, or ask your network team. "
         "Python uses the HTTPS_PROXY setting for proxies."
     )
-    if selected.source_id == "chambers-hybrid":
-        # Chambers' yearly files are made from one shared multi-year file, so a
-        # hand download cannot be registered in their place.
-        lines.append(
-            f"- Check that {selected.landing_page} is up. Chambers files can "
-            "only be made from the package's own download of the shared source "
-            "file."
-        )
-    else:
-        lines.append(
-            f"- Download the file by hand from {selected.landing_page}, then add "
-            f"it with populations.register({selected.selection!r}, path)."
-        )
+    lines.append(
+        f"- Download the file by hand from {selected.landing_page}, then add "
+        f"it with populations.register({selected.selection!r}, path)."
+    )
     return "\n".join(lines)
 
 
@@ -1299,7 +1139,7 @@ def _require_cached_fingerprint(
 
     Examples:
         >>> _require_cached_fingerprint(
-        ...     SOURCES["chambers-hybrid"], info("chambers-hybrid:2020"), {}
+        ...     SOURCES["worldpop-global-1km"], info("worldpop-global-1km:2020"), {}
         ... )
     """
     known = source.known_sha256_for(selected.year)
