@@ -18,6 +18,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   "Other"; the docs ask people and coding agents to send the real user's own
   answers. The answers go only to ORNL and are not saved.
   `populations.register()` still accepts a copy you downloaded by hand.
+- Add LandScan Global 2026, ORNL's newest release. ORNL skipped 2025, so
+  asking for `landscan-global:2025` stops with an error that lists the
+  supported years.
 - Add `PopulationGrid`, for calling `assign_population` many times with the
   same population file. It opens the file and checks every cell once, then you
   pass it as `population` on every call. Before, an open Rasterio reader was

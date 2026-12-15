@@ -202,6 +202,24 @@ def test_registration_uses_the_height_recorded_for_that_year(
         )
 
 
+def test_landscan_includes_2026_and_skips_2025() -> None:
+    """ORNL released LandScan Global 2026 after 2024, with no 2025 edition."""
+    years = populations.info("landscan-global:2026")
+    assert years.doi == "10.48690/LSG/0EXD-MK45"
+    assert years.citation.startswith("Lebakula, V., Nukavarapu, N.")
+    assert "https://doi.org/10.48690/LSG/0EXD-MK45" in years.citation
+    assert _sources.LANDSCAN.expected_height_for(2026) == 21_600
+    assert _sources.LANDSCAN.expected_bounds_for(2026) == (
+        _sources.LANDSCAN.expected_bounds_for(2024)
+    )
+    assert 2025 not in _sources.LANDSCAN.years
+    with pytest.raises(
+        ValueError,
+        match=re.escape("does not support 2025. Supported years: 2000-2024, 2026."),
+    ):
+        populations.info("landscan-global:2025")
+
+
 def fake_downloader_from(
     source_path: Path,
     calls: list[dict[str, object]],

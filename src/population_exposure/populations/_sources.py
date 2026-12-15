@@ -445,7 +445,8 @@ LANDSCAN = SourceSpec(
     release="annual release selected by year",
     title="LandScan Global ambient population",
     publisher="Oak Ridge National Laboratory",
-    years=tuple(range(2000, 2025)),
+    # ORNL skipped 2025: LandScan Global 2026 followed 2024.
+    years=(*range(2000, 2025), 2026),
     acquisition="automatic",
     delivery="landscan",
     landing_page="https://landscan.ornl.gov/",
@@ -454,6 +455,7 @@ LANDSCAN = SourceSpec(
     doi_by_year=MappingProxyType(
         {
             2024: "10.48690/1532445",
+            2026: "10.48690/LSG/0EXD-MK45",
         }
     ),
     license=_CC_BY_4,
@@ -472,6 +474,9 @@ LANDSCAN = SourceSpec(
         "residents or event-time occupancy.",
         "Annual releases can change methods and inputs, so years are not strictly "
         "comparable.",
+        "ORNL did not release a 2025 edition; LandScan Global 2026 followed 2024. "
+        "The 2026 release was built with machine-learning models trained in part "
+        "on LandScan 2024.",
         "Releases before 2013 stop short of the North Pole: 2000 ends at 86 degrees "
         "north and 2001 through 2012 end at 84 degrees north.",
         "Downloads fill in ORNL's LandScan download form, which asks for an email "
@@ -550,6 +555,12 @@ LANDSCAN = SourceSpec(
                 "Martin, A., Buck, W., Basford, S., Faxon, A., Meade, S., & "
                 "Urban, M. (2024). LandScan 2024 [Dataset]. Oak Ridge National Laboratory. "
                 "https://doi.org/10.48690/1532445"
+            ),
+            2026: (
+                "Lebakula, V., Nukavarapu, N., Gonzales, J., Reynolds, B., "
+                "Martin, A., Basford, S., Sorokine, A., Buck, W., & Urban, M. "
+                "(2026). LandScan 2026 [Dataset]. Oak Ridge National Laboratory. "
+                "https://doi.org/10.48690/LSG/0EXD-MK45"
             ),
         }
     ),
