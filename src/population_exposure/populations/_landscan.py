@@ -27,7 +27,12 @@ from urllib.request import Request
 
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
-from population_exposure.populations._http import _USER_AGENT, _open_url
+from population_exposure.populations._http import (
+    _USER_AGENT,
+    DownloadError,
+    _open_url,
+    download_error,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -276,6 +281,11 @@ class LandScanForm(BaseModel):
     ) -> str:
         """Send the form for one year and return the download link ORNL gives back.
 
+        A reply that is not an HTTPS link raises ``ValueError``. If ORNL
+        cannot be reached, refuses the form or cuts its reply short, the
+        ``ValueError`` is the ``DownloadError`` kind, which
+        ``populations.download()`` retries.
+
         Args:
             year: The LandScan Global year to ask for.
             opener: Sends the request, or None to use the package's usual
@@ -285,9 +295,8 @@ class LandScanForm(BaseModel):
             The short-lived HTTPS link to the year's ZIP file.
 
         Raises:
-            ValueError: If ORNL cannot be reached, refuses the form, cuts its
-                reply short, or replies with something other than an HTTPS
-                link.
+            DownloadError: If ORNL's reply is shorter than it said it would
+                be, so it may hold only part of the link.
 
         Examples:
             >>> LandScanForm().request_link(2024)  # doctest: +SKIP
@@ -302,11 +311,13 @@ class LandScanForm(BaseModel):
         try:
             with (opener or _open_url)(request) as response:
                 raw = response.read(_MAX_REPLY_BYTES + 1)
+                stated = response.headers.get("Content-Length")
         except (HTTPError, URLError, HTTPException, OSError) as error:
-            raise ValueError(
-                f"Could not get a LandScan Global {year} download link from ORNL's "
-                f"download form at {FORM_URL}."
-            ) from error
+            failure = download_error(FORM_URL, error)
+            raise failure from error
+        if stated is not None and stated.isdigit() and int(stated) != len(raw):
+            # A reply cut short would hold only part of the signed link.
+            raise DownloadError(FORM_URL, "ORNL's reply was cut off")
         return _link_from_reply(raw, year)
 
 

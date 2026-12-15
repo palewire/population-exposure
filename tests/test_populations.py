@@ -98,6 +98,7 @@ def use_tiny_source(
         expected_nodata=(-9999.0,),
         expected_bounds_by_year=MappingProxyType({}),
         expected_height_by_year=MappingProxyType({}),
+        known_sha256_by_year=MappingProxyType({}),
         expected_nodata_by_year=MappingProxyType({}),
         plausible_total=(0.0, 1_000.0),
         max_download_bytes=1_000_000,
@@ -889,7 +890,7 @@ def test_landscan_form_that_cannot_be_reached_is_an_error(
 
     monkeypatch.setattr(_landscan, "_open_url", refuse)
 
-    with pytest.raises(ValueError, match="Could not get a LandScan Global 2024"):
+    with pytest.raises(ValueError, match="Could not download 'landscan-global:2024'"):
         populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
 
 
@@ -965,8 +966,31 @@ def test_landscan_form_reply_cut_short_is_an_error(
 
     monkeypatch.setattr(_landscan, "_open_url", lambda request: CutShort(b""))
 
-    with pytest.raises(ValueError, match="Could not get a LandScan Global 2024"):
+    with pytest.raises(ValueError, match="Could not download 'landscan-global:2024'"):
         populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
+
+
+def test_landscan_form_reply_shorter_than_stated_is_retried(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_tiny_source(monkeypatch, "landscan-global")
+    calls: list[object] = []
+
+    def send(request):
+        calls.append(request)
+        reply = FakeFormReply(b"https://bucket.example/global/2024/ass")
+        reply.headers = {"Content-Length": "200"}
+        return reply
+
+    monkeypatch.setattr(_landscan, "_open_url", send)
+    monkeypatch.setattr(
+        _api, "download_file", lambda *args, **kwargs: pytest.fail("network called")
+    )
+
+    with pytest.raises(ValueError, match="after 4 tries: ORNL's reply was cut off"):
+        populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
+    assert len(calls) == 4
 
 
 def test_landscan_download_starts_over_instead_of_resuming(

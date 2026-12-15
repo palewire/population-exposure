@@ -21,3 +21,21 @@ def isolated_validation_cache(
     folder: Path = tmp_path_factory.mktemp("cache")
     monkeypatch.setenv("POPULATION_EXPOSURE_CACHE_DIR", str(folder))
     ValidationCache.default().forget_memory()
+
+
+@pytest.fixture(autouse=True)
+def instant_download_retries(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[float]:
+    """Skip the real waits between download retries, and record them instead.
+
+    Tests marked ``live`` talk to real publishers, so they keep the real waits
+    and respect a busy server's request to slow down.
+    """
+    from population_exposure.populations import _api
+
+    waits: list[float] = []
+    if request.node.get_closest_marker("live") is None:
+        monkeypatch.setattr(_api, "_sleep", waits.append)
+    return waits

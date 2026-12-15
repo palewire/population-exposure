@@ -8,6 +8,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Check every downloaded or registered LandScan, GHSL and GPW file against the
+  SHA-256 fingerprint of the file the publisher released. The fingerprints
+  live in the package, and `scripts/update_checksums.py` rebuilds the list
+  from a cache of checked files. A file that does not match is refused and
+  not saved.
+- Retry downloads automatically when a connection drops, times out or a
+  server is busy. A new `retries` option on `populations.download()` sets how
+  many more times to try (default 3). Waits grow from 2 seconds to a minute,
+  and a server's `Retry-After` answer is followed. Each try resumes where the
+  last one stopped.
+- Explain failed downloads. The error now names the server and the problem
+  and lists what to try: running again later, checking for a firewall or
+  proxy, and downloading by hand with `populations.register()`. A refused
+  Earthdata login suggests making a new token.
 - Download LandScan Global with `populations.download()`, like the other
   catalog sources. ORNL gives out LandScan through a short form, and the
   package fills it in. New `landscan_email`, `landscan_primary_use` and

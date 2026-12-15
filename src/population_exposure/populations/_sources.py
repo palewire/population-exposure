@@ -5,13 +5,14 @@ Each source is listed by hand, with the facts needed to download it and check it
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+from population_exposure.populations._checksums import SHA256 as KNOWN_SHA256
 from population_exposure.populations._models import (
     Acquisition,
     PopulationMeaning,
@@ -68,6 +69,9 @@ class SourceSpec:
         field(default_factory=lambda: MappingProxyType({}))
     )
     expected_height_by_year: Mapping[int, int | None] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    known_sha256_by_year: Mapping[int, str] = field(
         default_factory=lambda: MappingProxyType({})
     )
     expected_nodata_by_year: Mapping[int, tuple[float, ...] | None] = field(
@@ -182,6 +186,27 @@ class SourceSpec:
         if year in self.expected_bounds_by_year:
             return self.expected_bounds_by_year[year]
         return self.expected_bounds
+
+    def known_sha256_for(self, year: int) -> str | None:
+        """Return the known SHA-256 fingerprint of one year's file.
+
+        The fingerprints come from ``_checksums.py``, which
+        ``scripts/update_checksums.py`` writes from files that passed every
+        check.
+
+        Args:
+            year: The year to look up.
+
+        Returns:
+            The fingerprint, or None if none is known for that year.
+
+        Examples:
+            >>> len(LANDSCAN.known_sha256_for(2024))
+            64
+            >>> CHAMBERS.known_sha256_for(2020) is None
+            True
+        """
+        return self.known_sha256_by_year.get(year)
 
     def expected_height_for(self, year: int) -> int | None:
         """Return the number of rows the source documents for one year.
@@ -565,6 +590,34 @@ LANDSCAN = SourceSpec(
         }
     ),
 )
+
+
+def _with_known_checksums(source: SourceSpec) -> SourceSpec:
+    """Attach the known fingerprints for one source's years.
+
+    Args:
+        source: The catalog source.
+
+    Returns:
+        The same source with ``known_sha256_by_year`` filled in.
+
+    Examples:
+        >>> _with_known_checksums(GPW).known_sha256_for(2020) is not None
+        True
+    """
+    prefix = f"{source.source_id}:"
+    known = {
+        int(selection.removeprefix(prefix)): digest
+        for selection, digest in KNOWN_SHA256.items()
+        if selection.startswith(prefix)
+    }
+    return replace(source, known_sha256_by_year=MappingProxyType(known))
+
+
+WORLDPOP = _with_known_checksums(WORLDPOP)
+GHSL = _with_known_checksums(GHSL)
+GPW = _with_known_checksums(GPW)
+LANDSCAN = _with_known_checksums(LANDSCAN)
 
 SOURCES: MappingProxyType[str, SourceSpec] = MappingProxyType(
     {source.source_id: source for source in (WORLDPOP, GHSL, GPW, CHAMBERS, LANDSCAN)}

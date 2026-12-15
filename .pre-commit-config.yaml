@@ -58,6 +58,7 @@ repos:
           (?x)^(
             tests/cassettes/.*|
             tests/.*|
+            src/population_exposure/populations/_checksums.py|
             uv.lock|
             package-lock.json|
             \.github/workflows/.*\.yaml

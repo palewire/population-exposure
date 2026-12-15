@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import os
 import shutil
+import time
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
+from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
 
 from filelock import FileLock, Timeout
@@ -29,7 +31,11 @@ from population_exposure.populations._cache import (
     write_receipt,
 )
 from population_exposure.populations._chambers import derive_chambers_year
-from population_exposure.populations._http import download_file, sha256_file
+from population_exposure.populations._http import (
+    DownloadError,
+    download_file,
+    sha256_file,
+)
 from population_exposure.populations._landscan import (
     DEFAULT_EMAIL,
     LandScanForm,
@@ -47,7 +53,7 @@ from population_exposure.populations._selection import (
 from population_exposure.populations._sources import SOURCES
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from os import PathLike
 
     from population_exposure.grid import PopulationSource
@@ -60,6 +66,13 @@ _COPY_CHUNK_SIZE = 1024 * 1024
 _MAX_REGISTERED_BYTES = 10_000_000_000
 _MAX_EXTRACTED_BYTES = 10_000_000_000
 _LOCK_TIMEOUT_SECONDS = 300
+_MAX_RETRIES = 10
+_FIRST_WAIT_SECONDS = 2.0
+_LONGEST_WAIT_SECONDS = 60.0
+# A server that asks for a longer wait than this is treated as unavailable.
+_LONGEST_RETRY_AFTER_SECONDS = 300.0
+_sleep = time.sleep
+_T = TypeVar("_T")
 _CHAMBERS_FILENAME = "demographics_hybrid_1950_2020_15_min.nc"
 
 
@@ -142,6 +155,7 @@ def download(
     landscan_email: str = DEFAULT_EMAIL,
     landscan_primary_use: LandScanPrimaryUse | str = LandScanPrimaryUse.OTHER,
     landscan_sector: LandScanSector | str = LandScanSector.OTHER,
+    retries: int = 3,
 ) -> Path:
     """Return a saved copy of a catalog raster, downloading it first if needed.
 
@@ -174,6 +188,12 @@ def download(
             sent to ORNL's form: a :class:`LandScanPrimaryUse` member, such
             as ``LandScanPrimaryUse.ANALYST``, or its value as text, such as
             ``"Analyst"``.
+        retries: How many more times to try when a download fails because of
+            the network or a busy server, from 0 to 10. Each try picks up where
+            the last one stopped, and the waits between tries grow from 2
+            seconds to at most a minute. A server's request to wait longer
+            (a ``Retry-After`` answer) is followed. Wrong files and refused
+            logins are never retried.
         landscan_sector: For LandScan only. The "sector" answer sent to
             ORNL's form: a :class:`LandScanSector` member, such as
             ``LandScanSector.NONPROFIT``, or its value as text.
@@ -182,7 +202,8 @@ def download(
         Path to the saved GeoTIFF.
 
     Raises:
-        TypeError: If ``refresh`` is not True or False, or, for LandScan, an
+        TypeError: If ``refresh`` is not True or False, ``retries`` is not a
+            whole number, or, for LandScan, an
             answer is not text or an enum member. The LandScan options are
             ignored for other sources.
         ValueError: If the choice is not valid, a LandScan form answer is not
@@ -202,6 +223,10 @@ def download(
     """
     if not isinstance(refresh, bool):
         raise TypeError("refresh must be True or False.")
+    if isinstance(retries, bool) or not isinstance(retries, int):
+        raise TypeError("retries must be a whole number, such as 3.")
+    if not 0 <= retries <= _MAX_RETRIES:
+        raise ValueError(f"retries must be from 0 to {_MAX_RETRIES}; got {retries}.")
     source, year = parse_selection(selection)
     selected = source.selection_info(year)
     # The LandScan answers are checked only for LandScan, so they never block
@@ -221,6 +246,7 @@ def download(
 
     cached = verified_receipt(entry.raster, entry.receipt, selection=selection)
     if cached is not None and not refresh:
+        _require_cached_fingerprint(source, selected, cached)
         return entry.raster
     if is_offline and (source.delivery != "chambers" or refresh):
         raise ValueError(_offline_message(selected))
@@ -234,6 +260,7 @@ def download(
                 selection=selection,
             )
             if cached is not None and not refresh:
+                _require_cached_fingerprint(source, selected, cached)
                 return entry.raster
             if refresh:
                 _remove_if_file(entry.partial)
@@ -249,6 +276,7 @@ def download(
                     refresh=refresh,
                     offline=is_offline,
                     earthdata_token=earthdata_token,
+                    retries=retries,
                 )
             return _download_raster(
                 source,
@@ -258,6 +286,7 @@ def download(
                 entry.partial,
                 earthdata_token=earthdata_token,
                 landscan_form=landscan_form,
+                retries=retries,
             )
     except Timeout as error:
         raise ValueError(
@@ -331,6 +360,7 @@ def register(
                         year,
                         require_year_marker=False,
                     )
+                    _require_known_checksum(source, selected, sha256)
                 except (OSError, ValueError):
                     _remove_if_file(entry.partial)
                     raise
@@ -341,11 +371,7 @@ def register(
                     info=selected,
                     sha256=sha256,
                     observed=observed,
-                    processing_note=(
-                        "Copied from a caller-owned file after year, grid, and "
-                        "population-count checks; source identity remains the "
-                        "registrant's responsibility. The original file was not modified."
-                    ),
+                    processing_note=_registration_note(source, year),
                 )
             else:
                 observed = validate_catalog_raster(
@@ -355,17 +381,14 @@ def register(
                     require_year_marker=True,
                 )
                 sha256 = sha256_file(entry.raster)
+                _require_known_checksum(source, selected, sha256)
                 write_receipt(
                     entry.raster,
                     entry.receipt,
                     info=selected,
                     sha256=sha256,
                     observed=observed,
-                    processing_note=(
-                        "Copied from a caller-owned file after year, grid, and "
-                        "population-count checks; source identity remains the "
-                        "registrant's responsibility. The original file was not modified."
-                    ),
+                    processing_note=_registration_note(source, year),
                 )
             return entry.raster
     except Timeout as error:
@@ -484,6 +507,7 @@ def _download_raster(
     *,
     earthdata_token: str | None,
     landscan_form: LandScanForm | None = None,
+    retries: int = 0,
 ) -> Path:
     """Download a GeoTIFF, or the one GeoTIFF inside a publisher ZIP file.
 
@@ -499,6 +523,7 @@ def _download_raster(
         earthdata_token: Earthdata token, or None.
         landscan_form: The answers to send to ORNL's LandScan form, or None
             to use the defaults.
+        retries: How many more times to try after a network failure.
 
     Returns:
         Path to the saved raster.
@@ -516,13 +541,17 @@ def _download_raster(
     """
     headers = _authentication_headers(source, earthdata_token)
     if source.delivery == "geotiff":
-        result = download_file(
-            selected.official_url,
-            partial_path,
-            headers=headers,
-            max_bytes=source.max_download_bytes,
-            exact_bytes=source.exact_download_bytes,
-            publisher_checksum=source.publisher_checksum,
+        result = _with_retries(
+            lambda: download_file(
+                selected.official_url,
+                partial_path,
+                headers=headers,
+                max_bytes=source.max_download_bytes,
+                exact_bytes=source.exact_download_bytes,
+                publisher_checksum=source.publisher_checksum,
+            ),
+            selected,
+            retries=retries,
         )
         try:
             observed = validate_catalog_raster(
@@ -532,6 +561,7 @@ def _download_raster(
                 require_year_marker=False,
             )
             sha256 = result.sha256
+            _require_known_checksum(source, selected, sha256)
         except (OSError, ValueError):
             _remove_if_file(partial_path)
             raise
@@ -546,14 +576,23 @@ def _download_raster(
             # ORNL's links expire, so a partial file from an older link
             # cannot be resumed.
             _remove_if_file(archive_path)
-            url = (landscan_form or LandScanForm()).request_link(selected.year)
-        download_file(
-            url,
-            archive_path,
-            headers=headers,
-            max_bytes=source.max_download_bytes,
-            exact_bytes=source.exact_download_bytes,
-            publisher_checksum=source.publisher_checksum,
+            form = landscan_form or LandScanForm()
+            url = _with_retries(
+                lambda: form.request_link(selected.year),
+                selected,
+                retries=retries,
+            )
+        _with_retries(
+            lambda: download_file(
+                url,
+                archive_path,
+                headers=headers,
+                max_bytes=source.max_download_bytes,
+                exact_bytes=source.exact_download_bytes,
+                publisher_checksum=source.publisher_checksum,
+            ),
+            selected,
+            retries=retries,
         )
         member = source.archive_member(selected.year)
         assert member is not None
@@ -566,6 +605,7 @@ def _download_raster(
                 require_year_marker=False,
             )
             sha256 = sha256_file(partial_path)
+            _require_known_checksum(source, selected, sha256)
         except (BadZipFile, OSError, ValueError):
             _remove_if_file(partial_path)
             _remove_if_file(archive_path)
@@ -612,6 +652,7 @@ def _download_chambers(
     refresh: bool,
     offline: bool,
     earthdata_token: str | None,
+    retries: int = 0,
 ) -> Path:
     """Make a one-year raster from the shared multi-year Chambers file.
 
@@ -628,6 +669,7 @@ def _download_chambers(
         refresh: Whether to download the shared file again.
         offline: Whether using the internet is forbidden.
         earthdata_token: Earthdata token, or None.
+        retries: How many more times to try after a network failure.
 
     Returns:
         Path to the saved one-year raster.
@@ -671,13 +713,18 @@ def _download_chambers(
             if cached_source is None:
                 if offline:
                     raise ValueError(_offline_message(selected))
-                result = download_file(
-                    selected.official_url,
-                    source_partial,
-                    headers=_authentication_headers(source, earthdata_token),
-                    max_bytes=source.max_download_bytes,
-                    exact_bytes=source.exact_download_bytes,
-                    publisher_checksum=source.publisher_checksum,
+                headers = _authentication_headers(source, earthdata_token)
+                result = _with_retries(
+                    lambda: download_file(
+                        selected.official_url,
+                        source_partial,
+                        headers=headers,
+                        max_bytes=source.max_download_bytes,
+                        exact_bytes=source.exact_download_bytes,
+                        publisher_checksum=source.publisher_checksum,
+                    ),
+                    selected,
+                    retries=retries,
                 )
                 cached_source = _install_with_receipt(
                     source_partial,
@@ -1022,4 +1069,246 @@ def _offline_message(selected: SelectionInfo) -> str:
         f"Offline mode made no internet request, but {selected.selection!r} has no "
         "saved or registered raster that passed the checks. Run "
         "populations.download() while online, or run populations.register() first."
+    )
+
+
+def _require_known_checksum(
+    source: SourceSpec,
+    selected: SelectionInfo,
+    sha256: str,
+) -> None:
+    """Stop if a file's fingerprint differs from the one known for its year.
+
+    Years with no known fingerprint pass. They are still checked for their
+    grid and counts.
+
+    Args:
+        source: The catalog source.
+        selected: Facts about the chosen source and year.
+        sha256: The file's SHA-256 fingerprint.
+
+    Raises:
+        ValueError: If a fingerprint is known for the year and does not match.
+
+    Examples:
+        >>> _require_known_checksum(
+        ...     SOURCES["chambers-hybrid"], info("chambers-hybrid:2020"), "0" * 64
+        ... )
+    """
+    known = source.known_sha256_for(selected.year)
+    if known is None or known == sha256:
+        return
+    raise ValueError(
+        f"The file for {selected.selection!r} is not the one the package knows "
+        f"the publisher released. Its SHA-256 fingerprint is {sha256}, but the "
+        f"known fingerprint is {known}. The file was not saved. It may be damaged "
+        "or come from somewhere other than the publisher, or the publisher may "
+        "have replaced the file. Download it again, or check "
+        f"{selected.landing_page} and report a changed file at "
+        "https://github.com/palewire/population-exposure/issues."
+    )
+
+
+def _registration_note(source: SourceSpec, year: int) -> str:
+    """Describe a registered file for its receipt.
+
+    Args:
+        source: The catalog source.
+        year: The year registered.
+
+    Returns:
+        The receipt's processing note.
+
+    Examples:
+        >>> "known fingerprint" in _registration_note(SOURCES["landscan-global"], 2024)
+        True
+    """
+    if source.known_sha256_for(year) is not None:
+        return (
+            "Copied from a caller-owned file after year, grid, and population-count "
+            "checks; its SHA-256 matches the known fingerprint of the publisher's "
+            "file. The original file was not modified."
+        )
+    return (
+        "Copied from a caller-owned file after year, grid, and population-count "
+        "checks; source identity remains the registrant's responsibility. The "
+        "original file was not modified."
+    )
+
+
+def _with_retries(
+    attempt: Callable[[], _T],
+    selected: SelectionInfo,
+    *,
+    retries: int,
+) -> _T:
+    """Run one network step, trying again after failures that may clear up.
+
+    Args:
+        attempt: The step to run, such as one call to ``download_file``.
+        selected: Facts about the chosen source and year, for the message.
+        retries: How many more times to try after the first failure.
+
+    Returns:
+        What the step returned.
+
+    Raises:
+        ValueError: If the step still fails after every try, or fails in a
+            way that trying again would not fix. The message says what to do
+            next.
+
+    Examples:
+        >>> _with_retries(lambda: 1, info("gpwv4-r11-count:2020"), retries=0)
+        1
+    """
+    tries = 0
+    while True:
+        tries += 1
+        try:
+            return attempt()
+        except DownloadError as error:
+            wait = _wait_before_retry(error, tries)
+            if not error.retryable or tries > retries or wait is None:
+                message = _download_failure_message(selected, error, tries)
+                raise ValueError(message) from error
+            _sleep(wait)
+
+
+def _wait_before_retry(error: DownloadError, tries: int) -> float | None:
+    """Return how long to wait before the next try.
+
+    Args:
+        error: The failure from the last try.
+        tries: How many tries have run so far.
+
+    Returns:
+        Seconds to wait, or None if the server asked for a wait too long to
+        sit through.
+
+    Examples:
+        >>> _wait_before_retry(DownloadError("https://a.test/f", "reset"), 1)
+        2.0
+        >>> _wait_before_retry(DownloadError("https://a.test/f", "reset"), 9)
+        60.0
+    """
+    if error.retry_after is not None:
+        if error.retry_after > _LONGEST_RETRY_AFTER_SECONDS:
+            return None
+        return error.retry_after
+    return min(_LONGEST_WAIT_SECONDS, _FIRST_WAIT_SECONDS * 2 ** (tries - 1))
+
+
+def _download_failure_message(
+    selected: SelectionInfo,
+    error: DownloadError,
+    tries: int,
+) -> str:
+    """Explain a failed download and what to try next.
+
+    Args:
+        selected: Facts about the chosen source and year.
+        error: The last failure.
+        tries: How many tries ran.
+
+    Returns:
+        The error message.
+
+    Examples:
+        >>> error = DownloadError(
+        ...     "https://data.example.org/a.tif", "the connection was reset"
+        ... )
+        >>> message = _download_failure_message(
+        ...     info("ghsl-r2023a-mollweide-1km:2020"), error, 4
+        ... )
+        >>> "after 4 tries" in message and "populations.register(" in message
+        True
+    """
+    host = urlsplit(error.url).netloc or error.url
+    attempts = "1 try" if tries == 1 else f"{tries} tries"
+    lines = [
+        f"Could not download {selected.selection!r} from {host} after {attempts}: "
+        f"{error.reason}.",
+        "What to try:",
+    ]
+    if error.status in {401, 403} and selected.source_id == "gpwv4-r11-count":
+        lines.append(
+            "- Check your Earthdata token. Tokens expire after about 60 days; make "
+            "a new one at https://urs.earthdata.nasa.gov."
+        )
+    if (
+        error.retry_after is not None
+        and error.retry_after > _LONGEST_RETRY_AFTER_SECONDS
+    ):
+        minutes = round(error.retry_after / 60)
+        lines.append(
+            f"- The server asked to wait about {minutes} minutes. Try again then."
+        )
+    elif error.retryable and selected.source_id == "landscan-global":
+        # ORNL's links expire, so a new run asks for a new link and starts over.
+        lines.append(
+            "- Run the same command again later. LandScan's download links "
+            "expire, so a new run starts the file over. Pass retries= to try "
+            "more times within one run."
+        )
+    elif error.retryable:
+        lines.append(
+            "- Run the same command again later. Anything already downloaded was "
+            "kept, so the download picks up where it stopped. Pass retries= to "
+            "try more times."
+        )
+    lines.append(
+        f"- On a work or school network, a firewall or proxy may be blocking {host}. "
+        "Check that the address opens in a web browser, or ask your network team. "
+        "Python uses the HTTPS_PROXY setting for proxies."
+    )
+    if selected.source_id == "chambers-hybrid":
+        # Chambers' yearly files are made from one shared multi-year file, so a
+        # hand download cannot be registered in their place.
+        lines.append(
+            f"- Check that {selected.landing_page} is up. Chambers files can "
+            "only be made from the package's own download of the shared source "
+            "file."
+        )
+    else:
+        lines.append(
+            f"- Download the file by hand from {selected.landing_page}, then add "
+            f"it with populations.register({selected.selection!r}, path)."
+        )
+    return "\n".join(lines)
+
+
+def _require_cached_fingerprint(
+    source: SourceSpec,
+    selected: SelectionInfo,
+    receipt: Mapping[str, object],
+) -> None:
+    """Stop if a saved copy's receipt shows a fingerprint other than the known one.
+
+    The receipt already records the file's SHA-256, and ``verified_receipt``
+    has checked that the file is unchanged since, so this needs no new
+    hashing. It catches copies saved before the fingerprint was known.
+
+    Args:
+        source: The catalog source.
+        selected: Facts about the chosen source and year.
+        receipt: The saved copy's checked receipt.
+
+    Raises:
+        ValueError: If a fingerprint is known for the year and the saved copy
+            does not have it.
+
+    Examples:
+        >>> _require_cached_fingerprint(
+        ...     SOURCES["chambers-hybrid"], info("chambers-hybrid:2020"), {}
+        ... )
+    """
+    known = source.known_sha256_for(selected.year)
+    if known is None or receipt.get("local_sha256") == known:
+        return
+    raise ValueError(
+        f"The saved copy of {selected.selection!r} is not the file the package "
+        "knows the publisher released, so it was not used. It may have been "
+        "registered from another copy or saved by an older version of the "
+        f"package. Run populations.download({selected.selection!r}, refresh=True) "
+        "to replace it with the publisher's file, or register a fresh copy."
     )
