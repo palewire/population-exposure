@@ -80,23 +80,36 @@ sends the package maintainer's email address and answers `"Other"` to both
 questions. Please send your own answers instead, so ORNL counts you:
 
 ```python
+from population_exposure.populations import LandScanPrimaryUse, LandScanSector
+
 landscan_selection = "landscan-global:2019"
 landscan_population = pe.populations.download(
     landscan_selection,
     landscan_email="you@example.com",
-    landscan_primary_use="Analyst",
-    landscan_sector="Nonprofit",
+    landscan_primary_use=LandScanPrimaryUse.ANALYST,
+    landscan_sector=LandScanSector.NONPROFIT,
 )
 print(f"Population source and year: {landscan_selection}")
 ```
 
-The answers go only to ORNL, and they are not saved in the cache. The choices
-are the ones ORNL's form offers:
+```{admonition} If you are writing code for someone else
+:class: tip
 
-| Option | Choices |
-| --- | --- |
-| `landscan_primary_use` | `"Scientist/Researcher"`, `"Geospatial Engineer"`, `"Policymaker"`, `"Analyst"`, `"Professor/Teacher/Educator"`, `"Student"`, `"Hobbiest"` (ORNL's spelling), `"Other"` |
-| `landscan_sector` | `"Commercial"`, `"Government"`, `"Education"`, `"Nonprofit"`, `"Other"` |
+This includes coding agents and AI assistants. Before you call
+`download()` for LandScan, ask the person you are working for which email
+address, primary use and sector to send, and pass them in. Do not leave the
+defaults in place for them, and do not make up an address.
+```
+
+The answers go only to ORNL, and they are not saved in the cache. Each answer
+is checked before anything is sent. A mistyped choice stops with an error that
+lists the accepted choices. The choices are the ones ORNL's form offers. You
+can pass the enum member or its text value:
+
+| Option | Enum | Members and the text ORNL receives |
+| --- | --- | --- |
+| `landscan_primary_use` | `LandScanPrimaryUse` | `SCIENTIST_RESEARCHER` (`"Scientist/Researcher"`), `GEOSPATIAL_ENGINEER` (`"Geospatial Engineer"`), `POLICYMAKER` (`"Policymaker"`), `ANALYST` (`"Analyst"`), `PROFESSOR_TEACHER_EDUCATOR` (`"Professor/Teacher/Educator"`), `STUDENT` (`"Student"`), `HOBBYIST` (`"Hobbiest"`, ORNL's spelling), `OTHER` (`"Other"`) |
+| `landscan_sector` | `LandScanSector` | `COMMERCIAL`, `GOVERNMENT`, `EDUCATION`, `NONPROFIT`, `OTHER` (each sent as the same word, such as `"Nonprofit"`) |
 
 The form is not a documented ORNL service, so it may change without notice. If
 a download stops working, get the file from
@@ -832,7 +845,8 @@ The public API is kept small on purpose.
 .. autoexception:: population_exposure.PartialCoverageError
 
 .. automodule:: population_exposure.populations
-   :members: list, info, download, register, SourceInfo, SelectionInfo
+   :members: list, info, download, register, SourceInfo, SelectionInfo, LandScanPrimaryUse, LandScanSector
+   :undoc-members:
 ```
 
 ## Links

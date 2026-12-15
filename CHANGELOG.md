@@ -11,10 +11,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Download LandScan Global with `populations.download()`, like the other
   catalog sources. ORNL gives out LandScan through a short form, and the
   package fills it in. New `landscan_email`, `landscan_primary_use` and
-  `landscan_sector` options let you send your own answers. By default the form
-  gets the package maintainer's email address and "Other". The answers go only
-  to ORNL and are not saved. `populations.register()` still accepts a copy you
-  downloaded by hand.
+  `landscan_sector` options let you send your own answers, and the new
+  `populations.LandScanPrimaryUse` and `populations.LandScanSector` enums list
+  the choices ORNL's form offers. Every answer is checked before anything is
+  sent. By default the form gets the package maintainer's email address and
+  "Other"; the docs ask people and coding agents to send the real user's own
+  answers. The answers go only to ORNL and are not saved.
+  `populations.register()` still accepts a copy you downloaded by hand.
 - Add `PopulationGrid`, for calling `assign_population` many times with the
   same population file. It opens the file and checks every cell once, then you
   pass it as `population` on every call. Before, an open Rasterio reader was

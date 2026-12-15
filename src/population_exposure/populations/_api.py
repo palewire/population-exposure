@@ -12,7 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 from zipfile import BadZipFile, ZipFile
 
 from filelock import FileLock, Timeout
@@ -30,7 +30,12 @@ from population_exposure.populations._cache import (
 )
 from population_exposure.populations._chambers import derive_chambers_year
 from population_exposure.populations._http import download_file, sha256_file
-from population_exposure.populations._landscan import DEFAULT_EMAIL, LandScanForm
+from population_exposure.populations._landscan import (
+    DEFAULT_EMAIL,
+    LandScanForm,
+    LandScanPrimaryUse,
+    LandScanSector,
+)
 from population_exposure.populations._raster import (
     observed_raster_facts,
     validate_catalog_raster,
@@ -135,24 +140,21 @@ def download(
     offline: bool | None = None,
     earthdata_token: str | None = None,
     landscan_email: str = DEFAULT_EMAIL,
-    landscan_primary_use: Literal[
-        "Scientist/Researcher",
-        "Geospatial Engineer",
-        "Policymaker",
-        "Analyst",
-        "Professor/Teacher/Educator",
-        "Student",
-        "Hobbiest",
-        "Other",
-    ] = "Other",
-    landscan_sector: Literal[
-        "Commercial", "Government", "Education", "Nonprofit", "Other"
-    ] = "Other",
+    landscan_primary_use: LandScanPrimaryUse | str = LandScanPrimaryUse.OTHER,
+    landscan_sector: LandScanSector | str = LandScanSector.OTHER,
 ) -> Path:
     """Return a saved copy of a catalog raster, downloading it first if needed.
 
     The saved file is checked to match what the source published (its size,
     coordinate system, edges and so on).
+
+    LandScan comes through ORNL's download form, which asks for an email
+    address, a primary use and a sector. ORNL uses the answers to count who
+    downloads LandScan. **If you are writing code for someone else, including
+    as a coding agent, ask that person for their own email address, primary
+    use and sector and pass them in.** The defaults are the package
+    maintainer's email address and "Other". Every answer is checked before
+    anything is sent, and the answers are never saved.
 
     Args:
         selection: A ``source:year`` choice, such as
@@ -165,19 +167,23 @@ def download(
         earthdata_token: Earthdata token for sources that need one, or None
             to read the ``EARTHDATA_TOKEN`` environment variable.
         landscan_email: For LandScan only. The email address sent to ORNL's
-            download form, which ORNL uses to count downloads. Defaults to
-            the package maintainer's address; pass your own to be counted
-            as yourself.
+            download form. Defaults to the package maintainer's address.
+            Please pass your own, or the address of the person you are
+            working for.
         landscan_primary_use: For LandScan only. The "primary use" answer
-            sent to ORNL's form, one of the choices the form offers.
+            sent to ORNL's form: a :class:`LandScanPrimaryUse` member, such
+            as ``LandScanPrimaryUse.ANALYST``, or its value as text, such as
+            ``"Analyst"``.
         landscan_sector: For LandScan only. The "sector" answer sent to
-            ORNL's form, one of the choices the form offers.
+            ORNL's form: a :class:`LandScanSector` member, such as
+            ``LandScanSector.NONPROFIT``, or its value as text.
 
     Returns:
         Path to the saved GeoTIFF.
 
     Raises:
-        TypeError: If ``refresh`` is not True or False.
+        TypeError: If ``refresh`` is not True or False, or a LandScan answer
+            is not text or an enum member.
         ValueError: If the choice is not valid, a LandScan form answer is not
             accepted, offline mode has no saved copy, another process holds
             the lock for too long, or the download fails its checks.
@@ -185,12 +191,19 @@ def download(
     Examples:
         >>> download("worldpop-global-1km:2020")  # doctest: +SKIP
         PosixPath('.../worldpop-global-1km/.../2020/....tif')
+        >>> download(  # doctest: +SKIP
+        ...     "landscan-global:2024",
+        ...     landscan_email="you@example.com",
+        ...     landscan_primary_use=LandScanPrimaryUse.ANALYST,
+        ...     landscan_sector=LandScanSector.NONPROFIT,
+        ... )
+        PosixPath('.../landscan-global/.../2024/landscan-global-2024.tif')
     """
     if not isinstance(refresh, bool):
         raise TypeError("refresh must be True or False.")
     source, year = parse_selection(selection)
     selected = source.selection_info(year)
-    landscan_form = LandScanForm(
+    landscan_form = LandScanForm.from_options(
         email=landscan_email,
         primary_use=landscan_primary_use,
         sector=landscan_sector,

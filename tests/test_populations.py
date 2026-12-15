@@ -10,7 +10,6 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
-from typing import get_args
 from urllib.error import URLError
 from zipfile import ZipFile
 
@@ -759,8 +758,8 @@ def test_landscan_download_sends_the_answers_you_choose(
         "landscan-global:2024",
         cache_dir=tmp_path / "cache",
         landscan_email=" reader@example.org ",
-        landscan_primary_use="Analyst",
-        landscan_sector="Nonprofit",
+        landscan_primary_use=populations.LandScanPrimaryUse.ANALYST,
+        landscan_sector=populations.LandScanSector.NONPROFIT,
     )
 
     body = requests[0]["body"]
@@ -771,18 +770,52 @@ def test_landscan_download_sends_the_answers_you_choose(
 
 
 @pytest.mark.parametrize(
-    ("options", "message"),
+    ("options", "error", "message"),
     [
-        ({"landscan_email": "not an email"}, "landscan_email must be an email"),
-        ({"landscan_email": "me@localhost"}, "landscan_email must be an email"),
-        ({"landscan_primary_use": "Reporter"}, "primary_use"),
-        ({"landscan_sector": "Media"}, "sector"),
+        ({"landscan_email": "not an email"}, ValueError, "landscan_email must be"),
+        ({"landscan_email": "me@localhost"}, ValueError, "landscan_email must be"),
+        ({"landscan_email": "a b@example.com"}, ValueError, "landscan_email must be"),
+        ({"landscan_email": "a@@example.com"}, ValueError, "landscan_email must be"),
+        (
+            {"landscan_email": "me@" + "a" * 260 + ".com"},
+            ValueError,
+            "landscan_email must be",
+        ),
+        ({"landscan_email": ""}, ValueError, "landscan_email must be"),
+        ({"landscan_email": None}, TypeError, "landscan_email must be text"),
+        (
+            {"landscan_primary_use": "Reporter"},
+            ValueError,
+            "landscan_primary_use must be one of 'Scientist/Researcher'",
+        ),
+        ({"landscan_primary_use": "analyst"}, ValueError, "got 'analyst'"),
+        (
+            {"landscan_primary_use": 1},
+            TypeError,
+            "landscan_primary_use must be a LandScanPrimaryUse member",
+        ),
+        (
+            {"landscan_sector": "Media"},
+            ValueError,
+            "landscan_sector must be one of 'Commercial'",
+        ),
+        (
+            {"landscan_sector": populations.LandScanPrimaryUse.OTHER},
+            TypeError,
+            "landscan_sector must be a LandScanSector member",
+        ),
+        (
+            {"landscan_sector": None},
+            TypeError,
+            "landscan_sector must be a LandScanSector member",
+        ),
     ],
 )
 def test_landscan_form_answers_are_checked_before_any_request(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    options: dict[str, str],
+    options: dict[str, object],
+    error: type[Exception],
     message: str,
 ) -> None:
     use_tiny_source(monkeypatch, "landscan-global")
@@ -793,10 +826,11 @@ def test_landscan_form_answers_are_checked_before_any_request(
         _api, "download_file", lambda *args, **kwargs: pytest.fail("network called")
     )
 
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(error, match=re.escape(message)) as raised:
         populations.download(
             "landscan-global:2024", cache_dir=tmp_path / "cache", **options
         )
+    assert "pydantic" not in str(raised.value)
 
 
 @pytest.mark.parametrize(
@@ -866,20 +900,30 @@ def test_landscan_download_starts_over_instead_of_resuming(
     assert seen_stale == [False]
 
 
-def test_download_lists_the_same_landscan_choices_as_the_form() -> None:
-    """The choices written out in download() must match ORNL's form lists."""
+def test_landscan_enums_match_ornl_form_spelling() -> None:
+    """Each enum value must be spelled exactly as ORNL's form spells it."""
+    assert [member.value for member in populations.LandScanPrimaryUse] == [
+        "Scientist/Researcher",
+        "Geospatial Engineer",
+        "Policymaker",
+        "Analyst",
+        "Professor/Teacher/Educator",
+        "Student",
+        "Hobbiest",
+        "Other",
+    ]
+    assert [member.value for member in populations.LandScanSector] == [
+        "Commercial",
+        "Government",
+        "Education",
+        "Nonprofit",
+        "Other",
+    ]
     parameters = inspect.signature(populations.download).parameters
-
-    def choices(name: str) -> tuple[str, ...]:
-        # Postponed annotations are text, unless another test already turned
-        # them into real types.
-        annotation = parameters[name].annotation
-        if isinstance(annotation, str):
-            return tuple(re.findall(r"""["']([^"']+)["']""", annotation))
-        return get_args(annotation)
-
-    assert choices("landscan_primary_use") == get_args(_landscan.LandScanPrimaryUse)
-    assert choices("landscan_sector") == get_args(_landscan.LandScanSector)
+    assert parameters["landscan_primary_use"].default is (
+        populations.LandScanPrimaryUse.OTHER
+    )
+    assert parameters["landscan_sector"].default is populations.LandScanSector.OTHER
 
 
 def test_landscan_accepts_a_copy_registered_by_hand(
