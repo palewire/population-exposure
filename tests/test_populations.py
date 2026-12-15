@@ -155,6 +155,53 @@ def test_landscan_grid_checks_follow_each_release(
     assert (bounds[3] - bounds[1]) * 120 == pytest.approx(height, abs=1e-3)
 
 
+def test_registration_uses_the_height_recorded_for_that_year(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A year with its own height passes, and the wrong height is refused."""
+    tiny = use_tiny_source(monkeypatch, "landscan-global")
+    shorter = replace(
+        tiny,
+        expected_height_by_year=MappingProxyType({2019: 3}),
+        expected_bounds_by_year=MappingProxyType({2019: (0.0, 0.0, 2.0, 3.0)}),
+    )
+    catalog = MappingProxyType({**_sources.SOURCES, "landscan-global": shorter})
+    for module in (_sources, _selection, _api):
+        monkeypatch.setattr(module, "SOURCES", catalog)
+    three_rows = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]])
+
+    registered = populations.register(
+        "landscan-global:2019",
+        write_population(
+            tmp_path / "landscan-global-2019.tif",
+            year=2019,
+            values=three_rows,
+            height=3,
+        ),
+        cache_dir=tmp_path / "cache",
+    )
+    assert registered.is_file()
+
+    with pytest.raises(ValueError, match="requires height 3 for 2019"):
+        populations.register(
+            "landscan-global:2019",
+            write_population(tmp_path / "two-rows-2019.tif", year=2019),
+            cache_dir=tmp_path / "other-cache",
+        )
+    with pytest.raises(ValueError, match="requires height 2 for 2024"):
+        populations.register(
+            "landscan-global:2024",
+            write_population(
+                tmp_path / "three-rows-2024.tif",
+                year=2024,
+                values=three_rows,
+                height=3,
+            ),
+            cache_dir=tmp_path / "other-cache",
+        )
+
+
 def fake_downloader_from(
     source_path: Path,
     calls: list[dict[str, object]],
