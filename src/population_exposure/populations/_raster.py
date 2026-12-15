@@ -121,7 +121,7 @@ def _validate_source_structure(
 
     Raises:
         ValueError: If the coordinate system, size, cell size, direction, edges or
-            no-data value differs from what the source published.
+            no-data value differs from what the source published for that year.
 
     Examples:
         >>> _validate_source_structure(dataset, source, 2020)  # doctest: +SKIP
@@ -137,10 +137,11 @@ def _validate_source_structure(
             f"{source.source_id!r} requires width {source.expected_width} but this "
             f"file has {dataset.width}."
         )
-    if source.expected_height is not None and dataset.height != source.expected_height:
+    expected_height = source.expected_height_for(year)
+    if expected_height is not None and dataset.height != expected_height:
         raise ValueError(
-            f"{source.source_id!r} requires height {source.expected_height} but this "
-            f"file has {dataset.height}."
+            f"{source.source_id!r} requires height {expected_height} for {year} but "
+            f"this file has {dataset.height}."
         )
     if source.expected_resolution is not None:
         observed_resolution = (

@@ -28,7 +28,7 @@ file really came from the publisher.
 | [`ghsl-r2023a-mollweide-1km`](https://doi.org/10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE) | **Residential**, modeled and harmonized estimates.<br>1975-2020, five-year epochs.<br>1 km World Mollweide equal-area grid. | Census and administrative totals are distributed with built-up data. | Comparable historical residential snapshots and area-based work. | Automatic download under the [European Commission reuse notice](https://eur-lex.europa.eu/eli/dec/2011/833/oj).<br>**Limitation:** not independent of built-up footprints; nominal cell size is not source-total precision. |
 | [`gpwv4-r11-count`](https://doi.org/10.7927/H4JW8BX5) | **Residential** reference-year estimates.<br>2000-2020, five-year epochs.<br>30 arc-seconds (about 1 km). | Census and register totals are allocated proportionally from source units. | A transparent census-based baseline. | CC BY download with Earthdata authentication (about 405 MB/epoch).<br>**Limitation:** source units vary by place; 1 km cells are not 1 km enumeration. |
 | [`chambers-hybrid`](https://doi.org/10.5281/zenodo.6011021) | **Residential** counts.<br>1950-2020, yearly.<br>0.25 degrees. | Histsoc (1950-1999), GPWv4 (2000-2020), and UN World Population Prospects demographic data. | Long annual history, especially climate work aligned to ERA5. | Automatic CC BY download; 4.1 GB shared source.<br>**Limitation:** pre-2000 0.5-degree data were upscaled; treat local outliers as best-effort, and do not assume consistency across the 2000 seam. |
-| [`landscan-global`](https://doi.org/10.48690/1532445) | **Ambient**, un-warned average 24-hour presence.<br>2000-2024, yearly.<br>30 arc-seconds (about 1 km). | Ambient counts estimate where people may be present, rather than home residence. | Disaster response and presence-style exposure. | Manual licensed acquisition; no redistribution.<br>**Limitation:** not residents or event-time occupancy; annual releases can change methods and inputs. |
+| [`landscan-global`](https://doi.org/10.48690/1532445) | **Ambient**, un-warned average 24-hour presence.<br>2000-2024, yearly.<br>30 arc-seconds (about 1 km). | Ambient counts estimate where people may be present, rather than home residence. | Disaster response and presence-style exposure. | Download through ORNL's form under CC BY 4.0 (about 130 MB/year).<br>**Limitation:** not residents or event-time occupancy; annual releases can change methods and inputs. |
 
 Choose first by what the population numbers mean, the year they describe, and
 the scale of your analysis. Then look at how well the source covers your place
@@ -39,10 +39,10 @@ offers one every five years. Each is an estimate of residents for that single
 year. It is not an observed count, and it is not an average over five years. It
 does not count the people who were physically there during an event.
 
-The registry does not download LandScan, and it does not get around LandScan's
-license terms. GPW needs an Earthdata token (a login key from NASA's Earthdata
-service). WorldPop, GHSL, and Chambers download straight from their publishers,
-but the files can still be big.
+GPW needs an Earthdata token (a login key from NASA's Earthdata service).
+LandScan comes through a short form on ORNL's website, which the package fills
+in for you (see below). WorldPop, GHSL, and Chambers download straight from
+their publishers, but the files can still be big.
 
 Download a population raster once, then reuse the local file path it gives you
 in later map-shape or raster work. Always record the source and year with your
@@ -72,20 +72,44 @@ cannot be read or written, the whole grid is checked again. In-memory and
 virtual rasters, rasters you open yourself and pass in, and GeoTIFFs with
 sidecar files (such as a `.msk` mask) are always checked in full.
 
-LandScan needs a separate yearly GeoTIFF that you get by hand. A GeoTIFF is an
-ordinary image file that also stores map locations. First accept the ORNL terms
-and download the 2019 file. Then register it once, which gives you the local
-path used below. Registration checks the year, grid, and count values the file
-claims. It cannot confirm that the file is a real ORNL LandScan release. That is
-up to you:
+LandScan downloads like the other sources, but ORNL gives out its files through
+a form that asks for an email address, what you will use the data for (primary
+use) and the kind of place you work (sector). ORNL uses the answers to count
+who downloads LandScan. The package fills in the form for you. By default it
+sends the package maintainer's email address and answers `"Other"` to both
+questions. Please send your own answers instead, so ORNL counts you:
 
 ```python
 landscan_selection = "landscan-global:2019"
-landscan_population = pe.populations.register(
+landscan_population = pe.populations.download(
     landscan_selection,
-    "/path/to/your-2019-landscan.tif",
+    landscan_email="you@example.com",
+    landscan_primary_use="Analyst",
+    landscan_sector="Nonprofit",
 )
 print(f"Population source and year: {landscan_selection}")
+```
+
+The answers go only to ORNL, and they are not saved in the cache. The choices
+are the ones ORNL's form offers:
+
+| Option | Choices |
+| --- | --- |
+| `landscan_primary_use` | `"Scientist/Researcher"`, `"Geospatial Engineer"`, `"Policymaker"`, `"Analyst"`, `"Professor/Teacher/Educator"`, `"Student"`, `"Hobbiest"` (ORNL's spelling), `"Other"` |
+| `landscan_sector` | `"Commercial"`, `"Government"`, `"Education"`, `"Nonprofit"`, `"Other"` |
+
+The form is not a documented ORNL service, so it may change without notice. If
+a download stops working, get the file from
+[landscan.ornl.gov](https://landscan.ornl.gov/) by hand and register it. A
+GeoTIFF is an ordinary image file that also stores map locations. Registration
+checks the year, grid, and count values the file claims. It cannot confirm
+that the file is a real ORNL LandScan release. That is up to you:
+
+```python
+landscan_population = pe.populations.register(
+    "landscan-global:2019",
+    "/path/to/your-2019-landscan.tif",
+)
 ```
 
 ## Quick start with a registry source
