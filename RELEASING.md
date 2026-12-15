@@ -23,7 +23,9 @@ of the project) without needing anyone's approval:
    publisher's download page, especially [LandScan](https://landscan.ornl.gov/)
    (ORNL releases a new year about every year, and does not always release
    every year), and add any new year to `populations/_sources.py` with its
-   grid, DOI and citation, plus a test.
+   grid, DOI and citation, plus a test. Then download it into a cache folder
+   and run `uv run python scripts/update_checksums.py <cache folder>` to add
+   its fingerprint to the known list.
 3. Read through `CHANGELOG.md`. Move the right `Unreleased` entries into a new
    section with the version number and date.
 4. Set the trial version number in `pyproject.toml`, such as `0.1.0rc2`.

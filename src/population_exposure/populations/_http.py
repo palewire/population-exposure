@@ -6,6 +6,8 @@ import hashlib
 import os
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from http.client import IncompleteRead
 from typing import TYPE_CHECKING, Protocol, cast
 from urllib.error import HTTPError, URLError
@@ -71,6 +73,107 @@ class _SafeRedirectHandler(HTTPRedirectHandler):
 _OPENER = build_opener(_SafeRedirectHandler())
 
 
+# Server answers that usually clear up if you wait and try again.
+RETRYABLE_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
+
+
+class DownloadError(ValueError):
+    """A download failed because of the network or the server, not the file.
+
+    Attributes:
+        url: The web address that failed.
+        reason: A short description of what went wrong.
+        retryable: Whether trying again later may work.
+        retry_after: Seconds the server asked to wait, or None.
+        status: The HTTP status the server sent, or None.
+
+    Examples:
+        >>> error = DownloadError("https://example.com/a.tif", "connection reset")
+        >>> error.retryable
+        True
+    """
+
+    def __init__(
+        self,
+        url: str,
+        reason: str,
+        *,
+        retryable: bool = True,
+        retry_after: float | None = None,
+        status: int | None = None,
+    ) -> None:
+        super().__init__(f"Could not download {url}: {reason}.")
+        self.url = url
+        self.reason = reason
+        self.retryable = retryable
+        self.retry_after = retry_after
+        self.status = status
+
+
+def download_error(url: str, error: BaseException) -> DownloadError:
+    """Describe a network failure, and say whether trying again may help.
+
+    Args:
+        url: The web address that failed.
+        error: The error raised while connecting or reading.
+
+    Returns:
+        The matching ``DownloadError``.
+
+    Examples:
+        >>> download_error("https://example.com/a.tif", TimeoutError()).reason
+        'the connection timed out'
+    """
+    if isinstance(error, HTTPError):
+        retryable = error.code in RETRYABLE_STATUSES
+        return DownloadError(
+            url,
+            f"the server answered HTTP {error.code}",
+            retryable=retryable,
+            retry_after=_retry_after(error.headers) if retryable else None,
+            status=error.code,
+        )
+    if isinstance(error, TimeoutError):
+        return DownloadError(url, "the connection timed out")
+    if isinstance(error, ConnectionResetError):
+        return DownloadError(url, "the connection was reset")
+    if isinstance(error, (IncompleteRead, ConnectionError)):
+        return DownloadError(url, "the connection was cut off")
+    if isinstance(error, URLError):
+        return DownloadError(url, f"the server could not be reached ({error.reason})")
+    return DownloadError(url, f"the connection failed ({type(error).__name__})")
+
+
+def _retry_after(headers: Message | None) -> float | None:
+    """Read how long a server asked to wait, in seconds.
+
+    Args:
+        headers: The response headers, or None.
+
+    Returns:
+        The wait in seconds, or None if the server gave none that can be read.
+
+    Examples:
+        >>> from email.message import Message
+        >>> message = Message()
+        >>> message["Retry-After"] = "30"
+        >>> _retry_after(message)
+        30.0
+    """
+    value = headers.get("Retry-After") if headers is not None else None
+    if value is None:
+        return None
+    if value.strip().isdigit():
+        return float(value.strip())
+    try:
+        moment = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return max(0.0, (moment - datetime.now(UTC)).total_seconds())
+
+
 @dataclass(frozen=True, slots=True)
 class DownloadResult:
     """What was found about a finished download.
@@ -112,8 +215,11 @@ def download_file(
         The final size and SHA-256 fingerprint of the downloaded file.
 
     Raises:
+        DownloadError: If the network or server fails, or the download stops
+            short. ``retryable`` says whether trying again may help. The
+            partial file is kept so a later try can resume.
         ValueError: If the file grows past the size limit, has an unexpected size,
-            does not match the publisher fingerprint, or cannot be downloaded.
+            or does not match the publisher fingerprint.
 
     Examples:
         >>> download_file(
@@ -158,13 +264,19 @@ def download_file(
     if exact_bytes is not None and size != exact_bytes:
         if size > exact_bytes:
             partial_path.unlink()
-        raise ValueError(
-            f"The download is {size} bytes, but expected exactly {exact_bytes} bytes."
+            raise ValueError(
+                f"The download is {size} bytes, but expected exactly {exact_bytes} bytes."
+            )
+        raise DownloadError(
+            url,
+            f"the download is {size} bytes, but expected exactly {exact_bytes} bytes; "
+            "the partial file was kept so the download can resume",
         )
     if completed is not None and size != completed:
-        raise ValueError(
-            f"The download stopped at {size} bytes, but the server said the file is "
-            f"{completed} bytes. The partial file was kept so the download can resume."
+        raise DownloadError(
+            url,
+            f"the download stopped at {size} bytes, but the server said the file is "
+            f"{completed} bytes; the partial file was kept so the download can resume",
         )
 
     digests = _file_digests(
@@ -241,8 +353,8 @@ def _resume_download(
         the resume, the size reported by a fresh download instead.
 
     Raises:
-        ValueError: If the file cannot be downloaded, or the server reports a size
-            outside the allowed limits.
+        ValueError: If the server reports a size outside the allowed limits.
+            A network or server failure raises the ``DownloadError`` kind.
 
     Examples:
         >>> _resume_download(
@@ -259,7 +371,8 @@ def _resume_download(
     try:
         response = _open_url(request)
     except (HTTPError, URLError, OSError) as error:
-        raise ValueError(f"Could not download the official file from {url}.") from error
+        failure = download_error(url, error)
+        raise failure from error
 
     content_range = response.headers.get("Content-Range", "")
     match = _CONTENT_RANGE.fullmatch(content_range)
@@ -313,9 +426,10 @@ def _fresh_download(
         gave none.
 
     Raises:
-        ValueError: If the file cannot be downloaded, the server answers with an
-            unexpected status, or the size the server gave is outside the
-            limits. A helper also raises it for an invalid Content-Length.
+        ValueError: If the network or server fails (as a ``DownloadError``),
+            the server answers with an unexpected status, or the
+            size the server gave is outside the limits. A helper also raises it
+            for an invalid Content-Length.
 
     Examples:
         >>> _fresh_download(
@@ -330,7 +444,8 @@ def _fresh_download(
     try:
         response = _open_url(request)
     except (HTTPError, URLError, OSError) as error:
-        raise ValueError(f"Could not download the official file from {url}.") from error
+        failure = download_error(url, error)
+        raise failure from error
     if response.status != 200:
         response.close()
         raise ValueError(
@@ -384,9 +499,9 @@ def _write_response(
         max_bytes: The largest file size, in bytes, that the file may reach.
 
     Raises:
-        ValueError: If the file grows past the size limit, or if the download is
-            interrupted. An interrupted file is kept so the download can
-            resume.
+        DownloadError: If the download is interrupted. The file is kept so the
+            download can resume.
+        ValueError: If the file grows past the size limit.
 
     Examples:
         >>> _write_response(
@@ -413,8 +528,10 @@ def _write_response(
             output.flush()
             os.fsync(output.fileno())
     except (IncompleteRead, OSError) as error:
-        raise ValueError(
-            "The download was interrupted. The partial file was kept so the download can resume."
+        raise DownloadError(
+            response_url(response),
+            "the download was interrupted; the partial file was kept so the "
+            "download can resume",
         ) from error
 
 
@@ -495,3 +612,22 @@ def _open_url(request: Request) -> _Response:  # pragma: no cover - mocked in te
         >>> _open_url(Request("https://example.com"))  # doctest: +SKIP
     """
     return cast("_Response", _OPENER.open(request, timeout=60))
+
+
+def response_url(response: _Response) -> str:
+    """Return the web address a response came from, if it knows one.
+
+    Args:
+        response: The open response.
+
+    Returns:
+        The address, or ``"the server"`` when the response does not say.
+
+    Examples:
+        >>> class Response:
+        ...     pass
+        >>> response_url(Response())
+        'the server'
+    """
+    url = getattr(response, "url", None)
+    return url if isinstance(url, str) else "the server"

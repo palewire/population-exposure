@@ -125,6 +125,42 @@ landscan_population = pe.populations.register(
 )
 ```
 
+### When a download fails
+
+Publishers' servers are sometimes slow, busy or briefly down, and some work
+and school networks block them. `pe.populations.download()` handles the common
+cases for you:
+
+- **It tries again.** When a connection drops, times out or a server says it
+  is busy, the download waits and tries again, up to three more times by
+  default. The waits grow from 2 seconds to at most a minute, and a server's
+  request to wait longer is followed. Each try picks up where the last one
+  stopped. Pass `retries=` (0 to 10) to change how many times it tries:
+
+  ```python
+  population = pe.populations.download("worldpop-global-1km:2020", retries=6)
+  ```
+
+  Wrong files, missing files and refused logins are not retried, since trying
+  again would not help.
+- **It checks every file against a known fingerprint.** The package lists the
+  SHA-256 fingerprint of each LandScan, GHSL and GPW file the publishers
+  released. A downloaded or registered file that does not match is refused
+  and not saved, so a damaged or swapped file never reaches your results.
+- **It tells you what to try next.** When every try fails, the error names the
+  server and the problem, then lists next steps.
+
+If a download keeps failing:
+
+1. Run the same command again later. Anything already downloaded is kept.
+2. Open the address from the error in a web browser. If it opens there but not
+   in Python, a firewall or proxy on your network may be in the way. Python
+   uses the `HTTPS_PROXY` setting, and your network team can tell you what it
+   should be.
+3. Download the file by hand from the publisher's page, then add it with
+   `pe.populations.register()`. Registered files get the same checks,
+   including the fingerprint check when one is known.
+
 ## Quick start with a registry source
 
 This example uses the observed wind swath (the area the storm's winds actually
