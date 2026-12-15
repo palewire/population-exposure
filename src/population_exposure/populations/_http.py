@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from http.client import IncompleteRead
+from http.client import HTTPException
 from typing import TYPE_CHECKING, Protocol, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -137,7 +137,7 @@ def download_error(url: str, error: BaseException) -> DownloadError:
         return DownloadError(url, "the connection timed out")
     if isinstance(error, ConnectionResetError):
         return DownloadError(url, "the connection was reset")
-    if isinstance(error, (IncompleteRead, ConnectionError)):
+    if isinstance(error, (HTTPException, ConnectionError)):
         return DownloadError(url, "the connection was cut off")
     if isinstance(error, URLError):
         return DownloadError(url, f"the server could not be reached ({error.reason})")
@@ -323,7 +323,7 @@ def _server_supports_resume(url: str, headers: dict[str, str]) -> bool:
     try:
         with _open_url(request) as response:
             return response.headers.get("Accept-Ranges", "").lower() == "bytes"
-    except (HTTPError, URLError, OSError):
+    except (HTTPError, URLError, HTTPException, OSError):
         return False
 
 
@@ -370,7 +370,7 @@ def _resume_download(
     request = Request(url, headers=headers, method="GET")  # noqa: S310
     try:
         response = _open_url(request)
-    except (HTTPError, URLError, OSError) as error:
+    except (HTTPError, URLError, HTTPException, OSError) as error:
         failure = download_error(url, error)
         raise failure from error
 
@@ -443,7 +443,7 @@ def _fresh_download(
     request = Request(url, headers=request_headers, method="GET")  # noqa: S310
     try:
         response = _open_url(request)
-    except (HTTPError, URLError, OSError) as error:
+    except (HTTPError, URLError, HTTPException, OSError) as error:
         failure = download_error(url, error)
         raise failure from error
     if response.status != 200:
@@ -520,7 +520,7 @@ def _write_response(
         while True:
             try:
                 chunk = response.read(_CHUNK_SIZE)
-            except (IncompleteRead, OSError) as error:
+            except (HTTPException, OSError) as error:
                 # Only failures reading from the server are network problems.
                 # Errors writing the local file, such as a full disk, are not
                 # retried and pass through unchanged.

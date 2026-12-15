@@ -159,7 +159,9 @@ If a download keeps failing:
    should be.
 3. Download the file by hand from the publisher's page, then add it with
    `pe.populations.register()`. Registered files get the same checks,
-   including the fingerprint check when one is known.
+   including the fingerprint check when one is known. This does not work for
+   Chambers, whose yearly files are made from one shared multi-year file that
+   only the package's own download can use.
 
 ## Quick start with a registry source
 

@@ -553,6 +553,37 @@ def test_network_failures_are_described_and_sorted(
     assert isinstance(failure, ValueError)
 
 
+def test_a_connection_closed_before_the_status_line_is_retried(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from http.client import BadStatusLine
+
+    use_tiny_source(monkeypatch)
+    calls: list[object] = []
+
+    def open_url(request):
+        calls.append(request)
+        raise BadStatusLine("")
+
+    monkeypatch.setattr(_http, "_open_url", open_url)
+
+    with pytest.raises(ValueError, match="after 4 tries: the connection was cut off"):
+        populations.download("worldpop-global-1km:2020", cache_dir=tmp_path / "cache")
+    assert len(calls) == 4
+
+
+def test_chambers_failures_do_not_suggest_registering_by_hand() -> None:
+    error = DownloadError("https://zenodo.org/f", "the connection was reset")
+
+    message = _api._download_failure_message(
+        populations.info("chambers-hybrid:2020"), error, 4
+    )
+
+    assert "populations.register(" not in message
+    assert "shared source file" in message
+
+
 def test_retry_after_dates_and_seconds_are_read() -> None:
     assert (
         _http.download_error("https://a.test/f", _http_error(503, "12")).retry_after

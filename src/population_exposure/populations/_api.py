@@ -1249,13 +1249,24 @@ def _download_failure_message(
             "kept, so the download picks up where it stopped. Pass retries= to "
             "try more times."
         )
-    lines += [
+    lines.append(
         f"- On a work or school network, a firewall or proxy may be blocking {host}. "
         "Check that the address opens in a web browser, or ask your network team. "
-        "Python uses the HTTPS_PROXY setting for proxies.",
-        f"- Download the file by hand from {selected.landing_page}, then add it "
-        f"with populations.register({selected.selection!r}, path).",
-    ]
+        "Python uses the HTTPS_PROXY setting for proxies."
+    )
+    if selected.source_id == "chambers-hybrid":
+        # Chambers' yearly files are made from one shared multi-year file, so a
+        # hand download cannot be registered in their place.
+        lines.append(
+            f"- Check that {selected.landing_page} is up. Chambers files can "
+            "only be made from the package's own download of the shared source "
+            "file."
+        )
+    else:
+        lines.append(
+            f"- Download the file by hand from {selected.landing_page}, then add "
+            f"it with populations.register({selected.selection!r}, path)."
+        )
     return "\n".join(lines)
 
 
