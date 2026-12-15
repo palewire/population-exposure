@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 from enum import StrEnum
+from http.client import HTTPException
 from typing import TYPE_CHECKING, TypeVar
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -274,8 +275,9 @@ class LandScanForm(BaseModel):
             The short-lived HTTPS link to the year's ZIP file.
 
         Raises:
-            ValueError: If ORNL cannot be reached, refuses the form, or replies
-                with something other than an HTTPS link.
+            ValueError: If ORNL cannot be reached, refuses the form, cuts its
+                reply short, or replies with something other than an HTTPS
+                link.
 
         Examples:
             >>> LandScanForm().request_link(2024)  # doctest: +SKIP
@@ -290,7 +292,7 @@ class LandScanForm(BaseModel):
         try:
             with (opener or _open_url)(request) as response:
                 raw = response.read(_MAX_REPLY_BYTES + 1)
-        except (HTTPError, URLError, OSError) as error:
+        except (HTTPError, URLError, HTTPException, OSError) as error:
             raise ValueError(
                 f"Could not get a LandScan Global {year} download link from ORNL's "
                 f"download form at {FORM_URL}."

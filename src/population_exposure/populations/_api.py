@@ -182,8 +182,9 @@ def download(
         Path to the saved GeoTIFF.
 
     Raises:
-        TypeError: If ``refresh`` is not True or False, or a LandScan answer
-            is not text or an enum member.
+        TypeError: If ``refresh`` is not True or False, or, for LandScan, an
+            answer is not text or an enum member. The LandScan options are
+            ignored for other sources.
         ValueError: If the choice is not valid, a LandScan form answer is not
             accepted, offline mode has no saved copy, another process holds
             the lock for too long, or the download fails its checks.
@@ -203,10 +204,17 @@ def download(
         raise TypeError("refresh must be True or False.")
     source, year = parse_selection(selection)
     selected = source.selection_info(year)
-    landscan_form = LandScanForm.from_options(
-        email=landscan_email,
-        primary_use=landscan_primary_use,
-        sector=landscan_sector,
+    # The LandScan answers are checked only for LandScan, so they never block
+    # another source. They are checked before the cache, so a mistake shows up
+    # on the first call rather than only when a new download is needed.
+    landscan_form = (
+        LandScanForm.from_options(
+            email=landscan_email,
+            primary_use=landscan_primary_use,
+            sector=landscan_sector,
+        )
+        if source.delivery == "landscan"
+        else None
     )
     entry = cache_entry(cache_root(cache_dir), source, year)
     is_offline = offline_enabled(offline)

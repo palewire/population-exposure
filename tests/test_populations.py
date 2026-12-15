@@ -8,6 +8,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from http.client import IncompleteRead
 from pathlib import Path
 from types import MappingProxyType
 from urllib.error import URLError
@@ -869,6 +870,44 @@ def test_landscan_form_that_cannot_be_reached_is_an_error(
         raise URLError("connection reset")
 
     monkeypatch.setattr(_landscan, "_open_url", refuse)
+
+    with pytest.raises(ValueError, match="Could not get a LandScan Global 2024"):
+        populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
+
+
+def test_landscan_answers_do_not_affect_other_sources(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bad LandScan answer is ignored when downloading another source."""
+    use_tiny_source(monkeypatch, "worldpop-global-1km")
+    fixture = write_population(tmp_path / "fixture-2020.tif")
+    monkeypatch.setattr(_api, "download_file", fake_downloader_from(fixture, []))
+    monkeypatch.setattr(
+        _landscan, "_open_url", lambda request: pytest.fail("form was sent")
+    )
+
+    result = populations.download(
+        "worldpop-global-1km:2020",
+        cache_dir=tmp_path / "cache",
+        landscan_email="not an email",
+        landscan_sector="Media",
+    )
+
+    assert result.is_file()
+
+
+def test_landscan_form_reply_cut_short_is_an_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_tiny_source(monkeypatch, "landscan-global")
+
+    class CutShort(FakeFormReply):
+        def read(self, size: int = -1) -> bytes:
+            raise IncompleteRead(b"https://bucket", 40)
+
+    monkeypatch.setattr(_landscan, "_open_url", lambda request: CutShort(b""))
 
     with pytest.raises(ValueError, match="Could not get a LandScan Global 2024"):
         populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
