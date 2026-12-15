@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from population_exposure.populations._http import (
     _USER_AGENT,
+    DownloadError,
     _open_url,
     download_error,
 )
@@ -293,6 +294,10 @@ class LandScanForm(BaseModel):
         Returns:
             The short-lived HTTPS link to the year's ZIP file.
 
+        Raises:
+            DownloadError: If ORNL's reply is shorter than it said it would
+                be, so it may hold only part of the link.
+
         Examples:
             >>> LandScanForm().request_link(2024)  # doctest: +SKIP
             'https://...amazonaws.com/global/2024/landscan-global-2024-assets.zip?...'
@@ -306,9 +311,13 @@ class LandScanForm(BaseModel):
         try:
             with (opener or _open_url)(request) as response:
                 raw = response.read(_MAX_REPLY_BYTES + 1)
+                stated = response.headers.get("Content-Length")
         except (HTTPError, URLError, HTTPException, OSError) as error:
             failure = download_error(FORM_URL, error)
             raise failure from error
+        if stated is not None and stated.isdigit() and int(stated) != len(raw):
+            # A reply cut short would hold only part of the signed link.
+            raise DownloadError(FORM_URL, "ORNL's reply was cut off")
         return _link_from_reply(raw, year)
 
 

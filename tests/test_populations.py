@@ -970,6 +970,29 @@ def test_landscan_form_reply_cut_short_is_an_error(
         populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
 
 
+def test_landscan_form_reply_shorter_than_stated_is_retried(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_tiny_source(monkeypatch, "landscan-global")
+    calls: list[object] = []
+
+    def send(request):
+        calls.append(request)
+        reply = FakeFormReply(b"https://bucket.example/global/2024/ass")
+        reply.headers = {"Content-Length": "200"}
+        return reply
+
+    monkeypatch.setattr(_landscan, "_open_url", send)
+    monkeypatch.setattr(
+        _api, "download_file", lambda *args, **kwargs: pytest.fail("network called")
+    )
+
+    with pytest.raises(ValueError, match="after 4 tries: ORNL's reply was cut off"):
+        populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
+    assert len(calls) == 4
+
+
 def test_landscan_download_starts_over_instead_of_resuming(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
