@@ -20,7 +20,7 @@ from population_exposure.populations._models import (
     SourceInfo,
 )
 
-Delivery = Literal["geotiff", "zip", "chambers", "landscan"]
+Delivery = Literal["geotiff", "zip", "landscan"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,7 +203,7 @@ class SourceSpec:
         Examples:
             >>> len(LANDSCAN.known_sha256_for(2024))
             64
-            >>> CHAMBERS.known_sha256_for(2020) is None
+            >>> WORLDPOP.known_sha256_for(2020) is None
             True
         """
         return self.known_sha256_by_year.get(year)
@@ -413,58 +413,6 @@ GPW = SourceSpec(
     max_download_bytes=600_000_000,
 )
 
-CHAMBERS = SourceSpec(
-    source_id="chambers-hybrid",
-    release="Zenodo record 6011021",
-    title="Hybrid gridded demographic data for the world, 1950-2020 0.25 degree resolution",
-    publisher="Jonathan Chambers",
-    years=tuple(range(1950, 2021)),
-    acquisition="automatic",
-    delivery="chambers",
-    landing_page="https://zenodo.org/records/6011021",
-    url_template=(
-        "https://zenodo.org/api/records/6011021/files/"
-        "demographics_hybrid_1950_2020_15_min.nc/content"
-    ),
-    doi="10.5281/zenodo.6011021",
-    doi_by_year=MappingProxyType({}),
-    license=_CC_BY_4,
-    citation_template=(
-        "Chambers, J. (2022). Hybrid gridded demographic data for the world, "
-        "1950-2020 0.25 degree resolution. Zenodo. "
-        "https://doi.org/10.5281/zenodo.6011021"
-    ),
-    units="population count per cell",
-    meaning="residential",
-    crs="EPSG:4326",
-    resolution="0.25 degrees",
-    format="derived single-band GeoTIFF from one cached NetCDF-4 source",
-    download_size=(
-        "4,122,344,510 bytes once for the shared source; each requested year is "
-        "derived locally"
-    ),
-    notes=(
-        "The source combines Histsoc for 1950-1999 with GPWv4 for 2000-2020; do "
-        "not assume spatial or temporal consistency across the 2000 seam.",
-        "Pre-2000 Histsoc data were upscaled from 0.5 degrees to 0.25 degrees; "
-        "treat local outliers as best-effort estimates.",
-        "The source contains all years and 14 age bands with lower bounds from 0 "
-        "through 65; one annual total is "
-        "derived in bounded windows without loading the full cube into memory.",
-    ),
-    filename_template="chambers-hybrid-{year}.tif",
-    archive_member_template=None,
-    expected_width=1_440,
-    expected_height=720,
-    expected_resolution=(0.25, 0.25),
-    expected_bounds=(-180.0, -90.0, 180.0, 90.0),
-    expected_nodata=(float("nan"),),
-    plausible_total=_GLOBAL_TOTAL,
-    max_download_bytes=4_122_344_510,
-    exact_download_bytes=4_122_344_510,
-    publisher_checksum="md5:b0a9c1354435f104743b9a8165df457d",
-)
-
 LANDSCAN = SourceSpec(
     source_id="landscan-global",
     release="annual release selected by year",
@@ -620,5 +568,5 @@ GPW = _with_known_checksums(GPW)
 LANDSCAN = _with_known_checksums(LANDSCAN)
 
 SOURCES: MappingProxyType[str, SourceSpec] = MappingProxyType(
-    {source.source_id: source for source in (WORLDPOP, GHSL, GPW, CHAMBERS, LANDSCAN)}
+    {source.source_id: source for source in (WORLDPOP, GHSL, GPW, LANDSCAN)}
 )

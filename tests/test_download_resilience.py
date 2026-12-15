@@ -116,7 +116,6 @@ def downloads_from(fixture: Path, calls: list[str], failures: list[BaseException
 def test_known_checksums_cover_every_checked_year() -> None:
     for source in (_sources.LANDSCAN, _sources.GHSL, _sources.GPW):
         assert set(source.known_sha256_by_year) == set(source.years), source.source_id
-    assert not _sources.CHAMBERS.known_sha256_by_year
     assert all(re.fullmatch(r"[0-9a-f]{64}", d) for d in _checksums.SHA256.values())
     assert len(set(_checksums.SHA256.values())) == len(_checksums.SHA256)
 
@@ -571,17 +570,6 @@ def test_a_connection_closed_before_the_status_line_is_retried(
     with pytest.raises(ValueError, match="after 4 tries: the connection was cut off"):
         populations.download("worldpop-global-1km:2020", cache_dir=tmp_path / "cache")
     assert len(calls) == 4
-
-
-def test_chambers_failures_do_not_suggest_registering_by_hand() -> None:
-    error = DownloadError("https://zenodo.org/f", "the connection was reset")
-
-    message = _api._download_failure_message(
-        populations.info("chambers-hybrid:2020"), error, 4
-    )
-
-    assert "populations.register(" not in message
-    assert "shared source file" in message
 
 
 def test_landscan_failures_say_a_new_run_starts_over() -> None:

@@ -13,7 +13,6 @@ on:
           - worldpop-global-1km
           - ghsl-r2023a-mollweide-1km
           - gpwv4-r11-count
-          - chambers-hybrid
   schedule:
     - cron: "17 5 1 * *"
 
@@ -55,9 +54,6 @@ jobs:
         shell: bash
         run: |
           required_kb=8000000
-          if [[ "$POPULATION_EXPOSURE_LIVE_PROVIDERS" == "chambers-hybrid" ]]; then
-            required_kb=20000000
-          fi
           available_kb=$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 { print $4 }')
           if (( available_kb < required_kb )); then
             echo "::error title=Insufficient disk space::Need ${required_kb} KB free for $POPULATION_EXPOSURE_LIVE_PROVIDERS; found ${available_kb} KB."
