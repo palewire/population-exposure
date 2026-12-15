@@ -37,8 +37,18 @@ if TYPE_CHECKING:
 FORM_URL = "https://hm52ct46i7.execute-api.us-east-1.amazonaws.com/prod/download"
 DEFAULT_EMAIL = "b@palewi.re"
 
-# One @, no spaces or control characters, and a dot in the part after the @.
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s.]+$")
+# A plain email address: a name of letters, digits and common symbols with no
+# leading, trailing or doubled dots, then @, then two or more dot-separated
+# domain labels that start and end with a letter or digit, ending in a
+# top-level domain of at least two letters. Lengths follow the email standard.
+_EMAIL = re.compile(
+    r"(?=[^@]{1,64}@)"
+    r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
+    r"@"
+    r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+"
+    r"[A-Za-z]{2,63}",
+    re.ASCII,
+)
 _MAX_EMAIL_LENGTH = 254
 _E = TypeVar("_E", bound=StrEnum)
 

@@ -875,6 +875,44 @@ def test_landscan_form_that_cannot_be_reached_is_an_error(
         populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
 
 
+@pytest.mark.parametrize(
+    "email",
+    [
+        "a@b..com",
+        "a@.com",
+        "<a>@b.com",
+        "a,b@c.com",
+        "a@b.c",
+        ".a@b.com",
+        "a.@b.com",
+        "a..b@c.com",
+        "a@-b.com",
+        "a@b-.com",
+        "a@b.com.",
+        "a\x00@b.com",
+        "x" * 65 + "@b.com",
+        "é@example.com",
+        "a@exämple.com",
+    ],
+)
+def test_malformed_landscan_email_is_refused(email: str) -> None:
+    with pytest.raises(ValueError, match="landscan_email must be an email address"):
+        _landscan.LandScanForm.from_options(email=email)
+
+
+@pytest.mark.parametrize(
+    "email",
+    [
+        "b@palewi.re",
+        "first.last+tag@sub.example.co.uk",
+        "o'brien@example.org",
+        "x@a-b.io",
+    ],
+)
+def test_ordinary_landscan_email_is_accepted(email: str) -> None:
+    assert _landscan.LandScanForm.from_options(email=email).email == email
+
+
 def test_landscan_answers_do_not_affect_other_sources(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
