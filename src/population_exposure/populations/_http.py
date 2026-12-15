@@ -316,6 +316,10 @@ def _server_supports_resume(url: str, headers: dict[str, str]) -> bool:
         url: The web address of the file.
         headers: Headers to send with the request.
 
+    A busy server's answer (such as HTTP 429 or 503) raises the
+    ``DownloadError`` kind of ``ValueError``, so the caller waits as asked and
+    keeps the partial file.
+
     Returns:
         True if the server says it accepts byte ranges, otherwise False.
     """
@@ -323,7 +327,14 @@ def _server_supports_resume(url: str, headers: dict[str, str]) -> bool:
     try:
         with _open_url(request) as response:
             return response.headers.get("Accept-Ranges", "").lower() == "bytes"
-    except (HTTPError, URLError, HTTPException, OSError):
+    except HTTPError as error:
+        if error.code in RETRYABLE_STATUSES:
+            # A busy server: wait and try again rather than throwing away the
+            # partial file with a fresh download.
+            failure = download_error(url, error)
+            raise failure from error
+        return False
+    except (URLError, HTTPException, OSError):
         return False
 
 

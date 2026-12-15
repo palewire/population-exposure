@@ -595,6 +595,36 @@ def test_landscan_failures_say_a_new_run_starts_over() -> None:
     assert "picks up where it stopped" not in message
 
 
+def test_a_busy_answer_to_the_resume_check_keeps_the_partial_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    partial = tmp_path / "file.partial"
+    partial.write_bytes(b"abc")
+    requests: list[str] = []
+
+    def open_url(request):
+        requests.append(request.get_method())
+        raise _http_error(503, "9")
+
+    monkeypatch.setattr(_http, "_open_url", open_url)
+
+    with pytest.raises(DownloadError) as error:
+        _http.download_file(
+            "https://a.test/f",
+            partial,
+            headers=None,
+            max_bytes=10,
+            exact_bytes=None,
+            publisher_checksum=None,
+        )
+
+    assert error.value.retryable
+    assert error.value.retry_after == 9.0
+    assert requests == ["HEAD"]
+    assert partial.read_bytes() == b"abc"
+
+
 def test_retry_after_dates_and_seconds_are_read() -> None:
     assert (
         _http.download_error("https://a.test/f", _http_error(503, "12")).retry_after
