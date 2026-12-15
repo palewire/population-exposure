@@ -490,6 +490,9 @@ def _write_response(
 ) -> None:
     """Save the response to a file in small chunks, and keep the file if the download is interrupted.
 
+    A local file that cannot be written, such as on a full disk, raises its
+    own ``OSError``. That is not a network problem, so it is not retried.
+
     Args:
         response: The open response to read from.
         path: File to write the bytes to.
@@ -499,8 +502,8 @@ def _write_response(
         max_bytes: The largest file size, in bytes, that the file may reach.
 
     Raises:
-        DownloadError: If the download is interrupted. The file is kept so the
-            download can resume.
+        DownloadError: If reading from the server is interrupted. The file is
+            kept so the download can resume.
         ValueError: If the file grows past the size limit.
 
     Examples:
@@ -513,26 +516,32 @@ def _write_response(
         ... )  # doctest: +SKIP
     """
     size = starting_size
-    try:
-        with path.open(mode) as output:
-            while chunk := response.read(_CHUNK_SIZE):
-                size += len(chunk)
-                if size > max_bytes:
-                    output.close()
-                    path.unlink()
-                    raise ValueError(
-                        f"Download exceeds the {max_bytes}-byte safety limit, "
-                        "so the partial file was removed."
-                    )
-                output.write(chunk)
-            output.flush()
-            os.fsync(output.fileno())
-    except (IncompleteRead, OSError) as error:
-        raise DownloadError(
-            response_url(response),
-            "the download was interrupted; the partial file was kept so the "
-            "download can resume",
-        ) from error
+    with path.open(mode) as output:
+        while True:
+            try:
+                chunk = response.read(_CHUNK_SIZE)
+            except (IncompleteRead, OSError) as error:
+                # Only failures reading from the server are network problems.
+                # Errors writing the local file, such as a full disk, are not
+                # retried and pass through unchanged.
+                raise DownloadError(
+                    response_url(response),
+                    "the download was interrupted; the partial file was kept so "
+                    "the download can resume",
+                ) from error
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > max_bytes:
+                output.close()
+                path.unlink()
+                raise ValueError(
+                    f"Download exceeds the {max_bytes}-byte safety limit, "
+                    "so the partial file was removed."
+                )
+            output.write(chunk)
+        output.flush()
+        os.fsync(output.fileno())
 
 
 def _content_length(headers: Message) -> int | None:

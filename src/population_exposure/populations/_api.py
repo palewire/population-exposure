@@ -246,6 +246,7 @@ def download(
 
     cached = verified_receipt(entry.raster, entry.receipt, selection=selection)
     if cached is not None and not refresh:
+        _require_cached_fingerprint(source, selected, cached)
         return entry.raster
     if is_offline and (source.delivery != "chambers" or refresh):
         raise ValueError(_offline_message(selected))
@@ -259,6 +260,7 @@ def download(
                 selection=selection,
             )
             if cached is not None and not refresh:
+                _require_cached_fingerprint(source, selected, cached)
                 return entry.raster
             if refresh:
                 _remove_if_file(entry.partial)
@@ -1255,3 +1257,40 @@ def _download_failure_message(
         f"with populations.register({selected.selection!r}, path).",
     ]
     return "\n".join(lines)
+
+
+def _require_cached_fingerprint(
+    source: SourceSpec,
+    selected: SelectionInfo,
+    receipt: Mapping[str, object],
+) -> None:
+    """Stop if a saved copy's receipt shows a fingerprint other than the known one.
+
+    The receipt already records the file's SHA-256, and ``verified_receipt``
+    has checked that the file is unchanged since, so this needs no new
+    hashing. It catches copies saved before the fingerprint was known.
+
+    Args:
+        source: The catalog source.
+        selected: Facts about the chosen source and year.
+        receipt: The saved copy's checked receipt.
+
+    Raises:
+        ValueError: If a fingerprint is known for the year and the saved copy
+            does not have it.
+
+    Examples:
+        >>> _require_cached_fingerprint(
+        ...     SOURCES["chambers-hybrid"], info("chambers-hybrid:2020"), {}
+        ... )
+    """
+    known = source.known_sha256_for(selected.year)
+    if known is None or receipt.get("local_sha256") == known:
+        return
+    raise ValueError(
+        f"The saved copy of {selected.selection!r} is not the file the package "
+        "knows the publisher released, so it was not used. It may have been "
+        "registered from another copy or saved by an older version of the "
+        f"package. Run populations.download({selected.selection!r}, refresh=True) "
+        "to replace it with the publisher's file, or register a fresh copy."
+    )

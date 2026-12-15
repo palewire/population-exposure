@@ -207,6 +207,45 @@ def test_register_checks_the_known_fingerprint(
     assert "matches the known fingerprint" in note
 
 
+def test_saved_copy_with_another_fingerprint_is_not_used(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A copy saved before the fingerprint was known is caught on the next call."""
+    first = write_population(tmp_path / "first.tif")
+    use_tiny_source(monkeypatch)
+    monkeypatch.setattr(_api, "download_file", downloads_from(first, []))
+    populations.download("worldpop-global-1km:2020", cache_dir=tmp_path / "cache")
+
+    publisher = tmp_path / "publisher" / "fixture.tif"
+    publisher.parent.mkdir()
+    with rasterio.open(first) as source:
+        profile = source.profile
+        data = source.read(1) * 2
+    with rasterio.open(publisher, "w", **profile) as output:
+        output.write(data, 1)
+        output.update_tags(
+            population_semantics="count", units="population count per cell", year="2020"
+        )
+    use_tiny_source(monkeypatch, known={2020: sha256_file(publisher)})
+    calls: list[str] = []
+    monkeypatch.setattr(_api, "download_file", downloads_from(publisher, calls))
+
+    for offline in (False, True):
+        with pytest.raises(ValueError, match=r"saved copy .* was not used"):
+            populations.download(
+                "worldpop-global-1km:2020",
+                cache_dir=tmp_path / "cache",
+                offline=offline,
+            )
+    assert calls == []
+
+    replaced = populations.download(
+        "worldpop-global-1km:2020", cache_dir=tmp_path / "cache", refresh=True
+    )
+    assert sha256_file(replaced) == sha256_file(publisher)
+
+
 # Retries -------------------------------------------------------------------
 
 
@@ -429,6 +468,55 @@ def test_real_downloader_resumes_after_a_reset_connection(
 
     assert result.read_bytes() == body
     assert answers == []
+
+
+def test_a_cache_that_cannot_be_written_is_not_retried(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A local write failure is not a network problem, so it passes through."""
+    requests: list[object] = []
+
+    class Response:
+        status = 200
+        url = "https://a.test/f"
+
+        def __init__(self) -> None:
+            self.headers = Message()
+
+        def read(self, size: int = -1) -> bytes:
+            return b""
+
+        def close(self) -> None:
+            return None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    def open_url(request):
+        requests.append(request)
+        return Response()
+
+    monkeypatch.setattr(_http, "_open_url", open_url)
+    folder = tmp_path / "locked"
+    folder.mkdir()
+    folder.chmod(0o500)
+    try:
+        with pytest.raises(PermissionError):
+            _http.download_file(
+                "https://a.test/f",
+                folder / "file.partial",
+                headers=None,
+                max_bytes=10,
+                exact_bytes=None,
+                publisher_checksum=None,
+            )
+    finally:
+        folder.chmod(0o700)
+    assert len(requests) == 1
 
 
 # Classifying network failures ---------------------------------------------
