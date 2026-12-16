@@ -36,10 +36,10 @@ def test_counts_match_the_file_and_the_record(selection: str) -> None:
     if cache is None:
         pytest.skip("Set POPULATION_EXPOSURE_RELEASE_CACHE to a cache folder.")
     expected = EXPECTED[selection]
-    try:
-        counted = count(selection, cache)
-    except ValueError as error:
-        pytest.skip(f"{selection} is not in the cache: {error}")
+    # Once a cache is named, every recorded file must be in it and must count
+    # cleanly. A missing file or a counting error fails the check, so the
+    # release gate never passes without looking at the files.
+    counted = count(selection, cache)
 
     assert counted.sha256 == expected["sha256"], (
         f"{selection}: the cached file is not the one the totals were recorded from."
@@ -111,3 +111,75 @@ def test_sources_agree_on_the_united_states_in_shared_years() -> None:
         low, high = min(totals.values()), max(totals.values())
         assert (high - low) / high <= US_AGREEMENT, f"{year}: {totals}"
     assert compared >= 5
+
+
+def _load_script():
+    """Load scripts/update_release_totals.py as a module."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "update_release_totals.py"
+    spec = importlib.util.spec_from_file_location("update_release_totals", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_recording_keeps_the_first_record_for_an_unchanged_file(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Small shifts cannot add up across runs, because the first record stays."""
+    import json
+    from dataclasses import asdict, replace
+
+    from click.testing import CliRunner
+
+    from tests import release_population
+
+    record = tmp_path / "expected_totals.json"
+    first = release_population.Totals(
+        selection="landscan-global:2024",
+        sha256="a" * 64,
+        file_total=1_000_000.0,
+        world=1_000_000.0,
+        world_method="sum_population_to_grid",
+        united_states=100_000.0,
+    )
+    record.write_text(json.dumps({first.selection: asdict(first)}))
+    monkeypatch.setattr(release_population, "EXPECTED", record)
+    shifted = replace(first, united_states=100_000.05)
+    monkeypatch.setattr(release_population, "count", lambda selection, cache: shifted)
+    script = _load_script()
+
+    result = CliRunner().invoke(
+        script.main, [str(tmp_path), "--only", "landscan-global:2024"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "kept the existing record" in result.output
+    assert (
+        json.loads(record.read_text())["landscan-global:2024"]["united_states"]
+        == 100_000.0
+    )
+
+    moved = replace(first, united_states=100_500.0)
+    monkeypatch.setattr(release_population, "count", lambda selection, cache: moved)
+    result = CliRunner().invoke(
+        script.main, [str(tmp_path), "--only", "landscan-global:2024"]
+    )
+    assert result.exit_code != 0
+    assert "changed from 100,000 to 100,500" in result.output
+
+
+def test_a_named_cache_without_the_files_fails_instead_of_skipping(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("POPULATION_EXPOSURE_RELEASE_CACHE", str(tmp_path))
+
+    try:
+        with pytest.raises(ValueError, match="Offline mode"):
+            test_counts_match_the_file_and_the_record("landscan-global:2024")
+    except pytest.skip.Exception:
+        pytest.fail("A named cache without the file was skipped instead of failing.")

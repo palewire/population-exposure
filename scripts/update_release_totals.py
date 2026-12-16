@@ -6,8 +6,9 @@ Run it after adding a new source or year to the catalog::
 
     uv run python scripts/update_release_totals.py ~/path/to/cache
 
-It refuses to replace a recorded total for the same file with a different
-number, since that would mean the package now counts differently.
+It never replaces the record for a file it has already counted. A file with
+the same fingerprint keeps its first record, and a different number for it
+stops the script, since that would mean the package now counts differently.
 """
 
 from __future__ import annotations
@@ -58,6 +59,10 @@ def main(cache: Path, only: tuple[str, ...]) -> None:
                         f"{selection} {field} changed from {before:,.0f} to {after:,.0f} "
                         "for the same file. Find out why before recording it."
                     )
+            # The same file keeps its first record, so small changes cannot
+            # add up across many runs.
+            click.echo(f"{selection}: unchanged, kept the existing record")
+            continue
         counted.append(totals)
         click.echo(
             f"{selection}: world {totals.world:,.0f}, "
