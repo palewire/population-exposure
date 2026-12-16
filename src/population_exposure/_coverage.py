@@ -55,7 +55,7 @@ class RasterCoverage:
         Examples:
             >>> import rasterio
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-            ...     coverage_gap_distance(raster)
+            ...     RasterCoverage(raster).gap_distance()
             8.3e-07
         """
         transform = self.dataset.transform
@@ -73,7 +73,7 @@ class RasterCoverage:
         Examples:
             >>> import rasterio
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-            ...     raster_footprint(raster).geom_type
+            ...     RasterCoverage(raster).outline().geom_type
             'Polygon'
         """
         transform = self.dataset.transform
@@ -109,8 +109,8 @@ class RasterCoverage:
             >>> import rasterio
             >>> from shapely.geometry import box
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-            ...     covered_by_raster(
-            ...         np.asarray([box(0, 0, 1, 1)], dtype=object), raster
+            ...     RasterCoverage(raster).covered(
+            ...         np.asarray([box(0, 0, 1, 1)], dtype=object)
             ...     )
             array([ True])
         """
@@ -144,8 +144,8 @@ class RasterCoverage:
             >>> import rasterio
             >>> from shapely.geometry import box
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-            ...     required_data_areas(
-            ...         np.asarray([box(0, 0, 1, 1)], dtype=object), raster
+            ...     RasterCoverage(raster).required_data_areas(
+            ...         np.asarray([box(0, 0, 1, 1)], dtype=object)
             ...     )
             array([1.])
         """
@@ -174,7 +174,7 @@ class RasterCoverage:
         Examples:
             >>> import rasterio
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-            ...     describe_overhang((0, 0, 181, 1), raster)
+            ...     RasterCoverage(raster).describe_overhang((0, 0, 181, 1))
             'It reaches 1 degrees past the east edge. '
         """
         transform = self.dataset.transform
@@ -221,10 +221,9 @@ class RasterCoverage:
             >>> import rasterio
             >>> from shapely.geometry import box
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-            ...     data_is_complete(
+            ...     RasterCoverage(raster).data_complete(
             ...         np.array([1.0]),
             ...         np.asarray([box(0, 0, 1, 1)], dtype=object),
-            ...         raster,
             ...     )
             array([ True])
         """
@@ -265,9 +264,8 @@ class RasterCoverage:
             >>> import rasterio
             >>> from shapely.geometry import box
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-            ...     _require_raster_coverage(
+            ...     RasterCoverage(raster).require_covered(
             ...         box(0, 0, 1, 1),
-            ...         raster,
             ...         allow_partial_coverage=False,
             ...     )
             1.0
@@ -342,7 +340,7 @@ class RasterCoverage:
             >>> import rasterio
             >>> from shapely.geometry import box
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-            ...     _population_in_footprint(raster, box(0, 0, 1, 1))
+            ...     RasterCoverage(raster).population_in(box(0, 0, 1, 1))
             (10.0, 1.0)
         """
         feature = gpd.GeoDataFrame(geometry=[footprint], crs=self.dataset.crs)
