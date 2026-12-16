@@ -208,6 +208,36 @@ class SourceSpec:
         """
         return self.known_sha256_by_year.get(year)
 
+    def require_known_checksum(self, selected: SelectionInfo, sha256: str) -> None:
+        """Stop if a file's fingerprint differs from the one known for its year.
+
+        Years with no known fingerprint pass. They are still checked for their
+        grid and counts.
+
+        Args:
+            selected: Facts about the chosen source and year.
+            sha256: The file's SHA-256 fingerprint.
+
+        Raises:
+            ValueError: If a fingerprint is known for the year and does not
+                match.
+
+        Examples:
+            >>> WORLDPOP.require_known_checksum(WORLDPOP.selection_info(2020), "0" * 64)
+        """
+        known = self.known_sha256_for(selected.year)
+        if known is None or known == sha256:
+            return
+        raise ValueError(
+            f"The file for {selected.selection!r} is not the one the package "
+            f"knows the publisher released. Its SHA-256 fingerprint is {sha256}, "
+            f"but the known fingerprint is {known}. The file was not saved. It may "
+            "be damaged or come from somewhere other than the publisher, or the "
+            "publisher may have replaced the file. Download it again, or check "
+            f"{selected.landing_page} and report a changed file at "
+            "https://github.com/palewire/population-exposure/issues."
+        )
+
     def expected_height_for(self, year: int) -> int | None:
         """Return the number of rows the source documents for one year.
 
