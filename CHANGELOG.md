@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Restore the Chambers Hybrid population source (`chambers-hybrid`) and its
+  `h5py` dependency. The catalog notes say that its 0.25-degree cells are not
+  ERA5 squares: each value covers the cell whose top-left corner is its label,
+  as found by comparing the file with GHSL 2020 (issue #106). The author could
+  not confirm the placement either way.
 - Warn when a LandScan download fills in ORNL's form with the default email
   address, and ask for `landscan_email`, `landscan_primary_use` and
   `landscan_sector`. Saved files and registered files do not warn.

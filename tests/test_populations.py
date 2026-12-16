@@ -264,6 +264,7 @@ def test_list_and_info_expose_curated_source_facts() -> None:
         "worldpop-global-1km",
         "ghsl-r2023a-mollweide-1km",
         "gpwv4-r11-count",
+        "chambers-hybrid",
         "landscan-global",
     ]
     assert all(source.supported_years for source in sources)
@@ -289,6 +290,10 @@ def test_list_and_info_expose_curated_source_facts() -> None:
     )
     gpw = populations.info("gpwv4-r11-count:2020")
     assert any("not 1 km enumeration" in note for note in gpw.notes)
+    chambers = populations.info("chambers-hybrid:2000")
+    assert any("2000 seam" in note for note in chambers.notes)
+    assert any("not ERA5 squares" in note for note in chambers.notes)
+    assert any("0.125 degrees" in note for note in chambers.notes)
     landscan_2023 = populations.info("landscan-global:2023")
     assert landscan_2023.doi is None
     assert "10.48690/1532445" not in landscan_2023.citation
@@ -1172,6 +1177,46 @@ def test_registration_requires_existing_year_marked_file(
         )
 
 
+def test_chambers_reuses_one_source_for_multiple_years_and_offline_derivation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_tiny_source(monkeypatch, "chambers-hybrid")
+    raw = tmp_path / "source.nc"
+    raw.write_bytes(b"invented netcdf fixture")
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(_deliveries, "download_file", fake_downloader_from(raw, calls))
+    derived_years: list[int] = []
+
+    def derive(source_path: Path, output_path: Path, year: int) -> None:
+        assert source_path.read_bytes() == raw.read_bytes()
+        derived_years.append(year)
+        write_population(output_path, year=year)
+
+    monkeypatch.setattr(_deliveries, "derive_chambers_year", derive)
+    cache = tmp_path / "cache"
+
+    first = populations.download("chambers-hybrid:2019", cache_dir=cache)
+    second = populations.download(
+        "chambers-hybrid:2020",
+        cache_dir=cache,
+        offline=True,
+    )
+
+    assert first != second
+    assert len(calls) == 1
+    assert derived_years == [2019, 2020]
+    receipt = json.loads(second.with_suffix(".tif.json").read_text())
+    assert receipt["source_file_sha256"] == sha256_file(raw)
+    assert "14 age bands" in receipt["processing_note"]
+    source_receipt = (
+        _cache.Cache(cache).source_directory(_sources.SOURCES["chambers-hybrid"])
+        / "source"
+        / f"{_deliveries._CHAMBERS_FILENAME}.json"
+    )
+    assert json.loads(source_receipt.read_text())["observed"]["age_bands"] == 14
+
+
 def test_catalog_selection_and_custom_path_assignment_attrs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1653,6 +1698,85 @@ def test_download_and_register_lock_timeouts_are_actionable(
         populations.register(
             "worldpop-global-1km:2020",
             original,
+            cache_dir=tmp_path / "cache",
+        )
+
+
+def test_chambers_refreshes_source_and_cleans_failed_derivation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_tiny_source(monkeypatch, "chambers-hybrid")
+    raw = tmp_path / "source.nc"
+    raw.write_bytes(b"invented source")
+    calls: list[dict[str, object]] = []
+    monkeypatch.setattr(_deliveries, "download_file", fake_downloader_from(raw, calls))
+
+    def derive(source_path: Path, output_path: Path, year: int) -> None:
+        write_population(output_path, year=year)
+
+    monkeypatch.setattr(_deliveries, "derive_chambers_year", derive)
+    cache = tmp_path / "cache"
+    populations.download("chambers-hybrid:2020", cache_dir=cache)
+    populations.download(
+        "chambers-hybrid:2020",
+        cache_dir=cache,
+        refresh=True,
+    )
+    assert len(calls) == 2
+
+    def fail_derive(source_path: Path, output_path: Path, year: int) -> None:
+        output_path.write_text("partial")
+        raise ValueError("bad source structure")
+
+    monkeypatch.setattr(_deliveries, "derive_chambers_year", fail_derive)
+    with pytest.raises(ValueError, match="bad source structure"):
+        populations.download("chambers-hybrid:2019", cache_dir=cache)
+    assert not tuple(cache.rglob("chambers-hybrid-2019.tif.partial"))
+
+
+def test_chambers_offline_without_shared_source_fails_before_network(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_tiny_source(monkeypatch, "chambers-hybrid")
+    monkeypatch.setattr(
+        _deliveries,
+        "download_file",
+        lambda *args, **kwargs: pytest.fail("network called"),
+    )
+
+    with pytest.raises(ValueError, match="made no internet request"):
+        populations.download(
+            "chambers-hybrid:2020",
+            cache_dir=tmp_path / "cache",
+            offline=True,
+        )
+
+
+def test_chambers_shared_source_lock_timeout_is_actionable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    use_tiny_source(monkeypatch, "chambers-hybrid")
+    real_file_lock = _cache.FileLock
+
+    class FailingSourceLock:
+        def __enter__(self):
+            raise Timeout("source.lock")
+
+        def __exit__(self, exc_type, exc_value, traceback):
+            return False
+
+    def selective_lock(path, *, timeout):
+        if Path(path).parent.name == "source":
+            return FailingSourceLock()
+        return real_file_lock(path, timeout=timeout)
+
+    monkeypatch.setattr(_cache, "FileLock", selective_lock)
+    with pytest.raises(ValueError, match="Chambers source"):
+        populations.download(
+            "chambers-hybrid:2020",
             cache_dir=tmp_path / "cache",
         )
 

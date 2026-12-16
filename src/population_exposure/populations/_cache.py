@@ -17,6 +17,7 @@ from platformdirs import user_cache_path
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
+    from contextlib import AbstractContextManager
 
     from population_exposure.populations._models import SelectionInfo
     from population_exposure.populations._sources import SourceSpec
@@ -26,6 +27,47 @@ OFFLINE_ENV = "POPULATION_EXPOSURE_OFFLINE"
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _FALSY = frozenset({"0", "false", "no", "off", ""})
 _LOCK_TIMEOUT_SECONDS = 300
+
+
+@dataclass(frozen=True, slots=True)
+class CacheLock:
+    """A lock file that stops two processes from changing one cache folder at once.
+
+    Attributes:
+        path: The lock file.
+
+    Examples:
+        >>> CacheLock(Path("cache/.lock")).path.name
+        '.lock'
+    """
+
+    path: Path
+
+    @contextmanager
+    def hold(self, timeout_message: str) -> Generator[None]:
+        """Hold the lock until the block ends.
+
+        Args:
+            timeout_message: The error text to use if the lock is not freed in
+                time.
+
+        Yields:
+            Nothing. The lock is held until the block ends.
+
+        Raises:
+            ValueError: If another process holds the lock for too long.
+
+        Examples:
+            >>> with CacheLock(Path("cache/.lock")).hold(
+            ...     "Timed out."
+            ... ):  # doctest: +SKIP
+            ...     pass
+        """
+        try:
+            with FileLock(self.path, timeout=_LOCK_TIMEOUT_SECONDS):
+                yield
+        except Timeout as error:
+            raise ValueError(timeout_message) from error
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,30 +102,22 @@ class CacheEntry:
         """
         return Receipt(self.raster, self.receipt)
 
-    @contextmanager
-    def locked(self, selection: str) -> Generator[None]:
+    def locked(self, selection: str) -> AbstractContextManager[None]:
         """Hold this entry's lock, so two processes never change it at once.
 
         Args:
             selection: The ``source:year`` choice, used in the error message.
 
-        Yields:
-            Nothing. The lock is held until the block ends.
-
-        Raises:
-            ValueError: If another process holds the lock for too long.
+        Returns:
+            A context manager that holds the lock until its block ends.
 
         Examples:
             >>> with entry.locked("worldpop-global-1km:2020"):  # doctest: +SKIP
             ...     pass
         """
-        try:
-            with FileLock(self.lock, timeout=_LOCK_TIMEOUT_SECONDS):
-                yield
-        except Timeout as error:
-            raise ValueError(
-                f"Timed out waiting for another process to finish {selection!r}."
-            ) from error
+        return CacheLock(self.lock).hold(
+            f"Timed out waiting for another process to finish {selection!r}."
+        )
 
 
 @dataclass(frozen=True, slots=True)

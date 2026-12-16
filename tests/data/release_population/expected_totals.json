@@ -119,6 +119,574 @@
     "world_method": "sum_population_to_grid",
     "united_states": 338320876.81380415
   },
+  "chambers-hybrid:1950": {
+    "selection": "chambers-hybrid:1950",
+    "sha256": "f01b25120a0f3a442911168c708dfb965898272351e3b4de9a97aca15e6baaf9",
+    "file_total": 2515682123.693175,
+    "world": 2515682123.6931744,
+    "world_method": "sum_population_to_grid",
+    "united_states": 148558527.04394794
+  },
+  "chambers-hybrid:1951": {
+    "selection": "chambers-hybrid:1951",
+    "sha256": "3cf0254ccd15e8d764c99051ef3a68f7a2ce084b0df5498c6909ca928df940c0",
+    "file_total": 2564289601.093969,
+    "world": 2564289601.0939693,
+    "world_method": "sum_population_to_grid",
+    "united_states": 151259350.9142273
+  },
+  "chambers-hybrid:1952": {
+    "selection": "chambers-hybrid:1952",
+    "sha256": "83a93789469cc00a8cf051f489ffb7c01aa34593030a5232896149f52487fc3f",
+    "file_total": 2612827920.424467,
+    "world": 2612827920.424467,
+    "world_method": "sum_population_to_grid",
+    "united_states": 153989739.81641734
+  },
+  "chambers-hybrid:1953": {
+    "selection": "chambers-hybrid:1953",
+    "sha256": "e5801ea3f6384f554496329b26ef61396d302630d655e1b58bcfb59d1fc3197e",
+    "file_total": 2661567962.6129975,
+    "world": 2661567962.612998,
+    "world_method": "sum_population_to_grid",
+    "united_states": 156741296.0979339
+  },
+  "chambers-hybrid:1954": {
+    "selection": "chambers-hybrid:1954",
+    "sha256": "38bd846208c106dcbfabc38892a6023c13c0cda3378f0a21b009157d18bcc269",
+    "file_total": 2710296186.7684884,
+    "world": 2710296186.768489,
+    "world_method": "sum_population_to_grid",
+    "united_states": 159490662.93918544
+  },
+  "chambers-hybrid:1955": {
+    "selection": "chambers-hybrid:1955",
+    "sha256": "b8c51fbd45f07a69e3a0081e6b6098d563c8878c99c95fff2a61cdc76afec907",
+    "file_total": 2759097295.007768,
+    "world": 2759097295.007768,
+    "world_method": "sum_population_to_grid",
+    "united_states": 162241715.80074823
+  },
+  "chambers-hybrid:1956": {
+    "selection": "chambers-hybrid:1956",
+    "sha256": "4fdf9dc69dd3537b4b58556716fa4671ed798267fff9019506798a4769e93981",
+    "file_total": 2807851965.69267,
+    "world": 2807851965.6926694,
+    "world_method": "sum_population_to_grid",
+    "united_states": 164976099.53330424
+  },
+  "chambers-hybrid:1957": {
+    "selection": "chambers-hybrid:1957",
+    "sha256": "f0845512bd29e622be80099d6d119386da50dd7d97de2647a21b64ff96745427",
+    "file_total": 2856932325.0070057,
+    "world": 2856932325.0070057,
+    "world_method": "sum_population_to_grid",
+    "united_states": 167709752.3743412
+  },
+  "chambers-hybrid:1958": {
+    "selection": "chambers-hybrid:1958",
+    "sha256": "dc919b5dc7c59675f76d07659060b0940eeda7512b2850c9c5f235f65a6524ca",
+    "file_total": 2905966900.4833856,
+    "world": 2905966900.483386,
+    "world_method": "sum_population_to_grid",
+    "united_states": 170433758.35222965
+  },
+  "chambers-hybrid:1959": {
+    "selection": "chambers-hybrid:1959",
+    "sha256": "327cd953f508664d612b4d9f5262ded1c56c5450f881609644a084313b92863a",
+    "file_total": 2955025630.482676,
+    "world": 2955025630.482676,
+    "world_method": "sum_population_to_grid",
+    "united_states": 173158586.91324228
+  },
+  "chambers-hybrid:1960": {
+    "selection": "chambers-hybrid:1960",
+    "sha256": "14e8153947e7058a4b4539862bdafd1d1c695e245029fb3f0b06d9f3e371068b",
+    "file_total": 3004101456.6805615,
+    "world": 3004101456.680562,
+    "world_method": "sum_population_to_grid",
+    "united_states": 175884642.32055485
+  },
+  "chambers-hybrid:1961": {
+    "selection": "chambers-hybrid:1961",
+    "sha256": "1e5c06d1a42b54dfe969665477559f44262be19b8e9a93055aacca534de07ed2",
+    "file_total": 3073009769.63703,
+    "world": 3073009769.6370306,
+    "world_method": "sum_population_to_grid",
+    "united_states": 178096900.23178193
+  },
+  "chambers-hybrid:1962": {
+    "selection": "chambers-hybrid:1962",
+    "sha256": "3a53d5c20686e91be6cd8d850bd639938b1dd273ee78154b744135fc951167e8",
+    "file_total": 3141770071.510514,
+    "world": 3141770071.5105147,
+    "world_method": "sum_population_to_grid",
+    "united_states": 180307088.9464777
+  },
+  "chambers-hybrid:1963": {
+    "selection": "chambers-hybrid:1963",
+    "sha256": "8abeccb396408a700c857a581d7935508729df62700390d365c62403bb565e66",
+    "file_total": 3210577813.0051866,
+    "world": 3210577813.005187,
+    "world_method": "sum_population_to_grid",
+    "united_states": 182515063.25845015
+  },
+  "chambers-hybrid:1964": {
+    "selection": "chambers-hybrid:1964",
+    "sha256": "7cddd04f3bf0a3b6480f13792fba01254c31a316f1120037d7b0395660b33b0a",
+    "file_total": 3279428209.0721173,
+    "world": 3279428209.0721188,
+    "world_method": "sum_population_to_grid",
+    "united_states": 184711251.04040238
+  },
+  "chambers-hybrid:1965": {
+    "selection": "chambers-hybrid:1965",
+    "sha256": "9e6a31d4d21912165bf57109e05e52144af1e97ccaef23a4671d8c051f41251e",
+    "file_total": 3348427953.521071,
+    "world": 3348427953.521071,
+    "world_method": "sum_population_to_grid",
+    "united_states": 186896044.2931181
+  },
+  "chambers-hybrid:1966": {
+    "selection": "chambers-hybrid:1966",
+    "sha256": "1a89448432e295d58e59922e3623049543892085b59241044a04e47c09635fd1",
+    "file_total": 3417300429.32456,
+    "world": 3417300429.32456,
+    "world_method": "sum_population_to_grid",
+    "united_states": 189061986.13847384
+  },
+  "chambers-hybrid:1967": {
+    "selection": "chambers-hybrid:1967",
+    "sha256": "5c0a1b814ca0413895729b3bd50b92b232553d191cca60346498509b2671756d",
+    "file_total": 3486168905.638968,
+    "world": 3486168905.6389685,
+    "world_method": "sum_population_to_grid",
+    "united_states": 191213598.5667652
+  },
+  "chambers-hybrid:1968": {
+    "selection": "chambers-hybrid:1968",
+    "sha256": "4279c30b3a8a7eb95e2cabfac99376627e5c6cd7ae3a3a546694a133ffcc1d9e",
+    "file_total": 3554905472.632699,
+    "world": 3554905472.6326985,
+    "world_method": "sum_population_to_grid",
+    "united_states": 193352593.39842492
+  },
+  "chambers-hybrid:1969": {
+    "selection": "chambers-hybrid:1969",
+    "sha256": "90e4421014c82f2506ca73c3b580402b928e5b61cdb867af5a86f6685b72b372",
+    "file_total": 3623539898.817006,
+    "world": 3623539898.817006,
+    "world_method": "sum_population_to_grid",
+    "united_states": 195487144.18858677
+  },
+  "chambers-hybrid:1970": {
+    "selection": "chambers-hybrid:1970",
+    "sha256": "8d771683d03cbdb9f3a179946866506a9a2dfb8c6ad0e49b27f7c9bf952d886f",
+    "file_total": 3691655292.063606,
+    "world": 3691655292.063606,
+    "world_method": "sum_population_to_grid",
+    "united_states": 197606846.21660247
+  },
+  "chambers-hybrid:1971": {
+    "selection": "chambers-hybrid:1971",
+    "sha256": "12f4fc9e8cf8a1b6d77ffc6ddb6d9481037ec27f8c1bffa1fadf121ae729f611",
+    "file_total": 3765367671.858676,
+    "world": 3765367671.8586755,
+    "world_method": "sum_population_to_grid",
+    "united_states": 199459297.97995928
+  },
+  "chambers-hybrid:1972": {
+    "selection": "chambers-hybrid:1972",
+    "sha256": "1f2f3ddea029bc8412f1d85b2a7ba96d73125164d39a4a9ab1371b15639614e4",
+    "file_total": 3838889599.1494484,
+    "world": 3838889599.1494484,
+    "world_method": "sum_population_to_grid",
+    "united_states": 201282720.22610423
+  },
+  "chambers-hybrid:1973": {
+    "selection": "chambers-hybrid:1973",
+    "sha256": "bbf97473d146d6ee07e7469ead8220e604cd34b4d61a446af93c8b19b28ca320",
+    "file_total": 3912527901.549234,
+    "world": 3912527901.5492344,
+    "world_method": "sum_population_to_grid",
+    "united_states": 203092716.76954833
+  },
+  "chambers-hybrid:1974": {
+    "selection": "chambers-hybrid:1974",
+    "sha256": "de8ddf3cece30874c8f36fc082f17d9e8ce610a478a8161b1cd4e1065d9be18a",
+    "file_total": 3986043910.05011,
+    "world": 3986043910.0501094,
+    "world_method": "sum_population_to_grid",
+    "united_states": 204889043.62408954
+  },
+  "chambers-hybrid:1975": {
+    "selection": "chambers-hybrid:1975",
+    "sha256": "fae2ebec4566137957a613e06f079d0a8f3fe2f9296f5241c9f98e0c053ba3eb",
+    "file_total": 4059731440.4346285,
+    "world": 4059731440.4346275,
+    "world_method": "sum_population_to_grid",
+    "united_states": 206683467.6159688
+  },
+  "chambers-hybrid:1976": {
+    "selection": "chambers-hybrid:1976",
+    "sha256": "25edbadf01e9425e9372575657cdce887931e5c0b62f9106b47ce2764d14d694",
+    "file_total": 4133706359.1972184,
+    "world": 4133706359.197219,
+    "world_method": "sum_population_to_grid",
+    "united_states": 208484922.2443133
+  },
+  "chambers-hybrid:1977": {
+    "selection": "chambers-hybrid:1977",
+    "sha256": "c2e635ba9708c3b32eb5ef630f0fe99de2ab1bbd28001dcfd2b619bd5e81ceb9",
+    "file_total": 4208178695.67167,
+    "world": 4208178695.67167,
+    "world_method": "sum_population_to_grid",
+    "united_states": 210295380.31199178
+  },
+  "chambers-hybrid:1978": {
+    "selection": "chambers-hybrid:1978",
+    "sha256": "bd3c4b1652d4c1f2a0f84cf485e1d771f8fc07edb6bdf15338b81711a56326b7",
+    "file_total": 4282699996.085224,
+    "world": 4282699996.085223,
+    "world_method": "sum_population_to_grid",
+    "united_states": 212105024.20789886
+  },
+  "chambers-hybrid:1979": {
+    "selection": "chambers-hybrid:1979",
+    "sha256": "6220624141cb7e796c3798c307a1e9de399ff7d78476833ef0e5323373398d06",
+    "file_total": 4357368159.773815,
+    "world": 4357368159.773815,
+    "world_method": "sum_population_to_grid",
+    "united_states": 213919870.4074396
+  },
+  "chambers-hybrid:1980": {
+    "selection": "chambers-hybrid:1980",
+    "sha256": "77bedf1dadde384742f2452ba907917b894193bbaad82cf79bbb1a6b6eeee793",
+    "file_total": 4432083253.620652,
+    "world": 4432083253.620652,
+    "world_method": "sum_population_to_grid",
+    "united_states": 215741530.0585254
+  },
+  "chambers-hybrid:1981": {
+    "selection": "chambers-hybrid:1981",
+    "sha256": "305e9954903f0805cee2bfdfd81c11dbbc1e350923e662a716600bd36272ee89",
+    "file_total": 4516924303.245292,
+    "world": 4516924303.245292,
+    "world_method": "sum_population_to_grid",
+    "united_states": 217809291.19343933
+  },
+  "chambers-hybrid:1982": {
+    "selection": "chambers-hybrid:1982",
+    "sha256": "954fa3e9811ae7ae287bb64a1b0d5cf9edaceb58aac8c1a765859e796ec342ab",
+    "file_total": 4601652730.362995,
+    "world": 4601652730.362995,
+    "world_method": "sum_population_to_grid",
+    "united_states": 219891889.47098947
+  },
+  "chambers-hybrid:1983": {
+    "selection": "chambers-hybrid:1983",
+    "sha256": "736b82e07d128b8648e946a18955be0c01271c4712f3081e0b8ef9bdf2237850",
+    "file_total": 4686520168.077937,
+    "world": 4686520168.077938,
+    "world_method": "sum_population_to_grid",
+    "united_states": 221997512.7884199
+  },
+  "chambers-hybrid:1984": {
+    "selection": "chambers-hybrid:1984",
+    "sha256": "13728986ed0ef34340d126b1a856f6fa7485d60723d0db31cfd209985314266a",
+    "file_total": 4771537209.957808,
+    "world": 4771537209.9578085,
+    "world_method": "sum_population_to_grid",
+    "united_states": 224130095.73871747
+  },
+  "chambers-hybrid:1985": {
+    "selection": "chambers-hybrid:1985",
+    "sha256": "8451935e260ff9fe38862a388ae24743f45e1bcfd3715b3828838e54051fd28c",
+    "file_total": 4856873338.759609,
+    "world": 4856873338.759609,
+    "world_method": "sum_population_to_grid",
+    "united_states": 226297613.14490232
+  },
+  "chambers-hybrid:1986": {
+    "selection": "chambers-hybrid:1986",
+    "sha256": "8304fcdcfb13bf4fb7a8b084aed6c20c37febe1d09aaeab22c90552bbd579dc9",
+    "file_total": 4941968619.531639,
+    "world": 4941968619.53164,
+    "world_method": "sum_population_to_grid",
+    "united_states": 228484012.11310714
+  },
+  "chambers-hybrid:1987": {
+    "selection": "chambers-hybrid:1987",
+    "sha256": "c02be559184fdd8ef4f70f6fc594cbd655df2350e12d338beed44a60da06c935",
+    "file_total": 5027191174.018447,
+    "world": 5027191174.018449,
+    "world_method": "sum_population_to_grid",
+    "united_states": 230702332.2277724
+  },
+  "chambers-hybrid:1988": {
+    "selection": "chambers-hybrid:1988",
+    "sha256": "1414f32da1b8a0a6856585b3f59e85c69f0cd0a5b1fc6c1bef5286aa04c54a36",
+    "file_total": 5112432995.235493,
+    "world": 5112432995.235492,
+    "world_method": "sum_population_to_grid",
+    "united_states": 232948591.7801227
+  },
+  "chambers-hybrid:1989": {
+    "selection": "chambers-hybrid:1989",
+    "sha256": "2e04637bcabda2d6df36b635a5eee594720fa8ca0e57f96fe24cc157117bf82d",
+    "file_total": 5197824488.81326,
+    "world": 5197824488.81326,
+    "world_method": "sum_population_to_grid",
+    "united_states": 235224906.93022883
+  },
+  "chambers-hybrid:1990": {
+    "selection": "chambers-hybrid:1990",
+    "sha256": "d69f8ccb040563c6b33c88a5b25e0d82fa6dfc98bf0254b17e96c82e65cb7230",
+    "file_total": 5282870973.551359,
+    "world": 5282870973.551359,
+    "world_method": "sum_population_to_grid",
+    "united_states": 237517128.75557107
+  },
+  "chambers-hybrid:1991": {
+    "selection": "chambers-hybrid:1991",
+    "sha256": "0e2b12d1d88a1057dd08f258ac45e326aea4f62ad8feecd4c3d812853bba7eea",
+    "file_total": 5363403882.126278,
+    "world": 5363403882.126279,
+    "world_method": "sum_population_to_grid",
+    "united_states": 240402651.77194968
+  },
+  "chambers-hybrid:1992": {
+    "selection": "chambers-hybrid:1992",
+    "sha256": "0498e09eaff881ccf662668013a39d5466d633e88a3e32502b05a4b2aaf11b77",
+    "file_total": 5443966640.886936,
+    "world": 5443966640.886935,
+    "world_method": "sum_population_to_grid",
+    "united_states": 243314688.50683102
+  },
+  "chambers-hybrid:1993": {
+    "selection": "chambers-hybrid:1993",
+    "sha256": "4198bad10431eee1ffca527008bb3d4911d6920158cbf280e5ce624d546c69f8",
+    "file_total": 5524757961.788613,
+    "world": 5524757961.788613,
+    "world_method": "sum_population_to_grid",
+    "united_states": 246256433.52173167
+  },
+  "chambers-hybrid:1994": {
+    "selection": "chambers-hybrid:1994",
+    "sha256": "5d74295475464e58c6ef1e35e90be088b81997b0495118a25ac9e822cb360643",
+    "file_total": 5605326804.382478,
+    "world": 5605326804.382477,
+    "world_method": "sum_population_to_grid",
+    "united_states": 249207125.84585968
+  },
+  "chambers-hybrid:1995": {
+    "selection": "chambers-hybrid:1995",
+    "sha256": "1c65107be7cf2c0def067f56b2ead08a4aa79113ff56a2babd1fc1a981cac836",
+    "file_total": 5685909491.768326,
+    "world": 5685909491.768326,
+    "world_method": "sum_population_to_grid",
+    "united_states": 252167477.68924096
+  },
+  "chambers-hybrid:1996": {
+    "selection": "chambers-hybrid:1996",
+    "sha256": "b0136a948553e4d1844fd001fa7b9ff0b3788a3901b7f8a1301ec7ad70e3fc8e",
+    "file_total": 5767024315.53003,
+    "world": 5767024315.53003,
+    "world_method": "sum_population_to_grid",
+    "united_states": 255112737.17381752
+  },
+  "chambers-hybrid:1997": {
+    "selection": "chambers-hybrid:1997",
+    "sha256": "0d5b5cd3cd7643e891e6f0c8e39172ec2e8c34048ae0a9ac07de1d857d26d5ae",
+    "file_total": 5848332944.313603,
+    "world": 5848332944.3136015,
+    "world_method": "sum_population_to_grid",
+    "united_states": 258080626.66724053
+  },
+  "chambers-hybrid:1998": {
+    "selection": "chambers-hybrid:1998",
+    "sha256": "e4a3144dad06c7a68b80145e89f6d773296126d25723b2a4103bd0da0a29b2fa",
+    "file_total": 5929457254.176951,
+    "world": 5929457254.17695,
+    "world_method": "sum_population_to_grid",
+    "united_states": 261046966.87768707
+  },
+  "chambers-hybrid:1999": {
+    "selection": "chambers-hybrid:1999",
+    "sha256": "df587b804035e7fc266d725d75c4553248cdeece9f93cab0b1e808f4033b95be",
+    "file_total": 6010677736.1925335,
+    "world": 6010677736.192534,
+    "world_method": "sum_population_to_grid",
+    "united_states": 264006605.52690732
+  },
+  "chambers-hybrid:2000": {
+    "selection": "chambers-hybrid:2000",
+    "sha256": "38e723a8d05f421cad5bf9ec2db5e2af44a3092f61425d8967d6246a483b5736",
+    "file_total": 6115606420.809151,
+    "world": 6115606420.80915,
+    "world_method": "sum_population_to_grid",
+    "united_states": 266869458.02711558
+  },
+  "chambers-hybrid:2001": {
+    "selection": "chambers-hybrid:2001",
+    "sha256": "993d3dac29e366d7a08235836e8703187150dac64695b520f359bbf448edbc2d",
+    "file_total": 6195490649.757932,
+    "world": 6195490649.757934,
+    "world_method": "sum_population_to_grid",
+    "united_states": 269449938.5057305
+  },
+  "chambers-hybrid:2002": {
+    "selection": "chambers-hybrid:2002",
+    "sha256": "84316ec4bdbea0b7d32971b971bea513f184eed389b538ff1d35d69d2e4886ed",
+    "file_total": 6275607713.933546,
+    "world": 6275607713.933545,
+    "world_method": "sum_population_to_grid",
+    "united_states": 272018586.6707864
+  },
+  "chambers-hybrid:2003": {
+    "selection": "chambers-hybrid:2003",
+    "sha256": "6fab6476d91b3ddcbd7c97455c042596937710d900f2e2ffe36c79543bb3f011",
+    "file_total": 6355801192.49959,
+    "world": 6355801192.499589,
+    "world_method": "sum_population_to_grid",
+    "united_states": 274579824.63362956
+  },
+  "chambers-hybrid:2004": {
+    "selection": "chambers-hybrid:2004",
+    "sha256": "8b58c1bbace19aeb6f0fbaab70942b1e832523b73d499d89cab8085bfb4c7113",
+    "file_total": 6435771713.150855,
+    "world": 6435771713.150855,
+    "world_method": "sum_population_to_grid",
+    "united_states": 277139714.8709171
+  },
+  "chambers-hybrid:2005": {
+    "selection": "chambers-hybrid:2005",
+    "sha256": "b7c9946b4450e4ec475088e2dc37a8902e2c32843fb5898d239d1ddf270bb205",
+    "file_total": 6515383335.360857,
+    "world": 6515383335.360858,
+    "world_method": "sum_population_to_grid",
+    "united_states": 279701043.408049
+  },
+  "chambers-hybrid:2006": {
+    "selection": "chambers-hybrid:2006",
+    "sha256": "8f02f0e31561c8332037e68729f40980b4e5e4131d58a9c0f236fbc0c46ac080",
+    "file_total": 6598359284.080029,
+    "world": 6598359284.080028,
+    "world_method": "sum_population_to_grid",
+    "united_states": 282357548.79580355
+  },
+  "chambers-hybrid:2007": {
+    "selection": "chambers-hybrid:2007",
+    "sha256": "2962a96eb851b041eff46bf6679f9034817cca523995bcf8d345e2aef67b0c97",
+    "file_total": 6680973890.207508,
+    "world": 6680973890.207508,
+    "world_method": "sum_population_to_grid",
+    "united_states": 285020324.9872406
+  },
+  "chambers-hybrid:2008": {
+    "selection": "chambers-hybrid:2008",
+    "sha256": "e17b58b67764c5491dab349e971d29ee0d6331bb88f2306f172750f0fb7f62c5",
+    "file_total": 6763414238.677813,
+    "world": 6763414238.677813,
+    "world_method": "sum_population_to_grid",
+    "united_states": 287685813.658868
+  },
+  "chambers-hybrid:2009": {
+    "selection": "chambers-hybrid:2009",
+    "sha256": "251787ea72ecff37c283b54a7dc706ce81b8754c55828186c6963ad118db992e",
+    "file_total": 6846083225.104917,
+    "world": 6846083225.104918,
+    "world_method": "sum_population_to_grid",
+    "united_states": 290348902.58370626
+  },
+  "chambers-hybrid:2010": {
+    "selection": "chambers-hybrid:2010",
+    "sha256": "f2cf95eaf45aa392b773379588e4855da5de794b3b65382e90a6fdc132467150",
+    "file_total": 6929217514.332028,
+    "world": 6929217514.33203,
+    "world_method": "sum_population_to_grid",
+    "united_states": 293006404.4761408
+  },
+  "chambers-hybrid:2011": {
+    "selection": "chambers-hybrid:2011",
+    "sha256": "647fae3a8d08859d05e54a6b5a72eac421c9ac8815cc3991d1674599d2abee56",
+    "file_total": 7014923681.81998,
+    "world": 7014923681.819981,
+    "world_method": "sum_population_to_grid",
+    "united_states": 295315192.27180904
+  },
+  "chambers-hybrid:2012": {
+    "selection": "chambers-hybrid:2012",
+    "sha256": "73817349df295c0d129ac8b860089fd84b36595fb9ba177355faefcb2de54614",
+    "file_total": 7101145825.180687,
+    "world": 7101145825.180688,
+    "world_method": "sum_population_to_grid",
+    "united_states": 297622878.21800965
+  },
+  "chambers-hybrid:2013": {
+    "selection": "chambers-hybrid:2013",
+    "sha256": "8486e2fbca6ec384518e58e1da8162fdc7cb172018814ecda45e7874540b89e8",
+    "file_total": 7187579443.371567,
+    "world": 7187579443.371568,
+    "world_method": "sum_population_to_grid",
+    "united_states": 299928383.2162433
+  },
+  "chambers-hybrid:2014": {
+    "selection": "chambers-hybrid:2014",
+    "sha256": "fba1f038cf80d4669c592f317b8a8387e0f3e29355c2d7119fd54d2cb87bffdb",
+    "file_total": 7273743003.124597,
+    "world": 7273743003.124598,
+    "world_method": "sum_population_to_grid",
+    "united_states": 302231684.96334535
+  },
+  "chambers-hybrid:2015": {
+    "selection": "chambers-hybrid:2015",
+    "sha256": "be005e0e33c4794ba04df1a4f26c73fa699d989a9127bd037dec550ce177c883",
+    "file_total": 7359337018.331745,
+    "world": 7359337018.331744,
+    "world_method": "sum_population_to_grid",
+    "united_states": 304532927.7205344
+  },
+  "chambers-hybrid:2016": {
+    "selection": "chambers-hybrid:2016",
+    "sha256": "af2c8f070a68a640dab501221539c6a91847030ef4db26af882f7dbfd58d8a40",
+    "file_total": 7442377394.835408,
+    "world": 7442377394.835407,
+    "world_method": "sum_population_to_grid",
+    "united_states": 306803539.22101486
+  },
+  "chambers-hybrid:2017": {
+    "selection": "chambers-hybrid:2017",
+    "sha256": "67a2cd31ab779e30925427ab456d1d55f7af85fdaa92c34b2ab4cc99081c8ab9",
+    "file_total": 7524876476.156549,
+    "world": 7524876476.1565485,
+    "world_method": "sum_population_to_grid",
+    "united_states": 309069076.72513056
+  },
+  "chambers-hybrid:2018": {
+    "selection": "chambers-hybrid:2018",
+    "sha256": "6b21716ae00baed62fa3c877da6c7a99ea46bfaeb8b8066f71c808efbfd91dfe",
+    "file_total": 7606935032.150166,
+    "world": 7606935032.150166,
+    "world_method": "sum_population_to_grid",
+    "united_states": 311330214.8433124
+  },
+  "chambers-hybrid:2019": {
+    "selection": "chambers-hybrid:2019",
+    "sha256": "9b176f8e932d7c60e3c5214386ed7a37916d77bc4338685163b221945534a838",
+    "file_total": 7688740473.580325,
+    "world": 7688740473.580324,
+    "world_method": "sum_population_to_grid",
+    "united_states": 313587308.83535856
+  },
+  "chambers-hybrid:2020": {
+    "selection": "chambers-hybrid:2020",
+    "sha256": "43bb1d96e81cc5d8ff20a9366d79950513d03d2f1d1ea5ad646203e389fdd0ea",
+    "file_total": 7770414878.5052395,
+    "world": 7770414878.505239,
+    "world_method": "sum_population_to_grid",
+    "united_states": 315840575.51286197
+  },
   "landscan-global:2000": {
     "selection": "landscan-global:2000",
     "sha256": "430021bb574071717d1c3b1f6ad90554836834b9d15fe6cbef2f2c3853d721ab",

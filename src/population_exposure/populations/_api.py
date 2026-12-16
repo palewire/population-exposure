@@ -231,14 +231,14 @@ class ResolvedPopulation:
 
 
 def list() -> tuple[SourceInfo, ...]:
-    """Return the four built-in population sources, always in the same order.
+    """Return the five built-in population sources, always in the same order.
 
     Returns:
         A tuple with one ``SourceInfo`` record for each source.
 
     Examples:
         >>> len(list())
-        4
+        5
     """
     return tuple(source.source_info() for source in SOURCES.values())
 
