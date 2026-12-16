@@ -545,3 +545,13 @@ def test_a_raster_a_little_short_of_a_full_turn_still_has_no_repeated_names(
     pieces = values[178:182, 0:1].sum() + values[178:182, 717:719].sum()
     name = -180.0 if labels is LongitudeLabels.STARTS_AT_MINUS_180 else 180.0
     assert cell(frame, name, 0.0).population == pieces
+
+
+@pytest.mark.parametrize("labels", list(LongitudeLabels))
+def test_every_relabeled_number_fits_the_range_even_many_turns_away(
+    labels: LongitudeLabels,
+) -> None:
+    """However far from the range a longitude starts, it ends up inside it."""
+    far = np.array([-7200.1, -540.0, -360.0, 360.0, 540.0, 720.25, 1e6 + 0.3, 3.6e9])
+
+    assert labels.fits(labels.relabel(far)).all()
