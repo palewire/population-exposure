@@ -24,6 +24,7 @@ from population_exposure._crs import (
 )
 from population_exposure._geodesic import SurfaceCoverage
 from population_exposure._polygons import PolygonParts
+from population_exposure._raster_checks import RasterChecks
 from population_exposure._vector_checks import (
     _ROW_ID,
     COVERAGE_COMPLETE_COLUMN,
@@ -35,7 +36,6 @@ from population_exposure._vector_checks import (
 from population_exposure.raster import (
     normalize_raster_source,
     open_raster,
-    validate_raster_grid,
 )
 
 if TYPE_CHECKING:
@@ -176,7 +176,7 @@ def assign_vector_population(
     check = PopulationCheck()
     seen = check.identify(resolved_population)
     with open_raster(population_source, parameter="population") as population_reader:
-        validate_raster_grid(population_reader, name="population")
+        RasterChecks(population_reader).validate_grid(name="population")
         reprojecting = require_matching_crs(
             source.crs,
             population_reader.crs,

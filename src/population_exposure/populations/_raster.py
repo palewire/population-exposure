@@ -8,7 +8,7 @@ import numpy as np
 import rasterio
 from rasterio.errors import RasterioIOError
 
-from population_exposure.raster import validate_population_raster
+from population_exposure._raster_checks import RasterChecks
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -51,7 +51,7 @@ def validate_catalog_raster(
     """
     try:
         with rasterio.open(path) as dataset:
-            total = validate_population_raster(dataset)
+            total = RasterChecks(dataset).validate_population()
             _validate_source_structure(dataset, source, year)
             if require_year_marker:
                 _validate_registered_year(dataset, path, year)

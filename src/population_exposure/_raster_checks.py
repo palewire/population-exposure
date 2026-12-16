@@ -1,0 +1,282 @@
+"""Check that a raster is usable, and choose how strictly to compare population totals."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from rasterio.io import DatasetReader
+
+# Lining up two rasters that already share a coordinate system is plain math, so
+# only tiny rounding errors are expected. Converting between coordinate systems
+# adds a small difference of its own from GDAL, the mapping software. It has
+# been measured at about 1e-4.
+SAME_CRS_CONSERVATION_TOLERANCE = 1e-6
+CROSS_CRS_CONSERVATION_TOLERANCE = 1e-3
+
+
+@dataclass(frozen=True, slots=True)
+class RasterChecks:
+    """Checks on one open raster.
+
+    Attributes:
+        dataset: The open raster.
+    """
+
+    dataset: DatasetReader
+
+    def validate_grid(self, *, name: str) -> None:
+        """Check that a raster knows where it is on the map and has a usable size.
+
+        Args:
+            name: The name of the input, used in error messages, such as
+                ``"footprint"``.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If the raster has no coordinate system, no transform that places
+                it on the map, or a size or edges that cannot be used.
+
+        Examples:
+            >>> import rasterio
+            >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+            ...     RasterChecks(raster).validate_grid(name="population")
+        """
+        if self.dataset.crs is None:
+            raise ValueError(f"{name} raster must define a CRS.")
+        if self.dataset.width <= 0 or self.dataset.height <= 0:  # pragma: no cover
+            raise ValueError(
+                f"The {name} raster width and height must be greater than zero."
+            )
+        coefficients = np.asarray(tuple(self.dataset.transform)[:6], dtype=float)
+        if (  # pragma: no cover
+            not np.isfinite(coefficients).all()
+            or self.dataset.transform.determinant == 0
+        ):
+            raise ValueError(
+                f"The {name} raster must have a transform made of real numbers that can be reversed."
+            )
+        if self.dataset.transform.is_identity:
+            raise ValueError(
+                f"The {name} raster must have a georeferencing transform (a rule that places it on the map)."
+            )
+        bounds = np.asarray(self.dataset.bounds, dtype=float)
+        if not np.isfinite(bounds).all():  # pragma: no cover
+            raise ValueError(f"The {name} raster edges must be real numbers.")
+        if self.dataset.bounds.left >= self.dataset.bounds.right:  # pragma: no cover
+            raise ValueError(f"The {name} raster must have a width greater than zero.")
+        if self.dataset.bounds.bottom >= self.dataset.bounds.top:  # pragma: no cover
+            raise ValueError(f"The {name} raster must have a height greater than zero.")
+
+    def check_structure(self) -> None:
+        """Check the parts of a population raster that can be read without its cells.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If the raster has no usable grid, has more than one band,
+                has a no-data value that cannot be used, or describes density
+                instead of counts.
+
+        Examples:
+            >>> import rasterio
+            >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+            ...     RasterChecks(raster).check_structure()
+        """
+        self.validate_grid(name="population")
+        if self.dataset.count != 1:
+            raise ValueError(
+                "The population raster must have exactly one band of counts; "
+                f"found {self.dataset.count}."
+            )
+        nodata = self.dataset.nodata
+        if nodata is not None and not (np.isfinite(nodata) or np.isnan(nodata)):
+            raise ValueError(
+                "The population raster no-data value must be a real number or NaN."
+            )
+        self._validate_count_metadata()
+
+    def scan_values(self) -> float:
+        """Read every cell of a population raster, check the values, and total them.
+
+        Returns:
+            float: The sum of all the population values that are not no-data.
+
+        Raises:
+            ValueError: If any value is negative or not a real number, or if no
+                cell has a valid count.
+
+        Examples:
+            >>> import rasterio
+            >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+            ...     RasterChecks(raster).scan_values()
+            10.0
+        """
+        total = 0.0
+        valid_cells = 0
+        for _, window in self.dataset.block_windows(1):
+            values = self.dataset.read(1, window=window, masked=True)
+            valid = np.asarray(values.compressed(), dtype=float)
+            if not np.isfinite(valid).all():
+                raise ValueError(
+                    "Population raster values must be real numbers, except for no-data."
+                )
+            if (valid < 0).any():
+                raise ValueError("Population raster values cannot be negative.")
+            total += float(valid.sum(dtype=np.float64))
+            valid_cells += valid.size
+        if valid_cells == 0:
+            raise ValueError(
+                "The population raster must have at least one cell with a valid count."
+            )
+        return total
+
+    def validate_population(self) -> float:
+        """Check a population raster that has one band of counts, and return its total.
+
+        Every cell is read, every time. A ``ValueError`` is raised if the raster has
+        more than one band, has a no-data value that cannot be used, describes
+        density instead of counts, holds negative values or values that are not real
+        numbers, or has no valid cells.
+
+        Returns:
+            float: The sum of all the population values that are not no-data.
+
+        Examples:
+            >>> import rasterio
+            >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+            ...     RasterChecks(raster).validate_population()
+            10.0
+        """
+        self.check_structure()
+        return self.scan_values()
+
+    def _validate_count_metadata(self) -> None:
+        """Reject a raster whose labels say it holds density instead of counts.
+
+        Raises:
+            ValueError: If the labels on the raster say it holds density
+                (people per area) instead of counts of people.
+
+        Examples:
+            >>> import rasterio
+            >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+            ...     RasterChecks(raster)._validate_count_metadata()
+        """
+        tags = {
+            str(key).lower(): str(value).lower()
+            for key, value in self.dataset.tags(1).items()
+        }
+        semantics = tags.get("population_semantics")
+        if semantics is not None and semantics != "count":
+            raise ValueError(
+                "The population raster metadata must say population_semantics=count."
+            )
+        metadata = " ".join(
+            value
+            for key, value in tags.items()
+            if key in {"description", "long_name", "unit", "units"}
+        )
+        unit = self.dataset.units[0] if self.dataset.units else None
+        if unit:
+            metadata = f"{metadata} {unit.lower()}"
+        density_markers = (
+            "density",
+            "people/km",
+            "persons/km",
+            "population/km",
+            "people per square",
+            "persons per square",
+            "population per square",
+            "km-2",
+            "km^-2",
+        )
+        if any(marker in metadata for marker in density_markers):
+            raise ValueError(
+                "The population raster metadata describes density. Provide counts of people instead."
+            )
+
+    def select_footprint_band(
+        self,
+        requested: int | None,
+    ) -> int:
+        """Pick one footprint band. Never guess when there are several bands.
+
+        Args:
+            requested: A band number, starting at 1, or None for a raster with one band.
+
+        Returns:
+            int: The band number to use, starting at 1.
+
+        Raises:
+            ValueError: If the raster has no bands, has several bands and none was
+                requested, or the requested band does not exist.
+
+        Examples:
+            >>> import rasterio
+            >>> with rasterio.open("footprint.tif") as raster:  # doctest: +SKIP
+            ...     RasterChecks(raster).select_footprint_band(None)
+            1
+        """
+        if self.dataset.count < 1:  # pragma: no cover
+            raise ValueError("The footprint raster must have at least one band.")
+        if requested is None:
+            if self.dataset.count != 1:
+                raise ValueError(
+                    "The footprint raster has more than one band. Pick one with footprint_band."
+                )
+            return 1
+        if requested < 1 or requested > self.dataset.count:
+            raise ValueError(
+                f"footprint_band must be between 1 and {self.dataset.count}. Got {requested}."
+            )
+        return requested
+
+
+class ConservationTolerance:
+    """How far apart the two population totals may be."""
+
+    @staticmethod
+    def resolve(
+        conservation_tolerance: float | None,
+        *,
+        reprojecting: bool,
+    ) -> float:
+        """Return how far apart the two population totals may be.
+
+        The allowed difference is a share of the total. When both rasters use the
+        same coordinate system, lining them up is plain math, so the difference
+        stays very small. Converting between coordinate systems is less exact,
+        because GDAL, the mapping software, only approximately splits source cells
+        among destination cells. Measured differences between coordinate systems
+        are near ``1e-4`` on ordinary grids. The default allows ``1e-3``, which
+        still catches the much larger differences a wrong footprint causes.
+
+        Args:
+            conservation_tolerance: The allowed difference you chose, or None to use
+                the default.
+            reprojecting: True when the population is converted from another coordinate
+                system.
+
+        Returns:
+            float: The allowed difference, as a share of the total.
+
+        Examples:
+            >>> ConservationTolerance.resolve(None, reprojecting=False)
+            1e-06
+            >>> ConservationTolerance.resolve(None, reprojecting=True)
+            0.001
+            >>> ConservationTolerance.resolve(0.5, reprojecting=True)
+            0.5
+        """
+        if conservation_tolerance is not None:
+            return float(conservation_tolerance)
+        if reprojecting:
+            return CROSS_CRS_CONSERVATION_TOLERANCE
+        return SAME_CRS_CONSERVATION_TOLERANCE

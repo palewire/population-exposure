@@ -22,8 +22,10 @@ from pyproj import CRS
 from shapely.geometry import MultiPolygon, box
 
 from population_exposure._crs import LongitudeCircle
-from population_exposure.raster import (
+from population_exposure._raster_checks import (
     SAME_CRS_CONSERVATION_TOLERANCE,
+)
+from population_exposure.raster import (
     RasterSource,
     normalize_raster_source,
     open_raster,
