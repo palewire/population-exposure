@@ -10,8 +10,8 @@ import numpy as np
 import shapely
 from pyproj import CRS, Geod
 
+from population_exposure._coverage import _JUST_BELOW_ONE, RasterCoverage
 from population_exposure._crs import as_crs, transform_geometries
-from population_exposure.raster import _JUST_BELOW_ONE, raster_footprint
 
 if TYPE_CHECKING:
     from rasterio.io import DatasetReader
@@ -357,7 +357,7 @@ class SurfaceCoverage:
             array([1.])
         """
         measurer = GeodesicMeasurer()
-        footprint = raster_footprint(population)
+        footprint = RasterCoverage(population).outline()
         measured = np.flatnonzero(~outside)
         reached = [geometries[position] for position in measured]
         covered_geometries = [

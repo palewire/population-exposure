@@ -8,15 +8,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 import shapely
 
+from population_exposure._coverage import _JUST_BELOW_ONE, RasterCoverage
 from population_exposure._errors import MissingPopulationDataError, PartialCoverageError
-from population_exposure.raster import (
-    _JUST_BELOW_ONE,
-    covered_by_raster,
-    data_is_complete,
-    describe_overhang,
-    format_percent,
-    raster_footprint,
-)
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -65,7 +58,7 @@ class FeatureAudit:
             ...     FeatureAudit([box(0, 0, 1, 1)], raster, None).coverage_fractions()
             array([1.])
         """
-        footprint = raster_footprint(self.population)
+        footprint = RasterCoverage(self.population).outline()
         values = np.asarray(self.geometries, dtype=object)
         areas = shapely.area(values)
         inside = shapely.area(shapely.intersection(values, footprint))
@@ -79,7 +72,7 @@ class FeatureAudit:
         # A shape within a tiny distance of the raster edge counts as fully
         # covered and reports exactly 1. Any other shape stays just below 1, so a
         # share of 1 always means complete.
-        covered = covered_by_raster(values, self.population)
+        covered = RasterCoverage(self.population).covered(values)
         return np.where(covered, 1.0, np.minimum(fractions, _JUST_BELOW_ONE))
 
     def require_coverage(
@@ -143,8 +136,8 @@ class FeatureAudit:
         # With one feature, say how far it reaches past each side, so the message
         # explains why a share that looks like 100 percent is still refused.
         overhang = (
-            describe_overhang(
-                self.geometries[int(np.flatnonzero(partial)[0])].bounds, self.population
+            RasterCoverage(self.population).describe_overhang(
+                self.geometries[int(np.flatnonzero(partial)[0])].bounds
             )
             if count == 1
             else ""
@@ -194,7 +187,7 @@ class FeatureAudit:
         positions = np.flatnonzero(selected)
         shown = positions[:_REPORTED_ROWS]
         described = ", ".join(
-            f"{self.index[position]!r} {measure} {format_percent(coverage[position])}"
+            f"{self.index[position]!r} {measure} {RasterCoverage.format_percent(coverage[position])}"
             for position in shown
         )
         remaining = len(positions) - len(shown)
@@ -321,7 +314,7 @@ class FeatureAudit:
         # A gap is forgiven when it is a tiny distance at the raster edge, or a
         # rounding error far smaller than one cell. A feature with no cells that
         # have values is never complete, however small it is.
-        complete = data_is_complete(valid_cells, shapes, self.population)
+        complete = RasterCoverage(self.population).data_complete(valid_cells, shapes)
         # Report exactly 1 when complete, and just under 1 otherwise, so the share
         # and the "complete" flag can never disagree.
         return np.where(complete, 1.0, np.minimum(fractions, _JUST_BELOW_ONE))
