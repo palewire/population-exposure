@@ -62,7 +62,7 @@ class FeatureAudit:
             >>> import rasterio
             >>> from shapely.geometry import box
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-            ...     _coverage_fractions([box(0, 0, 1, 1)], raster)
+            ...     FeatureAudit([box(0, 0, 1, 1)], raster, None).coverage_fractions()
             array([1.])
         """
         footprint = raster_footprint(self.population)
@@ -113,13 +113,9 @@ class FeatureAudit:
             >>> import rasterio
             >>> from shapely.geometry import box
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-            ...     _require_coverage(
-            ...         np.array([1.0]),
-            ...         index=pd.Index([0]),
-            ...         population=raster,
-            ...         geometries=[box(0, 0, 1, 1)],
-            ...         allow_partial_coverage=False,
-            ...     )
+            ...     FeatureAudit(
+            ...         [box(0, 0, 1, 1)], raster, pd.Index([0])
+            ...     ).require_coverage(np.array([1.0]), allow_partial_coverage=False)
         """
         outside = coverage <= 0.0
         if outside.any() and not allow_partial_coverage:
@@ -306,7 +302,9 @@ class FeatureAudit:
             >>> import rasterio
             >>> from shapely.geometry import box
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-            ...     _data_fractions(np.array([1.0]), [box(0, 0, 1, 1)], raster)
+            ...     FeatureAudit([box(0, 0, 1, 1)], raster, None).data_fractions(
+            ...         np.array([1.0])
+            ...     )
             array([1.])
         """
         cell_area = abs(self.population.transform.determinant)
