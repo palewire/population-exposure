@@ -27,6 +27,7 @@ from population_exposure import assign_population, populations
 from population_exposure.populations import (
     _api,
     _cache,
+    _deliveries,
     _landscan,
     _selection,
     _sources,
@@ -337,7 +338,9 @@ def test_anonymous_download_writes_receipt_and_uses_cache(
     use_tiny_source(monkeypatch, "worldpop-global-1km")
     fixture = write_population(tmp_path / "fixture-2020.tif")
     calls: list[dict[str, object]] = []
-    monkeypatch.setattr(_api, "download_file", fake_downloader_from(fixture, calls))
+    monkeypatch.setattr(
+        _deliveries, "download_file", fake_downloader_from(fixture, calls)
+    )
 
     result = populations.download(
         "worldpop-global-1km:2020",
@@ -384,9 +387,9 @@ def test_direct_download_reuses_downloader_digest(
             sha256=expected_digest,
         )
 
-    monkeypatch.setattr(_api, "download_file", download_raster)
+    monkeypatch.setattr(_deliveries, "download_file", download_raster)
     monkeypatch.setattr(
-        _api,
+        _deliveries,
         "sha256_file",
         lambda path: pytest.fail(f"Direct raster was rehashed: {path.name}"),
     )
@@ -407,7 +410,9 @@ def test_refresh_replaces_a_verified_cache_entry(
     use_tiny_source(monkeypatch, "worldpop-global-1km")
     fixture = write_population(tmp_path / "fixture-2020.tif")
     calls: list[dict[str, object]] = []
-    monkeypatch.setattr(_api, "download_file", fake_downloader_from(fixture, calls))
+    monkeypatch.setattr(
+        _deliveries, "download_file", fake_downloader_from(fixture, calls)
+    )
     cache = tmp_path / "cache"
 
     first = populations.download("worldpop-global-1km:2020", cache_dir=cache)
@@ -431,7 +436,7 @@ def test_failed_refresh_retains_the_last_verified_entry(
     use_tiny_source(monkeypatch, "worldpop-global-1km")
     fixture = write_population(tmp_path / "fixture-2020.tif")
     monkeypatch.setattr(
-        _api,
+        _deliveries,
         "download_file",
         fake_downloader_from(fixture, []),
     )
@@ -444,7 +449,7 @@ def test_failed_refresh_retains_the_last_verified_entry(
     def fail_download(*args, **kwargs):
         raise ValueError("publisher unavailable")
 
-    monkeypatch.setattr(_api, "download_file", fail_download)
+    monkeypatch.setattr(_deliveries, "download_file", fail_download)
     with pytest.raises(ValueError, match="publisher unavailable"):
         populations.download(
             "worldpop-global-1km:2020",
@@ -463,7 +468,7 @@ def test_failed_refresh_receipt_write_rolls_back_file_and_receipt(
     use_tiny_source(monkeypatch, "worldpop-global-1km")
     first_fixture = write_population(tmp_path / "first-2020.tif")
     monkeypatch.setattr(
-        _api,
+        _deliveries,
         "download_file",
         fake_downloader_from(first_fixture, []),
     )
@@ -478,7 +483,7 @@ def test_failed_refresh_receipt_write_rolls_back_file_and_receipt(
         values=np.array([[10.0, 20.0], [30.0, 40.0]]),
     )
     monkeypatch.setattr(
-        _api,
+        _deliveries,
         "download_file",
         fake_downloader_from(second_fixture, []),
     )
@@ -525,7 +530,7 @@ def test_offline_mode_never_downloads_and_environment_is_strict(
         called = True
         raise AssertionError("network called")
 
-    monkeypatch.setattr(_api, "download_file", fail_download)
+    monkeypatch.setattr(_deliveries, "download_file", fail_download)
     monkeypatch.setenv("POPULATION_EXPOSURE_OFFLINE", "true")
     with pytest.raises(ValueError, match="made no internet request"):
         populations.download(
@@ -555,12 +560,14 @@ def test_offline_valid_cache_skips_network(
     use_tiny_source(monkeypatch, "worldpop-global-1km")
     fixture = write_population(tmp_path / "fixture-2020.tif")
     calls: list[dict[str, object]] = []
-    monkeypatch.setattr(_api, "download_file", fake_downloader_from(fixture, calls))
+    monkeypatch.setattr(
+        _deliveries, "download_file", fake_downloader_from(fixture, calls)
+    )
     cache = tmp_path / "cache"
     expected = populations.download("worldpop-global-1km:2020", cache_dir=cache)
 
     monkeypatch.setattr(
-        _api,
+        _deliveries,
         "download_file",
         lambda *args, **kwargs: pytest.fail("network called"),
     )
@@ -609,7 +616,7 @@ def test_gpw_forwards_explicit_earthdata_token_without_exposing_it(
             sha256=sha256_file(partial_path),
         )
 
-    monkeypatch.setattr(_api, "download_file", download_archive)
+    monkeypatch.setattr(_deliveries, "download_file", download_archive)
 
     result = populations.download(
         "gpwv4-r11-count:2020",
@@ -636,7 +643,7 @@ def test_gpw_forwards_explicit_earthdata_token_without_exposing_it(
         )
         raise ValueError("publisher rejected the request")
 
-    monkeypatch.setattr(_api, "download_file", reject_download)
+    monkeypatch.setattr(_deliveries, "download_file", reject_download)
     with pytest.raises(ValueError, match="publisher rejected") as error:
         populations.download(
             "gpwv4-r11-count:2020",
@@ -659,7 +666,7 @@ def test_gpw_requires_a_user_token_before_network(
     use_tiny_source(monkeypatch, "gpwv4-r11-count", delivery="zip")
     monkeypatch.delenv("EARTHDATA_TOKEN", raising=False)
     monkeypatch.setattr(
-        _api,
+        _deliveries,
         "download_file",
         lambda *args, **kwargs: pytest.fail("network called"),
     )
@@ -732,7 +739,9 @@ def test_landscan_download_fills_in_the_form_with_default_answers(
     fake_landscan_form(monkeypatch, requests)
     calls: list[dict[str, object]] = []
     monkeypatch.setattr(
-        _api, "download_file", fake_downloader_from(landscan_archive(tmp_path), calls)
+        _deliveries,
+        "download_file",
+        fake_downloader_from(landscan_archive(tmp_path), calls),
     )
 
     result = populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
@@ -768,7 +777,9 @@ def test_landscan_download_sends_the_answers_you_choose(
     requests: list[dict[str, object]] = []
     fake_landscan_form(monkeypatch, requests)
     monkeypatch.setattr(
-        _api, "download_file", fake_downloader_from(landscan_archive(tmp_path), [])
+        _deliveries,
+        "download_file",
+        fake_downloader_from(landscan_archive(tmp_path), []),
     )
 
     result = populations.download(
@@ -840,7 +851,9 @@ def test_landscan_form_answers_are_checked_before_any_request(
         _landscan, "_open_url", lambda request: pytest.fail("form was sent")
     )
     monkeypatch.setattr(
-        _api, "download_file", lambda *args, **kwargs: pytest.fail("network called")
+        _deliveries,
+        "download_file",
+        lambda *args, **kwargs: pytest.fail("network called"),
     )
 
     with pytest.raises(error, match=re.escape(message)) as raised:
@@ -869,7 +882,9 @@ def test_landscan_form_reply_without_an_https_link_is_an_error(
     use_tiny_source(monkeypatch, "landscan-global")
     fake_landscan_form(monkeypatch, [], reply=reply)
     monkeypatch.setattr(
-        _api, "download_file", lambda *args, **kwargs: pytest.fail("network called")
+        _deliveries,
+        "download_file",
+        lambda *args, **kwargs: pytest.fail("network called"),
     )
 
     with pytest.raises(ValueError, match="did not reply with a download link"):
@@ -936,7 +951,7 @@ def test_landscan_answers_do_not_affect_other_sources(
     """A bad LandScan answer is ignored when downloading another source."""
     use_tiny_source(monkeypatch, "worldpop-global-1km")
     fixture = write_population(tmp_path / "fixture-2020.tif")
-    monkeypatch.setattr(_api, "download_file", fake_downloader_from(fixture, []))
+    monkeypatch.setattr(_deliveries, "download_file", fake_downloader_from(fixture, []))
     monkeypatch.setattr(
         _landscan, "_open_url", lambda request: pytest.fail("form was sent")
     )
@@ -982,7 +997,9 @@ def test_landscan_form_reply_shorter_than_stated_is_retried(
 
     monkeypatch.setattr(_landscan, "_open_url", send)
     monkeypatch.setattr(
-        _api, "download_file", lambda *args, **kwargs: pytest.fail("network called")
+        _deliveries,
+        "download_file",
+        lambda *args, **kwargs: pytest.fail("network called"),
     )
 
     with pytest.raises(ValueError, match="after 4 tries: ORNL's reply was cut off"):
@@ -1009,7 +1026,7 @@ def test_landscan_download_starts_over_instead_of_resuming(
         seen_stale.append(partial_path.exists())
         return fake_downloader_from(archive, [])(url, partial_path, **kwargs)
 
-    monkeypatch.setattr(_api, "download_file", download)
+    monkeypatch.setattr(_deliveries, "download_file", download)
 
     populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
 
@@ -1240,7 +1257,7 @@ def test_concurrent_downloads_install_one_cache_entry(
         time.sleep(0.05)
         return base_downloader(*args, **kwargs)
 
-    monkeypatch.setattr(_api, "download_file", slow_download)
+    monkeypatch.setattr(_deliveries, "download_file", slow_download)
     cache = tmp_path / "cache"
     with ThreadPoolExecutor(max_workers=2) as pool:
         paths = tuple(
@@ -1264,7 +1281,9 @@ def test_invalid_receipt_is_not_treated_as_verified(
     use_tiny_source(monkeypatch, "worldpop-global-1km")
     fixture = write_population(tmp_path / "fixture-2020.tif")
     calls: list[dict[str, object]] = []
-    monkeypatch.setattr(_api, "download_file", fake_downloader_from(fixture, calls))
+    monkeypatch.setattr(
+        _deliveries, "download_file", fake_downloader_from(fixture, calls)
+    )
     cache = tmp_path / "cache"
     result = populations.download("worldpop-global-1km:2020", cache_dir=cache)
     receipt = result.with_suffix(".tif.json")
@@ -1297,7 +1316,9 @@ def test_shared_cache_is_reused_across_working_directories(
     use_tiny_source(monkeypatch, "worldpop-global-1km")
     fixture = write_population(tmp_path / "fixture-2020.tif")
     calls: list[dict[str, object]] = []
-    monkeypatch.setattr(_api, "download_file", fake_downloader_from(fixture, calls))
+    monkeypatch.setattr(
+        _deliveries, "download_file", fake_downloader_from(fixture, calls)
+    )
     shared_root = tmp_path / "shared-cache"
     first_project = tmp_path / "first-project"
     second_project = tmp_path / "second-project"
@@ -1348,7 +1369,9 @@ def test_ghsl_archive_download_extracts_only_the_expected_member(
         output.writestr("unrelated.txt", "ignored")
         output.write(fixture, arcname=member)
     calls: list[dict[str, object]] = []
-    monkeypatch.setattr(_api, "download_file", fake_downloader_from(archive, calls))
+    monkeypatch.setattr(
+        _deliveries, "download_file", fake_downloader_from(archive, calls)
+    )
 
     result = populations.download(
         "ghsl-r2023a-mollweide-1km:2020",
@@ -1378,7 +1401,7 @@ def test_archive_download_hashes_the_extracted_member(
     archive_digest = sha256_file(archive)
     member_digest = sha256_file(fixture)
     hashed_paths: list[Path] = []
-    original_sha256_file = _api.sha256_file
+    original_sha256_file = _deliveries.sha256_file
 
     def hash_extracted_member(path: Path) -> str:
         hashed_paths.append(path)
@@ -1400,8 +1423,8 @@ def test_archive_download_hashes_the_extracted_member(
             sha256=archive_digest,
         )
 
-    monkeypatch.setattr(_api, "sha256_file", hash_extracted_member)
-    monkeypatch.setattr(_api, "download_file", download_archive)
+    monkeypatch.setattr(_deliveries, "sha256_file", hash_extracted_member)
+    monkeypatch.setattr(_deliveries, "download_file", download_archive)
 
     result = populations.download(
         "ghsl-r2023a-mollweide-1km:2020",
@@ -1426,7 +1449,7 @@ def test_bad_archive_member_and_invalid_direct_raster_are_cleaned_up(
     with ZipFile(bad_archive, "w") as output:
         output.writestr("density.tif", b"not the requested count raster")
     monkeypatch.setattr(
-        _api,
+        _deliveries,
         "download_file",
         fake_downloader_from(bad_archive, []),
     )
@@ -1441,7 +1464,7 @@ def test_bad_archive_member_and_invalid_direct_raster_are_cleaned_up(
     use_tiny_source(monkeypatch, "worldpop-global-1km")
     corrupt = tmp_path / "corrupt.tif"
     corrupt.write_text("not a GeoTIFF")
-    monkeypatch.setattr(_api, "download_file", fake_downloader_from(corrupt, []))
+    monkeypatch.setattr(_deliveries, "download_file", fake_downloader_from(corrupt, []))
     with pytest.raises(ValueError, match="not a GeoTIFF that can be read"):
         populations.download(
             "worldpop-global-1km:2020",
@@ -1484,7 +1507,7 @@ def test_earthdata_environment_token_is_forwarded(
             sha256=sha256_file(partial_path),
         )
 
-    monkeypatch.setattr(_api, "download_file", download_archive)
+    monkeypatch.setattr(_deliveries, "download_file", download_archive)
     monkeypatch.setenv("EARTHDATA_TOKEN", token)
 
     populations.download(
@@ -1510,7 +1533,7 @@ def test_earthdata_whitespace_tokens_fail_before_network(
     use_tiny_source(monkeypatch, "gpwv4-r11-count", delivery="zip")
     monkeypatch.setenv("EARTHDATA_TOKEN", environment_token)
     monkeypatch.setattr(
-        _api,
+        _deliveries,
         "download_file",
         lambda *args, **kwargs: pytest.fail("network called"),
     )
@@ -1642,8 +1665,8 @@ def test_archive_expansion_limit_is_enforced(
     archive = tmp_path / "ghsl.zip"
     with ZipFile(archive, "w") as output:
         output.writestr(member, b"larger than one byte")
-    monkeypatch.setattr(_api, "_MAX_EXTRACTED_BYTES", 1)
-    monkeypatch.setattr(_api, "download_file", fake_downloader_from(archive, []))
+    monkeypatch.setattr(_deliveries, "_MAX_EXTRACTED_BYTES", 1)
+    monkeypatch.setattr(_deliveries, "download_file", fake_downloader_from(archive, []))
 
     with pytest.raises(ValueError, match="extraction safety limit"):
         populations.download(

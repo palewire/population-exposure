@@ -33,9 +33,9 @@ def instant_download_retries(
     Tests marked ``live`` talk to real publishers, so they keep the real waits
     and respect a busy server's request to slow down.
     """
-    from population_exposure.populations import _api
+    from population_exposure.populations import _deliveries
 
     waits: list[float] = []
     if request.node.get_closest_marker("live") is None:
-        monkeypatch.setattr(_api, "_sleep", waits.append)
+        monkeypatch.setattr(_deliveries, "_sleep", waits.append)
     return waits

@@ -22,7 +22,7 @@
       "count": 1
     },
     {
-      "path": "src/population_exposure/populations/_api.py",
+      "path": "src/population_exposure/populations/_deliveries.py",
       "tool": "ruff",
       "rule": "S105",
       "reason": "",

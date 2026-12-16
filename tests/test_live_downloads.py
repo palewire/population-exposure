@@ -9,7 +9,7 @@ import pytest
 import rasterio
 
 from population_exposure import populations
-from population_exposure.populations import _api
+from population_exposure.populations import _deliveries
 from population_exposure.populations._cache import (
     _json_safe,
     cache_entry,
@@ -90,7 +90,7 @@ def test_official_provider_download_is_validated_receipted_and_reused_offline(
         _assert_gpw_parity(downloaded, selection, token, tmp_path)
 
     monkeypatch.setattr(
-        _api,
+        _deliveries,
         "download_file",
         lambda *args, **kwargs: pytest.fail(
             f"{source_id} ({selection}) cache reuse attempted a network download."
@@ -121,12 +121,16 @@ def _assert_gpw_parity(
         download_file(
             oracle.official_url,
             archive_path,
-            headers=_api._authentication_headers(SOURCES[GPW], earthdata_token),
+            headers=_deliveries.Delivery.authentication_headers(
+                SOURCES[GPW], earthdata_token
+            ),
             max_bytes=10_000_000,
             exact_bytes=None,
             publisher_checksum=None,
         )
-        _api._extract_member(archive_path, coarse_path, oracle.archive_member)
+        _deliveries.ArchiveDelivery.extract_member(
+            archive_path, coarse_path, oracle.archive_member
+        )
     except (OSError, ValueError) as error:
         _fail(GPW, selection, "official CIESIN coarse-oracle acquisition", error)
 

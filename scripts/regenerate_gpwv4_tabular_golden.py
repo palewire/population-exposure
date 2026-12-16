@@ -20,8 +20,8 @@ from platformdirs import user_cache_dir
 from rasterio.windows import Window
 from rasterio.windows import transform as window_transform
 
-from population_exposure.populations._api import _authentication_headers
 from population_exposure.populations._archives import extract_members
+from population_exposure.populations._deliveries import Delivery
 from population_exposure.populations._http import download_file, sha256_file
 from population_exposure.populations._sources import GPW
 
@@ -432,7 +432,7 @@ def build_fixture(output_directory: Path, cache_directory: Path) -> None:
     """
     if output_directory.exists():
         raise ValueError(f"Output directory already exists: {output_directory}.")
-    headers = _authentication_headers(GPW, None)
+    headers = Delivery.authentication_headers(GPW, None)
     if headers is None:
         raise ValueError("GPW regeneration requires Earthdata authorization headers.")
     cache_directory.mkdir(parents=True, exist_ok=True)

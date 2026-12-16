@@ -283,7 +283,7 @@ def test_fingerprint_is_saved_and_reused(
         calls.append(1)
         raise AssertionError("fingerprint worked out again")
 
-    monkeypatch.setattr("population_exposure.populations._api.sha256_file", fail)
+    monkeypatch.setattr("population_exposure.populations._deliveries.sha256_file", fail)
     second = assign_population(footprint(), path)
     assert not calls
     assert (

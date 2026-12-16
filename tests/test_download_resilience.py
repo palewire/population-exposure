@@ -20,6 +20,7 @@ from population_exposure import populations
 from population_exposure.populations import (
     _api,
     _checksums,
+    _deliveries,
     _http,
     _selection,
     _sources,
@@ -161,7 +162,7 @@ def test_download_refuses_a_file_that_differs_from_the_known_one(
 ) -> None:
     use_tiny_source(monkeypatch, known={2020: "0" * 64})
     fixture = write_population(tmp_path / "fixture.tif")
-    monkeypatch.setattr(_api, "download_file", downloads_from(fixture, []))
+    monkeypatch.setattr(_deliveries, "download_file", downloads_from(fixture, []))
 
     with pytest.raises(ValueError, match="not the one the package knows") as error:
         populations.download("worldpop-global-1km:2020", cache_dir=tmp_path / "cache")
@@ -177,7 +178,7 @@ def test_download_accepts_the_known_file(
 ) -> None:
     fixture = write_population(tmp_path / "fixture.tif")
     use_tiny_source(monkeypatch, known={2020: sha256_file(fixture)})
-    monkeypatch.setattr(_api, "download_file", downloads_from(fixture, []))
+    monkeypatch.setattr(_deliveries, "download_file", downloads_from(fixture, []))
 
     result = populations.download(
         "worldpop-global-1km:2020", cache_dir=tmp_path / "cache"
@@ -213,7 +214,7 @@ def test_saved_copy_with_another_fingerprint_is_not_used(
     """A copy saved before the fingerprint was known is caught on the next call."""
     first = write_population(tmp_path / "first.tif")
     use_tiny_source(monkeypatch)
-    monkeypatch.setattr(_api, "download_file", downloads_from(first, []))
+    monkeypatch.setattr(_deliveries, "download_file", downloads_from(first, []))
     populations.download("worldpop-global-1km:2020", cache_dir=tmp_path / "cache")
 
     publisher = tmp_path / "publisher" / "fixture.tif"
@@ -228,7 +229,7 @@ def test_saved_copy_with_another_fingerprint_is_not_used(
         )
     use_tiny_source(monkeypatch, known={2020: sha256_file(publisher)})
     calls: list[str] = []
-    monkeypatch.setattr(_api, "download_file", downloads_from(publisher, calls))
+    monkeypatch.setattr(_deliveries, "download_file", downloads_from(publisher, calls))
 
     for offline in (False, True):
         with pytest.raises(ValueError, match=r"saved copy .* was not used"):
@@ -262,7 +263,9 @@ def test_download_retries_after_failures_that_may_clear_up(
             "https://data.example.org/2020.tif", "the server answered HTTP 503"
         ),
     ]
-    monkeypatch.setattr(_api, "download_file", downloads_from(fixture, calls, failures))
+    monkeypatch.setattr(
+        _deliveries, "download_file", downloads_from(fixture, calls, failures)
+    )
 
     result = populations.download(
         "worldpop-global-1km:2020", cache_dir=tmp_path / "cache"
@@ -285,7 +288,9 @@ def test_download_gives_up_after_the_last_retry_with_next_steps(
         for _ in range(5)
     ]
     monkeypatch.setattr(
-        _api, "download_file", downloads_from(tmp_path / "unused", calls, failures)
+        _deliveries,
+        "download_file",
+        downloads_from(tmp_path / "unused", calls, failures),
     )
 
     with pytest.raises(ValueError, match="after 3 tries") as error:
@@ -321,7 +326,9 @@ def test_failures_that_trying_again_will_not_fix_are_not_retried(
         status=404,
     )
     monkeypatch.setattr(
-        _api, "download_file", downloads_from(tmp_path / "unused", calls, [missing])
+        _deliveries,
+        "download_file",
+        downloads_from(tmp_path / "unused", calls, [missing]),
     )
 
     with pytest.raises(ValueError, match="after 1 try") as error:
@@ -343,7 +350,9 @@ def test_retries_zero_tries_once(
         "https://data.example.org/2020.tif", "the connection was reset"
     )
     monkeypatch.setattr(
-        _api, "download_file", downloads_from(tmp_path / "unused", calls, [reset])
+        _deliveries,
+        "download_file",
+        downloads_from(tmp_path / "unused", calls, [reset]),
     )
 
     with pytest.raises(ValueError, match="after 1 try"):
@@ -363,7 +372,9 @@ def test_server_wait_requests_are_followed_or_reported(
     busy = DownloadError(
         "https://data.example.org/2020.tif", "busy", retry_after=7.0, status=429
     )
-    monkeypatch.setattr(_api, "download_file", downloads_from(fixture, [], [busy]))
+    monkeypatch.setattr(
+        _deliveries, "download_file", downloads_from(fixture, [], [busy])
+    )
     populations.download("worldpop-global-1km:2020", cache_dir=tmp_path / "a")
     assert instant_download_retries == [7.0]
 
@@ -371,7 +382,9 @@ def test_server_wait_requests_are_followed_or_reported(
         "https://data.example.org/2020.tif", "busy", retry_after=600.0, status=503
     )
     calls: list[str] = []
-    monkeypatch.setattr(_api, "download_file", downloads_from(fixture, calls, [closed]))
+    monkeypatch.setattr(
+        _deliveries, "download_file", downloads_from(fixture, calls, [closed])
+    )
     with pytest.raises(ValueError, match="asked to wait about 10 minutes"):
         populations.download("worldpop-global-1km:2020", cache_dir=tmp_path / "b")
     assert len(calls) == 1
@@ -390,7 +403,7 @@ def test_refused_earthdata_login_suggests_a_new_token(
         status=401,
     )
     monkeypatch.setattr(
-        _api, "download_file", downloads_from(tmp_path / "unused", [], [refused])
+        _deliveries, "download_file", downloads_from(tmp_path / "unused", [], [refused])
     )
 
     with pytest.raises(ValueError, match="Check your Earthdata token"):
@@ -575,7 +588,7 @@ def test_a_connection_closed_before_the_status_line_is_retried(
 def test_landscan_failures_say_a_new_run_starts_over() -> None:
     error = DownloadError("https://bucket.example/f.zip", "the connection was reset")
 
-    message = _api._download_failure_message(
+    message = _deliveries.RetryPolicy().explain(
         populations.info("landscan-global:2024"), error, 4
     )
 
