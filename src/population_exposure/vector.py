@@ -13,7 +13,6 @@ import numpy as np
 import shapely
 from exactextract import exact_extract
 from pyogrio.errors import DataSourceError
-from pyproj import CRS
 
 from population_exposure._crs import (
     as_crs,
@@ -24,7 +23,8 @@ from population_exposure._crs import (
     transform_geometries,
 )
 from population_exposure._errors import MissingPopulationDataError, PartialCoverageError
-from population_exposure._geodesic import GeodesicMeasurer
+from population_exposure._geodesic import SurfaceCoverage
+from population_exposure._polygons import PolygonParts
 from population_exposure.raster import (
     covered_by_raster,
     data_is_complete,
@@ -61,8 +61,6 @@ _DATA_COLUMNS = (DATA_FRACTION_COLUMN, DATA_COMPLETE_COLUMN)
 _JUST_BELOW_ONE = float(np.nextafter(1.0, 0.0))
 
 _REPORTED_ROWS = 5
-_SURFACE_AREA_CRS = CRS.from_epsg(4326)
-_SURFACE_AREA_TOLERANCE = 1e-7
 
 
 def assign_vector_population(
@@ -159,7 +157,7 @@ def assign_vector_population(
         # first, and the parts are merged afterwards. Merging first could let
         # a wide wrapped polygon swallow a polygon that sits inside it.
         merge_early = antimeridian != "split"
-        checked, dropped_rows = _with_polygon_parts_only(source, merge=merge_early)
+        checked, dropped_rows = PolygonParts.only_polygons(source, merge=merge_early)
         if not merge_early:
             merge_rows = [
                 position
@@ -247,7 +245,7 @@ def assign_vector_population(
             outside=outside,
         )
         surface_coverage = (
-            _surface_coverage_fractions(
+            SurfaceCoverage.fractions(
                 geometries,
                 population_reader,
                 population_reader.crs,
@@ -312,153 +310,6 @@ def _load_vector(footprint: gpd.GeoDataFrame | Path) -> gpd.GeoDataFrame:
         raise ValueError(
             f"The footprint vector could not be read: {footprint}."
         ) from error
-
-
-def _with_polygon_parts_only(
-    footprint: gpd.GeoDataFrame,
-    *,
-    merge: bool = True,
-) -> tuple[gpd.GeoDataFrame, list[object]]:
-    """Replace each GeometryCollection with only its polygon parts.
-
-    Nested collections are flattened. Lines, points and empty parts are
-    dropped, never widened into polygons. Other shapes, and rows with no
-    geometry, are left as they are for the usual checks.
-
-    Args:
-        footprint: The loaded footprint features. This table is not changed.
-        merge: True to merge the polygon parts of each collection into one
-            clean shape. False to only group them, so they can be split at the
-            antimeridian one by one and merged afterwards.
-
-    Returns:
-        tuple[geopandas.GeoDataFrame, list[object]]: A copy of the table with
-        collections replaced by a Polygon or MultiPolygon, and the index
-        labels of the rows that lost parts.
-
-    Raises:
-        ValueError: If a collection has no polygon parts at all.
-
-    Examples:
-        >>> import geopandas as gpd
-        >>> from shapely.geometry import GeometryCollection, LineString, box
-        >>> footprint = gpd.GeoDataFrame(
-        ...     geometry=[
-        ...         GeometryCollection([box(0, 0, 1, 1), LineString([(0, 0), (1, 1)])])
-        ...     ],
-        ...     crs="EPSG:3857",
-        ... )
-        >>> cleaned, dropped = _with_polygon_parts_only(footprint)
-        >>> cleaned.geometry.iloc[0].geom_type, dropped
-        ('Polygon', [0])
-    """
-    geometries = list(footprint.geometry.to_numpy())
-    dropped: list[object] = []
-    for position, geometry in enumerate(geometries):
-        if not isinstance(geometry, shapely.GeometryCollection):
-            continue
-        polygons, other_parts = _flat_polygons(geometry)
-        label = footprint.index[position]
-        if not polygons:
-            raise ValueError(
-                f"The footprint vector has a GeometryCollection at row {label!r} "
-                "with no polygon parts, so there is nothing to count."
-            )
-        if other_parts:
-            dropped.append(label)
-        if merge:
-            geometries[position] = _combine_polygons(polygons)
-        elif len(polygons) == 1:
-            geometries[position] = polygons[0]
-        else:
-            geometries[position] = shapely.MultiPolygon(polygons)
-    cleaned = cast("gpd.GeoDataFrame", footprint.copy())
-    cleaned[footprint.geometry.name] = gpd.GeoSeries(
-        geometries, index=footprint.index, crs=footprint.crs
-    )
-    return cleaned, dropped
-
-
-def _merge_split_parts(parts: list[BaseGeometry]) -> BaseGeometry:
-    """Merge shapes that were split one by one back into a single shape.
-
-    Args:
-        parts: Polygons or MultiPolygons, already split at the antimeridian.
-
-    Returns:
-        BaseGeometry: One Polygon or MultiPolygon.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> _merge_split_parts([box(0, 0, 1, 1), box(1, 0, 2, 1)]).geom_type
-        'Polygon'
-    """
-    polygons: list[shapely.Polygon] = []
-    for part in parts:
-        polygons.extend(
-            part.geoms if isinstance(part, shapely.MultiPolygon) else [part]
-        )
-    return _combine_polygons(polygons)
-
-
-def _combine_polygons(polygons: list[shapely.Polygon]) -> BaseGeometry:
-    """Join polygon parts into one Polygon or MultiPolygon.
-
-    Valid parts are merged, so parts that share an edge or overlap become one
-    clean shape and no area is counted twice. If any part is itself invalid,
-    the parts are only grouped, so the usual invalid-geometry check still
-    refuses the row.
-
-    Args:
-        polygons: The non-empty polygon parts. At least one is required.
-
-    Returns:
-        BaseGeometry: A Polygon for one part, otherwise a Polygon or
-        MultiPolygon.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> _combine_polygons([box(0, 0, 1, 1), box(1, 0, 2, 1)]).geom_type
-        'Polygon'
-        >>> _combine_polygons([box(0, 0, 1, 1), box(5, 5, 6, 6)]).geom_type
-        'MultiPolygon'
-    """
-    if len(polygons) == 1:
-        return polygons[0]
-    if all(polygon.is_valid for polygon in polygons):
-        return cast("BaseGeometry", shapely.union_all(polygons))
-    return shapely.MultiPolygon(polygons)
-
-
-def _flat_polygons(geometry: BaseGeometry) -> tuple[list[shapely.Polygon], int]:
-    """Return every non-empty polygon inside a shape, looking through nesting.
-
-    Args:
-        geometry: Any shape.
-
-    Returns:
-        tuple[list[shapely.Polygon], int]: The polygons found, and how many
-        non-empty lines or points were left out.
-
-    Examples:
-        >>> from shapely.geometry import GeometryCollection, Point, box
-        >>> polygons, left_out = _flat_polygons(
-        ...     GeometryCollection([box(0, 0, 1, 1), Point(0, 0)])
-        ... )
-        >>> len(polygons), left_out
-        (1, 1)
-    """
-    if isinstance(geometry, shapely.Polygon):
-        return ([] if geometry.is_empty else [geometry]), 0
-    if hasattr(geometry, "geoms"):
-        polygons: list[shapely.Polygon] = []
-        left_out = 0
-        for item in geometry.geoms:
-            found, skipped = _flat_polygons(item)
-            polygons.extend(found)
-            left_out += skipped
-        return polygons, left_out
-    return [], 0 if geometry.is_empty else 1
 
 
 def _validate_vector(
@@ -615,7 +466,7 @@ def _geometries_on_population_grid(
             for owner, piece in zip(owners, split, strict=True):
                 grouped[owner].append(piece)
             geometries = [
-                _merge_split_parts(pieces) if position in merging else pieces[0]
+                PolygonParts.merge_split(pieces) if position in merging else pieces[0]
                 for position, pieces in enumerate(grouped)
             ]
     if not reprojecting:
@@ -670,118 +521,6 @@ def _coverage_fractions(
     # share of 1 always means complete.
     covered = covered_by_raster(values, population)
     return np.where(covered, 1.0, np.minimum(fractions, _JUST_BELOW_ONE))
-
-
-def _surface_coverage_fractions(
-    geometries: list[BaseGeometry],
-    population: DatasetReader,
-    population_crs: object,
-    *,
-    covered: np.ndarray,
-    outside: np.ndarray,
-) -> np.ndarray:
-    """Return the approximate share of each feature's real surface area that is covered.
-
-    The strict coverage rule works on the flat map of the population grid. This
-    separate calculation reports the share of real surface area on the Earth,
-    which does not depend on the map system. It does not change the strict rule.
-    A feature that the rule counts as fully covered is reported as exactly 1, so
-    the share and the "complete" flag agree.
-
-    Helper functions measure the area, so this function can raise
-    ``RuntimeError`` if the part of a feature that overlaps the population
-    raster has no polygon area. It can also raise ``ValueError`` if a polygon
-    covers half or more of the Earth, which the area measuring routine cannot
-    measure without ambiguity. It raises ``ValueError`` as well if the measured
-    area is zero, negative or not a real number, if the polygon is empty, if an
-    outline has coordinates that are not real numbers, or if more than 100,000
-    extra points are needed to cut long edges into short pieces.
-
-    Args:
-        geometries: Footprint shapes in the coordinate system of the
-            population raster.
-        population: The open population raster.
-        population_crs: The coordinate system of the population raster.
-        covered: True for each feature that the strict rule counts as fully
-            inside the population raster.
-        outside: True for each feature entirely outside the population
-            raster. These get a share of exactly 0.
-
-    Returns:
-        numpy.ndarray: One share between 0 and 1 for each feature, measured on
-        the WGS84 ellipsoid (a standard model of the shape of the Earth). It is
-        exactly 1 for a covered feature and less than 1 for any other.
-
-    Examples:
-        >>> import numpy as np
-        >>> import rasterio
-        >>> from shapely.geometry import box
-        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-        ...     _surface_coverage_fractions(
-        ...         [box(0, 0, 1, 1)],
-        ...         raster,
-        ...         raster.crs,
-        ...         covered=np.array([True]),
-        ...         outside=np.array([False]),
-        ...     )
-        array([1.])
-    """
-    measurer = GeodesicMeasurer()
-    footprint = raster_footprint(population)
-    measured = np.flatnonzero(~outside)
-    reached = [geometries[position] for position in measured]
-    covered_geometries = [
-        GeodesicMeasurer.polygonal_geometry(geometry.intersection(footprint))
-        for geometry in reached
-    ]
-    geographic_geometries = _geographic_geometries(reached, population_crs)
-    geographic_covered = _geographic_geometries(covered_geometries, population_crs)
-    full_areas = np.asarray(
-        [measurer.area(geometry) for geometry in geographic_geometries],
-        dtype=float,
-    )
-    covered_areas = np.asarray(
-        [measurer.area(geometry) for geometry in geographic_covered],
-        dtype=float,
-    )
-    fractions = np.zeros(len(geometries), dtype=float)
-    fractions[measured] = np.clip(covered_areas / full_areas, 0.0, 1.0)
-    # The measurement on the Earth's surface is approximate, so a feature that is
-    # barely incomplete can measure as fully covered. Keep it just below 1, so a
-    # share of exactly 1 always means the strict rule counted the feature as
-    # covered.
-    return np.where(covered, 1.0, np.minimum(fractions, _JUST_BELOW_ONE))
-
-
-def _geographic_geometries(
-    geometries: list[BaseGeometry],
-    source_crs: object,
-) -> list[BaseGeometry]:
-    """Return polygon shapes in WGS84 longitude and latitude.
-
-    WGS84 is the standard longitude and latitude system used by GPS.
-
-    Args:
-        geometries: Polygon or multipolygon shapes in ``source_crs``.
-        source_crs: The coordinate system of the shapes.
-
-    Returns:
-        list[shapely.geometry.base.BaseGeometry]: The input shapes in WGS84
-        longitude and latitude.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> _geographic_geometries([box(0, 0, 1, 1)], "EPSG:4326")[0].geom_type
-        'Polygon'
-    """
-    if as_crs(source_crs, parameter="population") == _SURFACE_AREA_CRS:
-        return geometries
-    return transform_geometries(
-        geometries,
-        source_crs=source_crs,
-        target_crs=_SURFACE_AREA_CRS,
-        tolerance=_SURFACE_AREA_TOLERANCE,
-    )
 
 
 def _require_coverage(

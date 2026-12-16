@@ -354,7 +354,7 @@ class TestVectorSupport:
         """Geodesic measurement is approximate, so it must not reach 1.0 alone."""
         import rasterio
 
-        from population_exposure.vector import _surface_coverage_fractions
+        from population_exposure._geodesic import SurfaceCoverage
 
         population = write_population(tmp_path / "population.tif", np.ones((2, 2)))
         inside = box(0.25, 0.25, 1.75, 1.75)
@@ -362,7 +362,7 @@ class TestVectorSupport:
         with rasterio.open(population) as reader:
             # The feature really is inside, so the geodesic share measures 1.0.
             # The strict rule is what decides, and it says incomplete here.
-            shares = _surface_coverage_fractions(
+            shares = SurfaceCoverage.fractions(
                 [inside],
                 reader,
                 reader.crs,
