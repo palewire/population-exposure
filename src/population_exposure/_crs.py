@@ -10,6 +10,7 @@ it.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, cast
 
 import numpy as np
@@ -219,17 +220,12 @@ def transform_geometries(
         raise ValueError("tolerance must be a real number greater than zero.")
     source = as_crs(source_crs, parameter="source")
     target = as_crs(target_crs, parameter="target")
-    transformer = Transformer.from_crs(source, target, always_xy=True)
-    half_turn = _longitude_half_turn(target, parameter="target")
-    return [
-        _transform_geometry(
-            geometry,
-            transformer=transformer,
-            tolerance=tolerance,
-            half_turn=half_turn,
-        )
-        for geometry in geometries
-    ]
+    converter = GeometryTransformer(
+        Transformer.from_crs(source, target, always_xy=True),
+        tolerance,
+        LongitudeCircle.from_crs(target, parameter="target"),
+    )
+    return [converter.transform(geometry) for geometry in geometries]
 
 
 def reject_wrapped_geometries(
@@ -257,24 +253,17 @@ def reject_wrapped_geometries(
         ... )
     """
     crs = as_crs(footprint_crs, parameter="footprint")
-    half_turn = _longitude_half_turn(crs, parameter="footprint")
-    if half_turn is None:
+    circle = LongitudeCircle.from_crs(crs, parameter="footprint")
+    if circle is None:
         return
     for geometry in geometries:
         polygons = (
             geometry.geoms if isinstance(geometry, shapely.MultiPolygon) else [geometry]
         )
         for polygon in polygons:
-            _reject_wrapped(
-                np.asarray(polygon.exterior.coords, dtype=float),
-                half_turn=half_turn,
-                error_type=ValueError,
-            )
-            for interior in polygon.interiors:
-                _reject_wrapped(
-                    np.asarray(interior.coords, dtype=float),
-                    half_turn=half_turn,
-                    error_type=ValueError,
+            for ring in (polygon.exterior, *polygon.interiors):
+                circle.reject_ring(
+                    np.asarray(ring.coords, dtype=float), error_type=ValueError
                 )
 
 
@@ -315,349 +304,405 @@ def split_wrapped_geometries(
         'MultiPolygon'
     """
     crs = as_crs(footprint_crs, parameter="footprint")
-    half_turn = _longitude_half_turn(crs, parameter="footprint")
-    if half_turn is None:
+    circle = LongitudeCircle.from_crs(crs, parameter="footprint")
+    if circle is None:
         raise ValueError(
             'antimeridian="split" requires vector footprints in a geographic CRS (longitude and latitude).'
         )
-    period = 2.0 * half_turn
-    domain_center = _longitude_domain_center(
-        target_longitude_bounds,
-        half_turn=half_turn,
+    splitter = AntimeridianSplitter(
+        circle, circle.domain_center(target_longitude_bounds)
     )
-    normalized = [
-        _split_wrapped_geometry(
-            geometry,
-            half_turn=half_turn,
-            period=period,
-            domain_center=domain_center,
-        )
-        for geometry in geometries
-    ]
+    normalized = [splitter.split(geometry) for geometry in geometries]
     reject_wrapped_geometries(normalized, footprint_crs=crs)
     return normalized
 
 
-def _longitude_domain_center(
-    bounds: tuple[float, float] | None,
-    *,
-    half_turn: float,
-) -> float:
-    """Return the center of the range of longitude used for the calculation.
+@dataclass(frozen=True, slots=True)
+class LongitudeCircle:
+    """The size of one full turn of longitude in a coordinate system.
 
-    Args:
-        bounds: Longitude edges of the population raster, or None.
-        half_turn: Half a full circle, in the units of the source coordinates.
+    Degrees give a half turn of 180. Other units, such as gradians, give other
+    numbers. This knows how to spot edges that jump across the antimeridian.
 
-    Returns:
-        float: Center of a range of longitude one full circle wide.
-
-    Raises:
-        ValueError: If the edges are not real numbers in increasing order.
+    Attributes:
+        half_turn: Half a full circle, in longitude units.
 
     Examples:
-        >>> _longitude_domain_center((-180.0, 180.0), half_turn=180.0)
+        >>> LongitudeCircle(180.0).period
+        360.0
+    """
+
+    half_turn: float
+
+    @property
+    def period(self) -> float:
+        """Return one full circle, in longitude units.
+
+        Returns:
+            Twice the half turn.
+
+        Examples:
+            >>> LongitudeCircle(180.0).period
+            360.0
+        """
+        return 2.0 * self.half_turn
+
+    @classmethod
+    def from_crs(cls, crs: CRS, *, parameter: str) -> LongitudeCircle | None:
+        """Read the longitude unit of a coordinate system.
+
+        Args:
+            crs: The coordinate system.
+            parameter: Name of the input, used in error messages.
+
+        Returns:
+            The circle, or None if the coordinate system is not in longitude
+            and latitude.
+
+        Raises:
+            ValueError: If a longitude and latitude coordinate system does not
+                have exactly one usable longitude axis and angle unit.
+
+        Examples:
+            >>> LongitudeCircle.from_crs(CRS.from_epsg(4326), parameter="footprint")
+            LongitudeCircle(half_turn=180.0)
+            >>> circle = LongitudeCircle.from_crs(
+            ...     CRS.from_epsg(4807), parameter="footprint"
+            ... )
+            >>> round(circle.half_turn, 6)
+            200.0
+        """
+        if not crs.is_geographic:
+            return None
+        longitude_axes = [
+            axis
+            for axis in crs.axis_info
+            if isinstance(axis.direction, str)
+            and axis.direction.lower() in {"east", "west"}
+        ]
+        if len(longitude_axes) != 1:
+            raise ValueError(
+                f"The {parameter} geographic CRS must have exactly one east-west "
+                "longitude axis, so that antimeridian crossings can be checked."
+            )
+        radians_per_unit = longitude_axes[0].unit_conversion_factor
+        if (
+            radians_per_unit is None
+            or not math.isfinite(radians_per_unit)
+            or radians_per_unit <= 0
+        ):
+            raise ValueError(
+                f"The {parameter} geographic CRS longitude axis must give a unit "
+                "conversion that is a real number above zero, so that antimeridian "
+                "crossings can be checked."
+            )
+        half_turn = math.pi / radians_per_unit
+        if not math.isfinite(half_turn) or half_turn <= 0:  # pragma: no cover
+            raise ValueError(
+                f"The {parameter} geographic CRS longitude unit does not give a "
+                "usable value for half a full circle."
+            )
+        return cls(half_turn)
+
+    def ring_wraps(self, points: np.ndarray) -> bool:
+        """Say whether two neighboring points are more than half a circle apart.
+
+        Args:
+            points: An ``(n, 2)`` array of outline coordinates.
+
+        Returns:
+            True if the outline jumps across the antimeridian.
+
+        Examples:
+            >>> LongitudeCircle(180.0).ring_wraps(np.array([[170.0, 0], [-170.0, 0]]))
+            True
+        """
+        if len(points) < 2:
+            return False
+        steps = np.abs(np.diff(points[:, 0]))
+        return bool((steps > math.nextafter(self.half_turn, math.inf)).any())
+
+    def geometry_wraps(self, geometry: BaseGeometry) -> bool:
+        """Say whether any polygon outline in a shape jumps across the antimeridian.
+
+        Args:
+            geometry: A polygon or multipolygon shape.
+
+        Returns:
+            True when any two neighboring points cross the antimeridian.
+
+        Examples:
+            >>> from shapely.geometry import box
+            >>> LongitudeCircle(180.0).geometry_wraps(box(0, 0, 1, 1))
+            False
+        """
+        polygons = (
+            geometry.geoms if isinstance(geometry, shapely.MultiPolygon) else [geometry]
+        )
+        return any(
+            self.ring_wraps(np.asarray(ring.coords, dtype=float))
+            for polygon in polygons
+            for ring in (polygon.exterior, *polygon.interiors)
+        )
+
+    def reject_ring(
+        self,
+        points: np.ndarray,
+        *,
+        error_type: type[ValueError],
+    ) -> None:
+        """Reject a boundary that jumps across the antimeridian.
+
+        Args:
+            points: An ``(n, 2)`` array of outline coordinates.
+            error_type: The ``ValueError`` type to raise for a boundary that
+                wraps.
+
+        Note:
+            If two neighboring points are more than half a full circle apart,
+            the boundary wraps the long way around the world instead of
+            crossing the antimeridian. An error of type ``error_type`` is
+            raised.
+
+        Examples:
+            >>> LongitudeCircle(180.0).reject_ring(
+            ...     np.array([[0.0, 0.0], [1.0, 1.0]]), error_type=ValueError
+            ... )
+        """
+        if self.ring_wraps(points):
+            raise error_type(
+                "The footprint geometry has an edge that crosses the antimeridian "
+                "without being split, so it would wrap the long way around the "
+                "world. Split the geometry at the antimeridian before assigning "
+                'population, or pass antimeridian="split" to take the shorter '
+                "way for the calculation only."
+            )
+
+    def domain_center(self, bounds: tuple[float, float] | None) -> float:
+        """Return the center of the range of longitude used for the calculation.
+
+        Args:
+            bounds: Longitude edges of the population raster, or None.
+
+        Returns:
+            Center of a range of longitude one full circle wide.
+
+        Raises:
+            ValueError: If the edges are not real numbers in increasing order,
+                or are wider than one full circle.
+
+        Examples:
+            >>> LongitudeCircle(180.0).domain_center((-180.0, 180.0))
+            0.0
+        """
+        if bounds is None:
+            return 0.0
+        left, right = bounds
+        if not math.isfinite(left) or not math.isfinite(right) or right <= left:
+            raise ValueError(
+                "The population raster longitude edges must be real numbers."
+            )
+        if right - left > self.period * (1.0 + 1e-12):
+            raise ValueError(
+                "The population raster cannot be wider than one full circle of "
+                "longitude."
+            )
+        return 0.5 * (left + right)
+
+
+@dataclass(frozen=True, slots=True)
+class AntimeridianSplitter:
+    """Cut polygons that cross the antimeridian into pieces inside one range of longitude.
+
+    Attributes:
+        circle: The longitude unit of the shapes.
+        domain_center: Center of the target range of longitude.
+
+    Examples:
+        >>> AntimeridianSplitter(LongitudeCircle(180.0), 0.0).domain_center
         0.0
     """
-    if bounds is None:
-        return 0.0
-    left, right = bounds
-    if not math.isfinite(left) or not math.isfinite(right) or right <= left:
-        raise ValueError("The population raster longitude edges must be real numbers.")
-    if right - left > 2.0 * half_turn * (1.0 + 1e-12):
-        raise ValueError(
-            "The population raster cannot be wider than one full circle of longitude."
+
+    circle: LongitudeCircle
+    domain_center: float
+
+    def split(self, geometry: BaseGeometry) -> BaseGeometry:
+        """Split one polygon or multipolygon that crosses the antimeridian.
+
+        Args:
+            geometry: A polygon shape in longitude and latitude.
+
+        Returns:
+            The polygon shape to use for the calculation. A shape with no edge
+            across the antimeridian is returned unchanged.
+
+        Raises:
+            ValueError: If splitting produces an invalid shape or changes the
+                area.
+
+        Examples:
+            >>> from shapely.geometry import box
+            >>> AntimeridianSplitter(LongitudeCircle(180.0), 0.0).split(
+            ...     box(0, 0, 1, 1)
+            ... ).equals(box(0, 0, 1, 1))
+            True
+        """
+        if not self.circle.geometry_wraps(geometry):
+            return geometry
+        polygons = (
+            list(geometry.geoms)
+            if isinstance(geometry, shapely.MultiPolygon)
+            else [geometry]
         )
-    return 0.5 * (left + right)
-
-
-def _split_wrapped_geometry(
-    geometry: BaseGeometry,
-    *,
-    half_turn: float,
-    period: float,
-    domain_center: float,
-) -> BaseGeometry:
-    """Split one polygon or multipolygon that crosses the antimeridian.
-
-    Args:
-        geometry: A polygon shape in longitude and latitude.
-        half_turn: Half a full circle, in longitude units.
-        period: One full circle, in longitude units.
-        domain_center: Center of the target range of longitude.
-
-    Returns:
-        shapely.geometry.base.BaseGeometry: The polygon shape to use for the calculation.
-
-    Raises:
-        ValueError: If splitting produces an invalid shape or changes the area.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> _split_wrapped_geometry(
-        ...     box(0, 0, 1, 1),
-        ...     half_turn=180,
-        ...     period=360,
-        ...     domain_center=0,
-        ... ).equals(box(0, 0, 1, 1))
-        True
-    """
-    if not _geometry_has_wrapped_edge(geometry, half_turn=half_turn):
-        return geometry
-    polygons = (
-        list(geometry.geoms)
-        if isinstance(geometry, shapely.MultiPolygon)
-        else [geometry]
-    )
-    if any(polygon.is_empty for polygon in polygons):
-        raise ValueError("The footprint vector contains empty polygon parts.")
-    unwrapped = [
-        _unwrap_polygon(polygon, period=period)
-        for polygon in polygons
-        if isinstance(polygon, shapely.Polygon)
-    ]
-    if len(unwrapped) != len(polygons):  # pragma: no cover
-        raise ValueError(
-            "Splitting at the antimeridian only works with polygon shapes."
-        )
-    source_area = math.fsum(polygon.area for polygon in unwrapped)
-    parts = [
-        part
-        for polygon in unwrapped
-        for part in _pieces_in_longitude_domain(
-            polygon,
-            period=period,
-            domain_center=domain_center,
-        )
-    ]
-    result = cast("BaseGeometry", shapely.union_all(parts))
-    if (
-        result.is_empty
-        or result.geom_type not in {"Polygon", "MultiPolygon"}
-        or not result.is_valid
-        or not math.isclose(result.area, source_area, rel_tol=1e-10, abs_tol=1e-12)
-    ):
-        raise ValueError(
-            "Splitting at the antimeridian could not keep a valid polygon with the "
-            "same area. Split or repair the geometry before assigning population."
-        )
-    return result
-
-
-def _geometry_has_wrapped_edge(
-    geometry: BaseGeometry,
-    *,
-    half_turn: float,
-) -> bool:
-    """Return whether any polygon outline jumps more than half a full circle.
-
-    Args:
-        geometry: A polygon or multipolygon shape.
-        half_turn: Half a full circle, in longitude units.
-
-    Returns:
-        bool: True when any two neighboring points cross the antimeridian.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> _geometry_has_wrapped_edge(box(0, 0, 1, 1), half_turn=180)
-        False
-    """
-    polygons = (
-        geometry.geoms if isinstance(geometry, shapely.MultiPolygon) else [geometry]
-    )
-    limit = math.nextafter(half_turn, math.inf)
-    for polygon in polygons:
-        rings = [polygon.exterior, *polygon.interiors]
-        if any(
-            (np.abs(np.diff(np.asarray(ring.coords, dtype=float)[:, 0])) > limit).any()
-            for ring in rings
-        ):
-            return True
-    return False
-
-
-def _unwrap_polygon(
-    polygon: shapely.Polygon,
-    *,
-    period: float,
-) -> shapely.Polygon:
-    """Return a polygon whose edges take the shorter way around the globe.
-
-    Args:
-        polygon: A polygon with one or more outlines that cross the antimeridian.
-        period: One full circle, in longitude units.
-
-    Returns:
-        shapely.Polygon: The fixed polygon, with its holes moved to match.
-
-    Raises:
-        ValueError: If the fixed outlines no longer make a valid polygon.
-
-    Examples:
-        >>> from shapely.geometry import Polygon
-        >>> polygon = Polygon([(170, 0), (-170, 0), (-170, 1), (170, 0)])
-        >>> _unwrap_polygon(polygon, period=360).bounds
-        (170.0, 0.0, 190.0, 1.0)
-    """
-    shell = _unwrap_ring(
-        np.asarray(polygon.exterior.coords, dtype=float), period=period
-    )
-    shell_center = 0.5 * (float(shell[:, 0].min()) + float(shell[:, 0].max()))
-    holes = []
-    for interior in polygon.interiors:
-        hole = _unwrap_ring(np.asarray(interior.coords, dtype=float), period=period)
-        hole_center = 0.5 * (float(hole[:, 0].min()) + float(hole[:, 0].max()))
-        hole[:, 0] += round((shell_center - hole_center) / period) * period
-        holes.append(hole)
-    result = shapely.Polygon(shell, holes)
-    if not result.is_valid:
-        raise ValueError(
-            "Splitting at the antimeridian could not keep the polygon outlines "
-            "valid. Split or repair the geometry before assigning population."
-        )
-    return result
-
-
-def _unwrap_ring(points: np.ndarray, *, period: float) -> np.ndarray:
-    """Return an outline where each point is moved to sit near the one before it.
-
-    Args:
-        points: Coordinates of a closed outline.
-        period: One full circle, in longitude units.
-
-    Returns:
-        numpy.ndarray: A copy of the coordinates with the longitudes fixed.
-
-    Examples:
-        >>> ring = np.array([[170.0, 0.0], [-170.0, 0.0], [170.0, 0.0]])
-        >>> _unwrap_ring(ring, period=360)[:, 0]
-        array([170., 190., 170.])
-    """
-    result = points.copy()
-    for index in range(1, len(result)):
-        previous = result[index - 1, 0]
-        result[index, 0] += round((previous - result[index, 0]) / period) * period
-    return result
-
-
-def _pieces_in_longitude_domain(
-    polygon: shapely.Polygon,
-    *,
-    period: float,
-    domain_center: float,
-) -> list[shapely.Polygon]:
-    """Cut a polygon into pieces and shift each piece into one range of longitude.
-
-    Args:
-        polygon: A polygon that has already had its edges fixed.
-        period: One full circle, in longitude units.
-        domain_center: Center of the target range of longitude.
-
-    Returns:
-        list[shapely.Polygon]: Polygon pieces shifted into the target range of longitude.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> len(
-        ...     _pieces_in_longitude_domain(
-        ...         box(170, 0, 190, 1), period=360, domain_center=0
-        ...     )
-        ... )
-        2
-    """
-    domain_left = domain_center - 0.5 * period
-    min_x, min_y, max_x, max_y = polygon.bounds
-    first = math.floor((min_x - domain_left) / period)
-    last = math.floor((max_x - domain_left) / period)
-    padding = max(1.0, max_y - min_y) * 1e-9
-    parts: list[shapely.Polygon] = []
-    for offset in range(first, last + 1):
-        left = domain_left + offset * period
-        strip = shapely.box(left, min_y - padding, left + period, max_y + padding)
-        clipped = shapely.intersection(polygon, strip)
-        shifted = translate(clipped, xoff=-offset * period)
-        parts.extend(_polygonal_parts(shifted))
-    return parts
-
-
-def _polygonal_parts(geometry: BaseGeometry) -> list[shapely.Polygon]:
-    """Return every part of a shape that is a polygon with an area above zero.
-
-    Args:
-        geometry: A shape produced by cutting a polygon.
-
-    Returns:
-        list[shapely.Polygon]: The polygon parts. Lines and points are left out.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> len(_polygonal_parts(box(0, 0, 1, 1)))
-        1
-    """
-    if isinstance(geometry, shapely.Polygon):
-        return [geometry] if geometry.area > 0 else []
-    if isinstance(geometry, shapely.MultiPolygon):
-        return [part for part in geometry.geoms if part.area > 0]
-    if isinstance(geometry, shapely.GeometryCollection):
-        return [
-            part for component in geometry.geoms for part in _polygonal_parts(component)
+        if any(polygon.is_empty for polygon in polygons):
+            raise ValueError("The footprint vector contains empty polygon parts.")
+        unwrapped = [
+            self._unwrap_polygon(polygon)
+            for polygon in polygons
+            if isinstance(polygon, shapely.Polygon)
         ]
-    return []
+        if len(unwrapped) != len(polygons):  # pragma: no cover
+            raise ValueError(
+                "Splitting at the antimeridian only works with polygon shapes."
+            )
+        source_area = math.fsum(polygon.area for polygon in unwrapped)
+        parts = [
+            part for polygon in unwrapped for part in self._pieces_in_domain(polygon)
+        ]
+        result = cast("BaseGeometry", shapely.union_all(parts))
+        if (
+            result.is_empty
+            or result.geom_type not in {"Polygon", "MultiPolygon"}
+            or not result.is_valid
+            or not math.isclose(result.area, source_area, rel_tol=1e-10, abs_tol=1e-12)
+        ):
+            raise ValueError(
+                "Splitting at the antimeridian could not keep a valid polygon with "
+                "the same area. Split or repair the geometry before assigning "
+                "population."
+            )
+        return result
 
+    def _unwrap_polygon(self, polygon: shapely.Polygon) -> shapely.Polygon:
+        """Return a polygon whose edges take the shorter way around the globe.
 
-def _longitude_half_turn(crs: CRS, *, parameter: str) -> float | None:
-    """Return half a full circle in the longitude unit of a coordinate system.
+        Args:
+            polygon: A polygon with one or more outlines that cross the
+                antimeridian.
 
-    Args:
-        crs: The coordinate system.
-        parameter: Name of the input, used in error messages.
+        Returns:
+            The fixed polygon, with its holes moved to match.
 
-    Returns:
-        float | None: Half a full circle in longitude units (180 for degrees), or None if
-            the coordinate system is not in longitude and latitude.
+        Raises:
+            ValueError: If the fixed outlines no longer make a valid polygon.
 
-    Raises:
-        ValueError: If a longitude and latitude coordinate system does not have exactly
-            one usable longitude axis and angle unit.
+        Examples:
+            >>> from shapely.geometry import Polygon
+            >>> polygon = Polygon([(170, 0), (-170, 0), (-170, 1), (170, 0)])
+            >>> AntimeridianSplitter(LongitudeCircle(180.0), 0.0)._unwrap_polygon(
+            ...     polygon
+            ... ).bounds
+            (170.0, 0.0, 190.0, 1.0)
+        """
+        period = self.circle.period
+        shell = self._unwrap_ring(np.asarray(polygon.exterior.coords, dtype=float))
+        shell_center = 0.5 * (float(shell[:, 0].min()) + float(shell[:, 0].max()))
+        holes = []
+        for interior in polygon.interiors:
+            hole = self._unwrap_ring(np.asarray(interior.coords, dtype=float))
+            hole_center = 0.5 * (float(hole[:, 0].min()) + float(hole[:, 0].max()))
+            hole[:, 0] += round((shell_center - hole_center) / period) * period
+            holes.append(hole)
+        result = shapely.Polygon(shell, holes)
+        if not result.is_valid:
+            raise ValueError(
+                "Splitting at the antimeridian could not keep the polygon outlines "
+                "valid. Split or repair the geometry before assigning population."
+            )
+        return result
 
-    Examples:
-        >>> _longitude_half_turn(CRS.from_epsg(4326), parameter="footprint")
-        180.0
-        >>> round(_longitude_half_turn(CRS.from_epsg(4807), parameter="footprint"), 6)
-        200.0
-    """
-    if not crs.is_geographic:
-        return None
-    longitude_axes = [
-        axis
-        for axis in crs.axis_info
-        if isinstance(axis.direction, str)
-        and axis.direction.lower() in {"east", "west"}
-    ]
-    if len(longitude_axes) != 1:
-        raise ValueError(
-            f"The {parameter} geographic CRS must have exactly one east-west "
-            "longitude axis, so that antimeridian crossings can be checked."
-        )
-    radians_per_unit = longitude_axes[0].unit_conversion_factor
-    if (
-        radians_per_unit is None
-        or not math.isfinite(radians_per_unit)
-        or radians_per_unit <= 0
-    ):
-        raise ValueError(
-            f"The {parameter} geographic CRS longitude axis must give a unit "
-            "conversion that is a real number above zero, so that antimeridian "
-            "crossings can be checked."
-        )
-    half_turn = math.pi / radians_per_unit
-    if not math.isfinite(half_turn) or half_turn <= 0:  # pragma: no cover
-        raise ValueError(
-            f"The {parameter} geographic CRS longitude unit does not give a usable "
-            "value for half a full circle."
-        )
-    return half_turn
+    def _unwrap_ring(self, points: np.ndarray) -> np.ndarray:
+        """Return an outline where each point is moved to sit near the one before it.
+
+        Args:
+            points: Coordinates of a closed outline.
+
+        Returns:
+            A copy of the coordinates with the longitudes fixed.
+
+        Examples:
+            >>> ring = np.array([[170.0, 0.0], [-170.0, 0.0], [170.0, 0.0]])
+            >>> AntimeridianSplitter(LongitudeCircle(180.0), 0.0)._unwrap_ring(ring)[
+            ...     :, 0
+            ... ]
+            array([170., 190., 170.])
+        """
+        period = self.circle.period
+        result = points.copy()
+        for index in range(1, len(result)):
+            previous = result[index - 1, 0]
+            result[index, 0] += round((previous - result[index, 0]) / period) * period
+        return result
+
+    def _pieces_in_domain(self, polygon: shapely.Polygon) -> list[shapely.Polygon]:
+        """Cut a polygon into pieces and shift each piece into one range of longitude.
+
+        Args:
+            polygon: A polygon that has already had its edges fixed.
+
+        Returns:
+            Polygon pieces shifted into the target range of longitude.
+
+        Examples:
+            >>> from shapely.geometry import box
+            >>> len(
+            ...     AntimeridianSplitter(LongitudeCircle(180.0), 0.0)._pieces_in_domain(
+            ...         box(170, 0, 190, 1)
+            ...     )
+            ... )
+            2
+        """
+        period = self.circle.period
+        domain_left = self.domain_center - 0.5 * period
+        min_x, min_y, max_x, max_y = polygon.bounds
+        first = math.floor((min_x - domain_left) / period)
+        last = math.floor((max_x - domain_left) / period)
+        padding = max(1.0, max_y - min_y) * 1e-9
+        parts: list[shapely.Polygon] = []
+        for offset in range(first, last + 1):
+            left = domain_left + offset * period
+            strip = shapely.box(left, min_y - padding, left + period, max_y + padding)
+            clipped = shapely.intersection(polygon, strip)
+            shifted = translate(clipped, xoff=-offset * period)
+            parts.extend(self._polygonal_parts(shifted))
+        return parts
+
+    @staticmethod
+    def _polygonal_parts(geometry: BaseGeometry) -> list[shapely.Polygon]:
+        """Return every part of a shape that is a polygon with an area above zero.
+
+        Args:
+            geometry: A shape produced by cutting a polygon.
+
+        Returns:
+            The polygon parts. Lines and points are left out.
+
+        Examples:
+            >>> from shapely.geometry import box
+            >>> len(AntimeridianSplitter._polygonal_parts(box(0, 0, 1, 1)))
+            1
+        """
+        if isinstance(geometry, shapely.Polygon):
+            return [geometry] if geometry.area > 0 else []
+        if isinstance(geometry, shapely.MultiPolygon):
+            return [part for part in geometry.geoms if part.area > 0]
+        if isinstance(geometry, shapely.GeometryCollection):
+            return [
+                part
+                for component in geometry.geoms
+                for part in AntimeridianSplitter._polygonal_parts(component)
+            ]
+        return []
 
 
 def _crs_name(crs: CRS) -> str:
@@ -680,260 +725,200 @@ def _crs_name(crs: CRS) -> str:
     return crs.name
 
 
-def _transform_geometry(
-    geometry: BaseGeometry,
-    *,
-    transformer: Transformer,
-    tolerance: float,
-    half_turn: float | None,
-) -> BaseGeometry:
-    """Convert one polygon or multipolygon to the new coordinate system.
+@dataclass(frozen=True, slots=True)
+class GeometryTransformer:
+    """Convert polygons to another coordinate system, adding points where edges curve.
 
-    Args:
-        geometry: The ``Polygon`` or ``MultiPolygon`` to convert.
+    Attributes:
         transformer: The ready-to-use PROJ converter.
-        tolerance: The allowed distance from the true curve, in the units of the target.
-        half_turn: Half a full circle in the longitude units of the target, or None
-            when the target is not in longitude and latitude.
-
-    Returns:
-        shapely.geometry.base.BaseGeometry: The converted shape.
-
-    Raises:
-        CrsMismatchError: If the shape cannot be converted accurately.
+        tolerance: The allowed distance from the true curve, in the units of
+            the target.
+        circle: The longitude unit of the target, or None when the target is
+            not in longitude and latitude.
 
     Examples:
-        >>> from pyproj import Transformer
-        >>> from shapely.geometry import box
         >>> transformer = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
-        >>> _transform_geometry(
-        ...     box(0, 0, 1, 1),
-        ...     transformer=transformer,
-        ...     tolerance=1.0,
-        ...     half_turn=None,
-        ... ).geom_type
-        'Polygon'
+        >>> GeometryTransformer(transformer, 1.0, None).tolerance
+        1.0
     """
-    if isinstance(geometry, shapely.MultiPolygon):
-        return shapely.MultiPolygon(
+
+    transformer: Transformer
+    tolerance: float
+    circle: LongitudeCircle | None
+
+    def transform(self, geometry: BaseGeometry) -> BaseGeometry:
+        """Convert one polygon or multipolygon to the new coordinate system.
+
+        Args:
+            geometry: The ``Polygon`` or ``MultiPolygon`` to convert.
+
+        Returns:
+            The converted shape.
+
+        Raises:
+            CrsMismatchError: If the shape cannot be converted accurately.
+
+        Examples:
+            >>> from shapely.geometry import box
+            >>> transformer = Transformer.from_crs(
+            ...     "EPSG:4326", "EPSG:3857", always_xy=True
+            ... )
+            >>> GeometryTransformer(transformer, 1.0, None).transform(
+            ...     box(0, 0, 1, 1)
+            ... ).geom_type
+            'Polygon'
+        """
+        if isinstance(geometry, shapely.MultiPolygon):
+            return shapely.MultiPolygon(
+                [self._transform_polygon(part) for part in geometry.geoms]
+            )
+        if isinstance(geometry, shapely.Polygon):
+            return self._transform_polygon(geometry)
+        raise CrsMismatchError(  # pragma: no cover
+            "Only Polygon and MultiPolygon shapes can be reprojected. Got "
+            f"{geometry.geom_type}."
+        )
+
+    def _transform_polygon(self, polygon: shapely.Polygon) -> shapely.Polygon:
+        """Convert the outer boundary of a polygon and every hole in it.
+
+        Args:
+            polygon: The polygon to convert.
+
+        Returns:
+            The converted polygon, with its holes.
+
+        Note:
+            If a boundary cannot be converted accurately, the outline helper
+            raises ``CrsMismatchError``.
+
+        Examples:
+            >>> from shapely.geometry import box
+            >>> transformer = Transformer.from_crs(
+            ...     "EPSG:4326", "EPSG:3857", always_xy=True
+            ... )
+            >>> GeometryTransformer(transformer, 1.0, None)._transform_polygon(
+            ...     box(0, 0, 1, 1)
+            ... ).is_valid
+            True
+        """
+        shell = self._transform_ring(np.asarray(polygon.exterior.coords, dtype=float))
+        holes = [
+            self._transform_ring(np.asarray(interior.coords, dtype=float))
+            for interior in polygon.interiors
+        ]
+        return shapely.Polygon(shell, holes)
+
+    def _transform_ring(self, source_points: np.ndarray) -> np.ndarray:
+        """Convert one closed outline, adding points where the boundary curves.
+
+        Each pass converts the middle point of every segment, and compares it
+        with the middle of the converted segment. Where the two are farther
+        apart than ``tolerance``, the converted middle point is kept and the
+        segment is split again. If the shape stays straight, the work ends
+        after the first pass.
+
+        Args:
+            source_points: An ``(n, 2)`` array of outline coordinates. The
+                first and last points are the same.
+
+        Returns:
+            An ``(m, 2)`` array of converted outline coordinates, where ``m``
+            is at least ``n``.
+
+        Raises:
+            CrsMismatchError: If the outline cannot be drawn within
+                ``tolerance``, or if it wraps around the antimeridian.
+
+        Examples:
+            >>> transformer = Transformer.from_crs(
+            ...     "EPSG:4326", "EPSG:4326", always_xy=True
+            ... )
+            >>> ring = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]])
+            >>> GeometryTransformer(
+            ...     transformer, 1.0, LongitudeCircle(180.0)
+            ... )._transform_ring(ring).shape
+            (4, 2)
+        """
+        target_points = self._transform_points(source_points)
+        for _ in range(_MAX_REFINEMENTS):
+            middles = 0.5 * (source_points[:-1] + source_points[1:])
+            transformed_middles = self._transform_points(middles)
+            chord_middles = 0.5 * (target_points[:-1] + target_points[1:])
+            offsets = transformed_middles - chord_middles
+            deviation = np.hypot(offsets[:, 0], offsets[:, 1])
+            needed = deviation > self.tolerance
+            if not needed.any():
+                break
+            positions = np.flatnonzero(needed) + 1
+            source_points = np.insert(source_points, positions, middles[needed], axis=0)
+            target_points = np.insert(
+                target_points, positions, transformed_middles[needed], axis=0
+            )
+        else:
+            self._reject_wrapped(target_points)
+            raise CrsMismatchError(
+                "The footprint boundary could not be converted accurately enough "
+                "for the population grid. Convert the footprint yourself, or "
+                "simplify shapes that touch the edge of the map system."
+            )
+        self._reject_wrapped(target_points)
+        return target_points
+
+    def _transform_points(self, points: np.ndarray) -> np.ndarray:
+        """Convert an array of coordinates and reject results that cannot be used.
+
+        Args:
+            points: An ``(n, 2)`` array of source coordinates.
+
+        Returns:
+            An ``(n, 2)`` array of converted coordinates.
+
+        Raises:
+            CrsMismatchError: If any point falls outside the area the target
+                coordinate system can show.
+
+        Examples:
+            >>> transformer = Transformer.from_crs(
+            ...     "EPSG:4326", "EPSG:3857", always_xy=True
+            ... )
+            >>> GeometryTransformer(transformer, 1.0, None)._transform_points(
+            ...     np.array([[0.0, 0.0]])
+            ... ).round(3)
+            array([[0., 0.]])
+        """
+        x_values, y_values = self.transformer.transform(points[:, 0], points[:, 1])
+        transformed = np.column_stack(
             [
-                _transform_polygon(
-                    part,
-                    transformer=transformer,
-                    tolerance=tolerance,
-                    half_turn=half_turn,
-                )
-                for part in geometry.geoms
+                np.asarray(x_values, dtype=float),
+                np.asarray(y_values, dtype=float),
             ]
         )
-    if isinstance(geometry, shapely.Polygon):
-        return _transform_polygon(
-            geometry,
-            transformer=transformer,
-            tolerance=tolerance,
-            half_turn=half_turn,
-        )
-    raise CrsMismatchError(  # pragma: no cover
-        "Only Polygon and MultiPolygon shapes can be reprojected. Got "
-        f"{geometry.geom_type}."
-    )
+        if not np.isfinite(transformed).all():
+            raise CrsMismatchError(
+                "The footprint geometry reaches outside the area the population "
+                "coordinate system can represent. Clip the footprint to that "
+                "area, or convert it yourself."
+            )
+        return transformed
 
+    def _reject_wrapped(self, points: np.ndarray) -> None:
+        """Reject a converted boundary that jumps across the antimeridian.
 
-def _transform_polygon(
-    polygon: shapely.Polygon,
-    *,
-    transformer: Transformer,
-    tolerance: float,
-    half_turn: float | None,
-) -> shapely.Polygon:
-    """Convert the outer boundary of a polygon and every hole in it.
+        Args:
+            points: An ``(n, 2)`` array of converted outline coordinates.
 
-    Args:
-        polygon: The polygon to convert.
-        transformer: The ready-to-use PROJ converter.
-        tolerance: The allowed distance from the true curve, in the units of the target.
-        half_turn: Half a full circle in the longitude units of the target, or None
-            when the target is not in longitude and latitude.
+        Note:
+            Nothing is checked when the target is not in longitude and
+            latitude. A wrapped boundary raises ``CrsMismatchError``.
 
-    Returns:
-        shapely.Polygon: The converted polygon, with its holes.
-
-    Note:
-        If a boundary cannot be converted accurately, the outline helper
-        raises ``CrsMismatchError``.
-
-    Examples:
-        >>> from pyproj import Transformer
-        >>> from shapely.geometry import box
-        >>> transformer = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
-        >>> _transform_polygon(
-        ...     box(0, 0, 1, 1),
-        ...     transformer=transformer,
-        ...     tolerance=1.0,
-        ...     half_turn=None,
-        ... ).is_valid
-        True
-    """
-    shell = _transform_ring(
-        np.asarray(polygon.exterior.coords, dtype=float),
-        transformer=transformer,
-        tolerance=tolerance,
-        half_turn=half_turn,
-    )
-    holes = [
-        _transform_ring(
-            np.asarray(interior.coords, dtype=float),
-            transformer=transformer,
-            tolerance=tolerance,
-            half_turn=half_turn,
-        )
-        for interior in polygon.interiors
-    ]
-    return shapely.Polygon(shell, holes)
-
-
-def _transform_ring(
-    source_points: np.ndarray,
-    *,
-    transformer: Transformer,
-    tolerance: float,
-    half_turn: float | None,
-) -> np.ndarray:
-    """Convert one closed outline, adding points where the boundary curves.
-
-    Each pass converts the middle point of every segment, and compares it with
-    the middle of the converted segment. Where the two are farther apart than
-    ``tolerance``, the converted middle point is kept and the segment is split
-    again. If the shape stays straight, the work ends after the first pass.
-
-    Args:
-        source_points: An ``(n, 2)`` array of outline coordinates. The first and
-            last points are the same.
-        transformer: The ready-to-use PROJ converter.
-        tolerance: The allowed distance from the true curve, in the units of the target.
-        half_turn: Half a full circle in the longitude units of the target, or None
-            when the target is not in longitude and latitude.
-
-    Returns:
-        numpy.ndarray: An ``(m, 2)`` array of converted outline coordinates,
-        where ``m`` is at least ``n``.
-
-    Raises:
-        CrsMismatchError: If the outline cannot be drawn within
-            ``tolerance``, or if it wraps around the antimeridian.
-
-    Examples:
-        >>> from pyproj import Transformer
-        >>> transformer = Transformer.from_crs("EPSG:4326", "EPSG:4326", always_xy=True)
-        >>> ring = np.array([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]])
-        >>> _transform_ring(
-        ...     ring, transformer=transformer, tolerance=1.0, half_turn=180.0
-        ... ).shape
-        (4, 2)
-    """
-    target_points = _transform_points(source_points, transformer)
-    for _ in range(_MAX_REFINEMENTS):
-        middles = 0.5 * (source_points[:-1] + source_points[1:])
-        transformed_middles = _transform_points(middles, transformer)
-        chord_middles = 0.5 * (target_points[:-1] + target_points[1:])
-        offsets = transformed_middles - chord_middles
-        deviation = np.hypot(offsets[:, 0], offsets[:, 1])
-        needed = deviation > tolerance
-        if not needed.any():
-            break
-        positions = np.flatnonzero(needed) + 1
-        source_points = np.insert(source_points, positions, middles[needed], axis=0)
-        target_points = np.insert(
-            target_points, positions, transformed_middles[needed], axis=0
-        )
-    else:
-        _reject_wrapped(
-            target_points,
-            half_turn=half_turn,
-            error_type=CrsMismatchError,
-        )
-        raise CrsMismatchError(
-            "The footprint boundary could not be converted accurately enough for "
-            "the population grid. Convert the footprint yourself, or simplify "
-            "shapes that touch the edge of the map system."
-        )
-    _reject_wrapped(
-        target_points,
-        half_turn=half_turn,
-        error_type=CrsMismatchError,
-    )
-    return target_points
-
-
-def _transform_points(points: np.ndarray, transformer: Transformer) -> np.ndarray:
-    """Convert an array of coordinates and reject results that cannot be used.
-
-    Args:
-        points: An ``(n, 2)`` array of source coordinates.
-        transformer: The ready-to-use PROJ converter.
-
-    Returns:
-        numpy.ndarray: An ``(n, 2)`` array of converted coordinates.
-
-    Raises:
-        CrsMismatchError: If any point falls outside the area the target coordinate
-            system can show.
-
-    Examples:
-        >>> from pyproj import Transformer
-        >>> transformer = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
-        >>> _transform_points(np.array([[0.0, 0.0]]), transformer).round(3)
-        array([[0., 0.]])
-    """
-    x_values, y_values = transformer.transform(points[:, 0], points[:, 1])
-    transformed = np.column_stack(
-        [
-            np.asarray(x_values, dtype=float),
-            np.asarray(y_values, dtype=float),
-        ]
-    )
-    if not np.isfinite(transformed).all():
-        raise CrsMismatchError(
-            "The footprint geometry reaches outside the area the population "
-            "coordinate system can represent. Clip the footprint to that area, or "
-            "convert it yourself."
-        )
-    return transformed
-
-
-def _reject_wrapped(
-    points: np.ndarray,
-    *,
-    half_turn: float | None,
-    error_type: type[ValueError],
-) -> None:
-    """Reject a boundary that jumps across the antimeridian.
-
-    Args:
-        points: An ``(n, 2)`` array of converted outline coordinates.
-        half_turn: Half a full circle in longitude units, or None when the
-            coordinates are not in longitude and latitude.
-        error_type: The ``ValueError`` type to raise for a boundary that wraps.
-
-    Note:
-        If two neighboring points are more than half a full circle apart, the
-        boundary wraps the long way around the world instead of crossing the
-        antimeridian. An error of type ``error_type`` is raised.
-
-    Examples:
-        >>> _reject_wrapped(
-        ...     np.array([[0.0, 0.0], [1.0, 1.0]]),
-        ...     half_turn=180.0,
-        ...     error_type=ValueError,
-        ... )
-    """
-    if half_turn is None or len(points) < 2:
-        return
-    steps = np.abs(np.diff(points[:, 0]))
-    if (steps > math.nextafter(half_turn, math.inf)).any():
-        raise error_type(
-            "The footprint geometry has an edge that crosses the antimeridian "
-            "without being split, so it would wrap the long way around the world. "
-            "Split the geometry at the antimeridian before assigning population, "
-            'or pass antimeridian="split" to take the shorter way for the calculation only.'
-        )
+        Examples:
+            >>> transformer = Transformer.from_crs(
+            ...     "EPSG:4326", "EPSG:4326", always_xy=True
+            ... )
+            >>> GeometryTransformer(transformer, 1.0, None)._reject_wrapped(
+            ...     np.array([[0.0, 0.0], [1.0, 1.0]])
+            ... )
+        """
+        if self.circle is not None:
+            self.circle.reject_ring(points, error_type=CrsMismatchError)

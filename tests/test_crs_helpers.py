@@ -14,8 +14,8 @@ from rasterio.transform import from_origin
 from shapely.geometry import box
 
 from population_exposure._crs import (
+    LongitudeCircle,
     _crs_name,
-    _longitude_half_turn,
     as_crs,
     boundary_tolerance,
     require_matching_crs,
@@ -93,7 +93,7 @@ def test_geographic_wrap_check_rejects_unusable_axis_metadata(
     crs = SimpleNamespace(is_geographic=True, axis_info=axis_info)
 
     with pytest.raises(ValueError, match=message):
-        _longitude_half_turn(cast("CRS", crs), parameter="footprint")
+        LongitudeCircle.from_crs(cast("CRS", crs), parameter="footprint")
 
 
 def test_tolerance_must_be_positive() -> None:
