@@ -13,7 +13,6 @@ import pytest
 import rasterio
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from rasterio.io import MemoryFile
 from rasterio.transform import from_origin
 from shapely.geometry import box
 
@@ -184,41 +183,6 @@ def test_cache_folder_that_is_a_file_does_not_break_assignment(
     assert assign_population(footprint(), path)["population"].iloc[0] == 10.0
 
 
-def test_in_memory_raster_is_never_cached(scans: list[int]) -> None:
-    with MemoryFile() as memory:
-        with memory.open(**PROFILE) as dataset:
-            dataset.write(np.array([[1.0, 2.0], [3.0, 4.0]]), 1)
-        with memory.open() as dataset:
-            assert assign_population(footprint(), dataset)["population"].iloc[0] == 10.0
-            assert assign_population(footprint(), dataset)["population"].iloc[0] == 10.0
-    assert len(scans) == 2
-    assert not list((_cache.Cache.resolve().root / "validation").glob("*.json"))
-
-
-def test_caller_owned_reader_is_always_read_in_full(
-    tmp_path: Path, scans: list[int]
-) -> None:
-    """The file behind an open reader could have been replaced, so nothing is reused."""
-    path = write_population(tmp_path / "pop.tif")
-    assign_population(footprint(), path)
-    with rasterio.open(path) as dataset:
-        assign_population(footprint(), dataset)
-    assert len(scans) == 2
-
-
-def test_replaced_file_behind_an_open_reader_is_not_recorded(
-    tmp_path: Path, scans: list[int]
-) -> None:
-    path = write_population(tmp_path / "pop.tif")
-    other = write_population(tmp_path / "other.tif", [[1.0, -2.0], [3.0, 4.0]])
-    with rasterio.open(path) as dataset:
-        other.replace(path)  # the open reader still points at the old bytes
-        assert assign_population(footprint(), dataset)["population"].iloc[0] == 10.0
-    with pytest.raises(ValueError, match="cannot be negative"):
-        assign_population(footprint(), path)
-    assert len(scans) == 2
-
-
 def test_file_with_a_sidecar_is_never_reused(tmp_path: Path, scans: list[int]) -> None:
     path = write_population(tmp_path / "pop.tif")
     assign_population(footprint(), path)
@@ -248,13 +212,12 @@ def test_huge_number_in_a_record_is_ignored(tmp_path: Path, scans: list[int]) ->
     assert len(scans) == 2
 
 
-def test_virtual_raster_file_is_never_cached(tmp_path: Path, scans: list[int]) -> None:
-    """A VRT file points at other files, so its own size and time prove nothing."""
+def test_virtual_raster_file_is_refused(tmp_path: Path, scans: list[int]) -> None:
+    """A VRT file points at other files, so it cannot be vouched for. Only GeoTIFFs are accepted."""
     source = write_population(tmp_path / "pop.tif")
     virtual = tmp_path / "pop.vrt"
-    with rasterio.open(source) as dataset:
-        virtual.write_text(
-            f"""<VRTDataset rasterXSize="2" rasterYSize="2">
+    virtual.write_text(
+        f"""<VRTDataset rasterXSize="2" rasterYSize="2">
 <SRS>EPSG:4326</SRS>
 <GeoTransform>0, 1, 0, 2, 0, -1</GeoTransform>
 <VRTRasterBand dataType="Float64" band="1">
@@ -262,15 +225,12 @@ def test_virtual_raster_file_is_never_cached(tmp_path: Path, scans: list[int]) -
 <SimpleSource><SourceFilename relativeToVRT="1">{source.name}</SourceFilename>
 <SourceBand>1</SourceBand></SimpleSource>
 </VRTRasterBand></VRTDataset>""",
-            encoding="utf-8",
-        )
-        assert dataset.driver == "GTiff"
-    with rasterio.open(virtual) as dataset:
-        assert dataset.driver == "VRT"
-        assert FileKey.from_path(dataset.name) is not None
-        assign_population(footprint(), dataset)
-        assign_population(footprint(), dataset)
-    assert len(scans) == 2
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="must be a GeoTIFF"):
+        assign_population(footprint(), virtual)
+    assert not scans
 
 
 def test_fingerprint_is_saved_and_reused(

@@ -208,10 +208,11 @@ def assign_population(
         footprint: A pandas table, a GeoDataFrame, a path to a vector file, a
             path to a GeoTIFF, or an open Rasterio reader.
         population: For a table footprint, a pandas table. For a vector or
-            raster footprint, a path to a population-count GeoTIFF, an open
-            Rasterio reader, a ``PopulationGrid`` (opened and checked once,
-            for many calls), or a catalog choice such as
-            ``"worldpop-global-1km:2020"``.
+            raster footprint, a path to a population-count GeoTIFF, a
+            ``PopulationGrid`` (opened and checked once, for many calls), or a
+            catalog choice such as ``"worldpop-global-1km:2020"``. An open
+            Rasterio reader is not accepted: pass its path, or make a
+            ``PopulationGrid``.
         cell_columns: One key column, or a list of key columns, used only for
             table footprints.
         population_column: Name of the population column to add.

@@ -9,7 +9,7 @@ from dataclasses import replace
 from os import PathLike
 from typing import TYPE_CHECKING, TypeAlias
 
-from population_exposure.raster import RasterSource, open_raster
+from population_exposure.raster import open_raster
 
 if TYPE_CHECKING:
     from types import TracebackType
@@ -21,10 +21,8 @@ class PopulationGrid:
     """A population raster that is opened and checked one time.
 
     Each call to ``assign_population`` with a file path opens the file again
-    and repeats the quick checks. A call with an open Rasterio reader also reads
-    every cell, because the file behind a reader you opened could have been
-    swapped. A ``PopulationGrid`` does that work once, when you make it, and
-    keeps the file open. Pass it as ``population`` to ``assign_population``
+    and repeats the quick checks. A ``PopulationGrid`` does that work once, when
+    you make it, and keeps the file open. Pass it as ``population`` to ``assign_population``
     as many times as you like. Results are the same as with the file path.
 
     Close it when you are done, or use it in a ``with`` block. A closed grid
@@ -41,8 +39,8 @@ class PopulationGrid:
             as ``"worldpop-global-1km:2020"``.
 
     Raises:
-        TypeError: If ``population`` is an open reader or another type. Pass a
-            reader straight to ``assign_population`` instead.
+        TypeError: If ``population`` is an open reader or another type. Pass
+            the reader's file path instead.
         ValueError: If the file cannot be opened, or it is not a valid
             population raster.
 
@@ -75,8 +73,8 @@ class PopulationGrid:
 
         if not isinstance(population, (str, PathLike)):
             raise TypeError(
-                "PopulationGrid needs a GeoTIFF path or a catalog choice. "
-                "Pass an open reader straight to assign_population instead."
+                "PopulationGrid needs a GeoTIFF path or a catalog choice, not an "
+                "open reader. Pass the reader's file path instead."
             )
         resolved = ResolvedPopulation.from_input(population)
         source = normalize_raster_source(resolved.source, parameter="population")
@@ -194,5 +192,6 @@ class PopulationGrid:
         return f"PopulationGrid({self._name!r}{state})"
 
 
-PopulationSource: TypeAlias = RasterSource | PopulationGrid
-"""Anything ``assign_population`` accepts for ``population`` with a raster."""
+PopulationSource: TypeAlias = str | PathLike[str] | PopulationGrid
+"""Anything ``assign_population`` accepts for ``population`` with a raster:
+a catalog choice, the path to a GeoTIFF, or a ``PopulationGrid``."""

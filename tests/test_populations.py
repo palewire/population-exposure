@@ -20,7 +20,6 @@ import numpy as np
 import pytest
 import rasterio
 from filelock import Timeout
-from rasterio.io import MemoryFile
 from rasterio.transform import from_origin
 from shapely.geometry import box
 
@@ -1592,7 +1591,7 @@ def test_registration_size_limit_is_enforced(
         )
 
 
-def test_string_path_and_memory_reader_remain_custom_sources(
+def test_string_path_remains_a_custom_source(
     tmp_path: Path,
 ) -> None:
     population = write_population(tmp_path / "population.tif")
@@ -1602,27 +1601,6 @@ def test_string_path_and_memory_reader_remain_custom_sources(
         metadata = resolved.metadata_for(reader, total=10.0)
     assert metadata["source_id"] == "custom"
     assert metadata["local_sha256"]
-
-    profile = {
-        "driver": "GTiff",
-        "width": 2,
-        "height": 2,
-        "count": 1,
-        "dtype": "float64",
-        "crs": "EPSG:4326",
-        "transform": from_origin(0, 2, 1, 1),
-        "nodata": -9999,
-    }
-    with MemoryFile() as memory:
-        with memory.open(**profile) as writer:
-            writer.write(np.ones((2, 2)), 1)
-        with memory.open() as reader:
-            reader_resolved = _api.ResolvedPopulation.from_input(reader)
-            reader_metadata = reader_resolved.metadata_for(
-                reader,
-                total=4.0,
-            )
-            assert "local_sha256" not in reader_metadata
 
 
 def test_download_and_register_lock_timeouts_are_actionable(

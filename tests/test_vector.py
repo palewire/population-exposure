@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import Mock
 
 import geopandas as gpd
@@ -766,13 +766,12 @@ def test_density_metadata_fails(tmp_path: Path) -> None:
         assign_population(polygon_frame(), population)
 
 
-def test_population_reader_remains_open(tmp_path: Path) -> None:
+def test_a_population_reader_is_refused(tmp_path: Path) -> None:
     population_path = write_population(tmp_path / "population.tif")
 
     with rasterio.open(population_path) as population:
-        result = assign_population(polygon_frame(), population)
-        assert not population.closed
-        assert result["population"].sum() == 10.0
+        with pytest.raises(TypeError, match=r"pe\.PopulationGrid"):
+            assign_population(polygon_frame(), cast("Any", population))
         assert not population.closed
 
 
