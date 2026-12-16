@@ -47,9 +47,9 @@ def test_wide_geographic_bands_match_independent_surface_areas(
     earth_share: float,
 ) -> None:
     """Expected shares are independent analytic integrations of the WGS84 surface."""
-    from population_exposure.vector import _geodesic_area
+    from population_exposure._geodesic import GeodesicMeasurer
 
-    assert _geodesic_area(box(*bounds)) / WGS84_SURFACE_AREA == pytest.approx(
+    assert GeodesicMeasurer().area(box(*bounds)) / WGS84_SURFACE_AREA == pytest.approx(
         earth_share,
         abs=WIDE_BAND_AREA_TOLERANCE,
     )

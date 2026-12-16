@@ -6,7 +6,6 @@ zone or a wildfire boundary.
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Literal, TypeAlias, cast
 
 import geopandas as gpd
@@ -14,7 +13,7 @@ import numpy as np
 import shapely
 from exactextract import exact_extract
 from pyogrio.errors import DataSourceError
-from pyproj import CRS, Geod
+from pyproj import CRS
 
 from population_exposure._crs import (
     as_crs,
@@ -25,6 +24,7 @@ from population_exposure._crs import (
     transform_geometries,
 )
 from population_exposure._errors import MissingPopulationDataError, PartialCoverageError
+from population_exposure._geodesic import GeodesicMeasurer
 from population_exposure.raster import (
     covered_by_raster,
     data_is_complete,
@@ -63,23 +63,6 @@ _JUST_BELOW_ONE = float(np.nextafter(1.0, 0.0))
 _REPORTED_ROWS = 5
 _SURFACE_AREA_CRS = CRS.from_epsg(4326)
 _SURFACE_AREA_TOLERANCE = 1e-7
-_WGS84_GEOD = Geod(ellps="WGS84")
-_MAX_GEODESIC_SEGMENT_DEGREES = 0.1
-# A cap on the extra points added while cutting long edges in longitude and
-# latitude into short pieces. These points are used for the calculation only.
-_MAX_ADDED_GEODESIC_VERTICES = 100_000
-_WGS84_ECCENTRICITY = math.sqrt(1 - (_WGS84_GEOD.b / _WGS84_GEOD.a) ** 2)
-_WGS84_HALF_SURFACE_AREA = (
-    math.pi
-    * _WGS84_GEOD.a**2
-    * (
-        1
-        + (1 - _WGS84_ECCENTRICITY**2)
-        * math.atanh(_WGS84_ECCENTRICITY)
-        / _WGS84_ECCENTRICITY
-    )
-)
-_HALF_SURFACE_TOLERANCE = 1e-12
 
 
 def assign_vector_population(
@@ -747,20 +730,22 @@ def _surface_coverage_fractions(
         ...     )
         array([1.])
     """
+    measurer = GeodesicMeasurer()
     footprint = raster_footprint(population)
     measured = np.flatnonzero(~outside)
     reached = [geometries[position] for position in measured]
     covered_geometries = [
-        _polygonal_geometry(geometry.intersection(footprint)) for geometry in reached
+        GeodesicMeasurer.polygonal_geometry(geometry.intersection(footprint))
+        for geometry in reached
     ]
     geographic_geometries = _geographic_geometries(reached, population_crs)
     geographic_covered = _geographic_geometries(covered_geometries, population_crs)
     full_areas = np.asarray(
-        [_geodesic_area(geometry) for geometry in geographic_geometries],
+        [measurer.area(geometry) for geometry in geographic_geometries],
         dtype=float,
     )
     covered_areas = np.asarray(
-        [_geodesic_area(geometry) for geometry in geographic_covered],
+        [measurer.area(geometry) for geometry in geographic_covered],
         dtype=float,
     )
     fractions = np.zeros(len(geometries), dtype=float)
@@ -801,231 +786,6 @@ def _geographic_geometries(
         target_crs=_SURFACE_AREA_CRS,
         tolerance=_SURFACE_AREA_TOLERANCE,
     )
-
-
-def _polygonal_geometry(geometry: BaseGeometry) -> BaseGeometry:
-    """Return the polygon parts of the overlap between two shapes.
-
-    Args:
-        geometry: A shape made by overlapping two shapes.
-
-    Returns:
-        shapely.geometry.base.BaseGeometry: A polygon or multipolygon.
-
-    Raises:
-        RuntimeError: If the overlap has no polygon area.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> _polygonal_geometry(box(0, 0, 1, 1)).geom_type
-        'Polygon'
-    """
-    if isinstance(geometry, (shapely.Polygon, shapely.MultiPolygon)):
-        return geometry
-    if geometry.is_empty:
-        raise RuntimeError("The overlap with the population footprint has no area.")
-    parts = [
-        part
-        for part in shapely.get_parts(geometry)
-        if isinstance(part, (shapely.Polygon, shapely.MultiPolygon))
-    ]
-    if not parts:
-        raise RuntimeError(
-            "The overlap with the population footprint has no polygon area."
-        )
-    polygonal = shapely.union_all(parts)
-    if not isinstance(polygonal, (shapely.Polygon, shapely.MultiPolygon)):
-        raise RuntimeError(
-            "The overlap with the population footprint has no polygon area."
-        )
-    return polygonal
-
-
-def _geodesic_area(geometry: BaseGeometry) -> float:
-    """Return the real surface area of a polygon or multipolygon on the Earth.
-
-    The area is measured on the WGS84 ellipsoid, a standard model of the shape
-    of the Earth.
-
-    A helper function raises ``RuntimeError`` if the input shape has no polygon
-    area.
-
-    Args:
-        geometry: Polygon or multipolygon in WGS84 longitude and latitude.
-
-    Returns:
-        float: The area, greater than zero, in square meters.
-
-    Raises:
-        ValueError: If a polygon covers half or more of the Earth, which cannot
-            be measured without ambiguity. Also raised if the measured area
-            is zero, negative or not a real number, if the polygon is empty,
-            if an outline has coordinates that are not real numbers, or if
-            more than 100,000 extra points are needed to cut long edges into
-            short pieces.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> _geodesic_area(box(0, 0, 1, 1)) > 0
-        True
-    """
-    normalized = shapely.orient_polygons(_polygonal_geometry(geometry))
-    densified = _densify_geographic_geometry(normalized)
-    polygons = (
-        densified.geoms if isinstance(densified, shapely.MultiPolygon) else (densified,)
-    )
-    areas: list[float] = []
-    for polygon in polygons:
-        area, _ = _WGS84_GEOD.geometry_area_perimeter(polygon)
-        if not np.isfinite(area):
-            raise ValueError(
-                "Population coverage cannot be measured because a polygon "
-                "part has an area that is not a real number."
-            )
-        if abs(area) >= _WGS84_HALF_SURFACE_AREA * (1 - _HALF_SURFACE_TOLERANCE):
-            raise ValueError(
-                "Population coverage cannot be measured for a polygon that "
-                "covers half or more of the Earth. Split it into smaller "
-                "polygons before assigning population."
-            )
-        if area <= 0:
-            raise ValueError(
-                "Population coverage cannot be measured because a polygon "
-                "part has an area of zero or less."
-            )
-        areas.append(area)
-    return float(sum(areas))
-
-
-def _densify_geographic_geometry(geometry: BaseGeometry) -> BaseGeometry:
-    """Cut edges in longitude and latitude into short pieces before measuring area.
-
-    The edges of the input are straight lines on a longitude and latitude map.
-    But ``Geod.geometry_area_perimeter`` follows the shortest path over the
-    Earth's surface between neighboring points. Cutting every edge into pieces
-    of at most 0.1 degree keeps the difference below 1e-6 as a share of the
-    area, for areas shaped like bands of latitude. It also limits an outline
-    shaped like a rectangle around the whole world to 10,801 points.
-
-    Args:
-        geometry: Polygon or multipolygon in WGS84 longitude and latitude.
-
-    Returns:
-        shapely.geometry.base.BaseGeometry: The shape, with its edges cut
-        into short straight pieces.
-
-    Raises:
-        ValueError: If the shape or an outline is empty, has coordinates that
-            are not real numbers, or would need more than 100,000 extra points.
-        RuntimeError: If cutting the edges does not produce a polygon shape.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> len(_densify_geographic_geometry(box(0, 0, 1, 1)).exterior.coords)
-        41
-    """
-    if geometry.is_empty:
-        raise ValueError(
-            "Population coverage cannot be measured for an empty WGS84 polygon."
-        )
-    polygons = (
-        geometry.geoms if isinstance(geometry, shapely.MultiPolygon) else (geometry,)
-    )
-    added_vertices = sum(
-        _added_geodesic_ring_vertex_count(ring)
-        for polygon in polygons
-        for ring in (polygon.exterior, *polygon.interiors)
-    )
-    if added_vertices > _MAX_ADDED_GEODESIC_VERTICES:
-        raise ValueError(
-            "Population coverage cannot be measured, because cutting the long "
-            f"edges into short pieces would add {added_vertices:,} points. "
-            f"The most allowed is {_MAX_ADDED_GEODESIC_VERTICES:,}. Simplify "
-            "unusually long edges, or split the footprint into smaller polygons."
-        )
-    densified = shapely.segmentize(geometry, _MAX_GEODESIC_SEGMENT_DEGREES)
-    if not isinstance(densified, (shapely.Polygon, shapely.MultiPolygon)):
-        raise RuntimeError(
-            "Cutting the boundary into short pieces did not produce a polygon shape."
-        )
-    return densified
-
-
-def _densified_ring_vertex_count(ring: shapely.LinearRing) -> int:
-    """Return the number of points in one outline after cutting its edges short.
-
-    A helper function raises ``ValueError`` if the outline is empty or has
-    coordinates that are not real numbers.
-
-    Args:
-        ring: A closed outline in WGS84 longitude and latitude.
-
-    Returns:
-        int: The number of points Shapely will produce after cutting edges to
-            at most 0.1 degree.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> _densified_ring_vertex_count(box(0, 0, 1, 1).exterior)
-        41
-    """
-    segments = _geodesic_ring_segment_counts(ring)
-    return int(segments.sum()) + 1
-
-
-def _added_geodesic_ring_vertex_count(ring: shapely.LinearRing) -> int:
-    """Return how many points cutting the edges of one outline would add.
-
-    A helper function raises ``ValueError`` if the outline is empty or has
-    coordinates that are not real numbers.
-
-    Args:
-        ring: A closed outline in WGS84 longitude and latitude.
-
-    Returns:
-        int: The number of extra points in the outline after Shapely cuts its
-            edges.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> _added_geodesic_ring_vertex_count(box(0, 0, 1, 1).exterior)
-        36
-    """
-    segments = _geodesic_ring_segment_counts(ring)
-    return int(np.maximum(segments - 1, 0).sum())
-
-
-def _geodesic_ring_segment_counts(ring: shapely.LinearRing) -> np.ndarray:
-    """Return how many pieces each edge of one outline needs to be cut into.
-
-    Args:
-        ring: A closed outline in WGS84 longitude and latitude.
-
-    Returns:
-        numpy.ndarray: The number of pieces of at most 0.1 degree for each edge.
-
-    Raises:
-        ValueError: If the outline is empty or has coordinates that are not real
-            numbers.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> float(_geodesic_ring_segment_counts(box(0, 0, 1, 1).exterior).sum())
-        40.0
-    """
-    coordinates = np.asarray(ring.coords, dtype=float)
-    if coordinates.ndim != 2 or len(coordinates) < 2:
-        raise ValueError(
-            "Population coverage cannot be measured for an empty WGS84 outline."
-        )
-    coordinates = coordinates[:, :2]
-    if not np.isfinite(coordinates).all():
-        raise ValueError(
-            "Population coverage cannot be measured for WGS84 coordinates that are not real numbers."
-        )
-    differences = np.diff(coordinates, axis=0)
-    lengths = np.hypot(differences[:, 0], differences[:, 1])
-    return np.ceil(lengths / _MAX_GEODESIC_SEGMENT_DEGREES)
 
 
 def _require_coverage(

@@ -28,13 +28,8 @@ from shapely.geometry import (
 import population_exposure as pe
 import population_exposure.vector as vector
 from population_exposure import assign_population
-from population_exposure.vector import (
-    _added_geodesic_ring_vertex_count,
-    _densified_ring_vertex_count,
-    _densify_geographic_geometry,
-    _geodesic_area,
-    _ordered_totals,
-)
+from population_exposure._geodesic import GeodesicMeasurer
+from population_exposure.vector import _ordered_totals
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -903,14 +898,14 @@ def test_no_valid_cells_return_missing_after_spatial_coverage_check() -> None:
 
 def test_geodesic_area_rejects_a_half_earth_polygon() -> None:
     with pytest.raises(ValueError, match="half or more"):
-        _geodesic_area(box(-180, 0, 180, 90))
+        GeodesicMeasurer().area(box(-180, 0, 180, 90))
 
 
 def test_geodesic_area_rejects_nonpositive_area() -> None:
     geometry = Polygon([(0, 0), (1, 0), (2, 0), (0, 0)])
 
     with pytest.raises(ValueError, match="area of zero or less"):
-        _geodesic_area(geometry)
+        GeodesicMeasurer().area(geometry)
 
 
 @pytest.mark.parametrize(
@@ -922,27 +917,27 @@ def test_geodesic_area_rejects_nonpositive_area() -> None:
 )
 def test_geodesic_area_rejects_no_polygonal_area(geometry, message) -> None:
     with pytest.raises(RuntimeError, match=message):
-        _geodesic_area(geometry)
+        GeodesicMeasurer().area(geometry)
 
 
 @pytest.mark.parametrize("geometry", [Polygon(), MultiPolygon()])
 def test_geodesic_area_rejects_empty_polygonal_geometry(geometry) -> None:
     with pytest.raises(ValueError, match="empty WGS84 polygon"):
-        _geodesic_area(geometry)
+        GeodesicMeasurer().area(geometry)
 
 
 def test_geodesic_area_is_independent_of_ring_orientation() -> None:
     counterclockwise = box(0, 0, 20, 10)
     clockwise = Polygon(tuple(reversed(counterclockwise.exterior.coords)))
 
-    assert _geodesic_area(clockwise) == pytest.approx(
-        _geodesic_area(counterclockwise),
+    assert GeodesicMeasurer().area(clockwise) == pytest.approx(
+        GeodesicMeasurer().area(counterclockwise),
         abs=1e-6,
     )
 
 
 def test_geodesic_area_densification_bounds_a_world_spanning_ring() -> None:
-    densified = _densify_geographic_geometry(box(-180, -90, 180, 90))
+    densified = GeodesicMeasurer().densify(box(-180, -90, 180, 90))
 
     assert len(densified.exterior.coords) == 10_801
 
@@ -950,19 +945,19 @@ def test_geodesic_area_densification_bounds_a_world_spanning_ring() -> None:
 def test_geodesic_area_densification_precheck_counts_duplicate_vertices() -> None:
     geometry = Polygon([(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (0, 0)])
 
-    densified = _densify_geographic_geometry(geometry)
+    densified = GeodesicMeasurer().densify(geometry)
 
-    assert _densified_ring_vertex_count(geometry.exterior) == len(
+    assert GeodesicMeasurer().ring_point_count(geometry.exterior) == len(
         densified.exterior.coords
     )
-    assert _added_geodesic_ring_vertex_count(geometry.exterior) == 36
+    assert GeodesicMeasurer().added_ring_points(geometry.exterior) == 36
 
 
 def test_geodesic_area_densification_counts_added_vertices_with_duplicate_edges(
     monkeypatch,
 ) -> None:
     geometry = Polygon([(0, 0), (0, 0), (1, 0), (1, 1), (0, 0)])
-    monkeypatch.setattr(vector, "_MAX_ADDED_GEODESIC_VERTICES", 31)
+    measurer = GeodesicMeasurer(max_added_points=31)
     monkeypatch.setattr(
         vector.shapely,
         "segmentize",
@@ -970,19 +965,19 @@ def test_geodesic_area_densification_counts_added_vertices_with_duplicate_edges(
     )
 
     with pytest.raises(ValueError, match=r"would add 32 points"):
-        _densify_geographic_geometry(geometry)
+        measurer.densify(geometry)
 
 
 def test_geodesic_area_densification_accepts_detailed_ring_with_no_added_vertices(
     monkeypatch,
 ) -> None:
     geometry = Polygon([(0, 0), (0.05, 0), (0.05, 0.05), (0, 0.05)])
-    monkeypatch.setattr(vector, "_MAX_ADDED_GEODESIC_VERTICES", 2)
+    measurer = GeodesicMeasurer(max_added_points=2)
 
-    densified = _densify_geographic_geometry(geometry)
+    densified = measurer.densify(geometry)
 
     assert len(geometry.exterior.coords) > 2
-    assert _added_geodesic_ring_vertex_count(geometry.exterior) == 0
+    assert measurer.added_ring_points(geometry.exterior) == 0
     assert len(densified.exterior.coords) == len(geometry.exterior.coords)
 
 
@@ -990,11 +985,11 @@ def test_geodesic_area_densification_allows_exact_added_vertex_budget(
     monkeypatch,
 ) -> None:
     geometry = box(0, 0, 0.2, 0.1)
-    monkeypatch.setattr(vector, "_MAX_ADDED_GEODESIC_VERTICES", 2)
+    measurer = GeodesicMeasurer(max_added_points=2)
 
-    densified = _densify_geographic_geometry(geometry)
+    densified = measurer.densify(geometry)
 
-    assert _added_geodesic_ring_vertex_count(geometry.exterior) == 2
+    assert measurer.added_ring_points(geometry.exterior) == 2
     assert len(densified.exterior.coords) == 7
 
 
@@ -1002,7 +997,7 @@ def test_geodesic_area_densification_rejects_excess_added_vertices_before_segmen
     monkeypatch,
 ) -> None:
     geometry = box(0, 0, 0.2, 0.1)
-    monkeypatch.setattr(vector, "_MAX_ADDED_GEODESIC_VERTICES", 1)
+    measurer = GeodesicMeasurer(max_added_points=1)
 
     def fail_segmentize(*_args, **_kwargs):
         pytest.fail("segmentize must not run when the added-vertex budget is exceeded")
@@ -1013,7 +1008,7 @@ def test_geodesic_area_densification_rejects_excess_added_vertices_before_segmen
         ValueError,
         match=r"would add 2 points. The most allowed is 1",
     ):
-        _densify_geographic_geometry(geometry)
+        measurer.densify(geometry)
 
 
 def test_geodesic_area_densification_shares_budget_across_multipolygon(
@@ -1021,7 +1016,7 @@ def test_geodesic_area_densification_shares_budget_across_multipolygon(
 ) -> None:
     part = box(0, 0, 0.2, 0.1)
     geometry = MultiPolygon([part, translate(part, xoff=1)])
-    monkeypatch.setattr(vector, "_MAX_ADDED_GEODESIC_VERTICES", 3)
+    measurer = GeodesicMeasurer(max_added_points=3)
     monkeypatch.setattr(
         vector.shapely,
         "segmentize",
@@ -1029,7 +1024,7 @@ def test_geodesic_area_densification_shares_budget_across_multipolygon(
     )
 
     with pytest.raises(ValueError, match=r"would add 4 points"):
-        _densify_geographic_geometry(geometry)
+        measurer.densify(geometry)
 
 
 def test_geodesic_area_densification_counts_holes_in_shared_budget(monkeypatch) -> None:
@@ -1037,7 +1032,7 @@ def test_geodesic_area_densification_counts_holes_in_shared_budget(monkeypatch) 
         box(0, 0, 0.4, 0.3).exterior.coords,
         holes=[box(0.1, 0.1, 0.3, 0.2).exterior.coords],
     )
-    monkeypatch.setattr(vector, "_MAX_ADDED_GEODESIC_VERTICES", 11)
+    measurer = GeodesicMeasurer(max_added_points=11)
     monkeypatch.setattr(
         vector.shapely,
         "segmentize",
@@ -1045,7 +1040,7 @@ def test_geodesic_area_densification_counts_holes_in_shared_budget(monkeypatch) 
     )
 
     with pytest.raises(ValueError, match=r"would add 12 points"):
-        _densify_geographic_geometry(geometry)
+        measurer.densify(geometry)
 
 
 @pytest.mark.parametrize(
@@ -1057,7 +1052,7 @@ def test_geodesic_area_densification_counts_holes_in_shared_budget(monkeypatch) 
 )
 def test_geodesic_area_densification_rejects_invalid_ring(ring) -> None:
     with pytest.raises(ValueError, match=r"empty|not real numbers"):
-        _densified_ring_vertex_count(ring)
+        GeodesicMeasurer().ring_point_count(ring)
 
 
 def test_geodesic_area_densification_rejects_nonpolygonal_segmentize_output(
@@ -1070,4 +1065,4 @@ def test_geodesic_area_densification_rejects_nonpolygonal_segmentize_output(
     )
 
     with pytest.raises(RuntimeError, match="did not produce a polygon shape"):
-        _densify_geographic_geometry(box(0, 0, 0.1, 0.1))
+        GeodesicMeasurer().densify(box(0, 0, 0.1, 0.1))
