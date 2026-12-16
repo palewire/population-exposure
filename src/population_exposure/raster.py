@@ -18,12 +18,9 @@ import numpy as np
 import rasterio
 import shapely
 from exactextract import exact_extract
-from rasterio.enums import Resampling
 from rasterio.errors import RasterioIOError, WindowError
 from rasterio.io import DatasetReader
-from rasterio.vrt import WarpedVRT
 from rasterio.windows import Window
-from rasterio.windows import transform as window_transform
 from shapely.geometry import Polygon
 
 from population_exposure._blocks import AlignedPopulation, BlockGrid
@@ -1186,59 +1183,3 @@ def _population_in_footprint(
     supported = valid_cells * cell_area
     # Stay just below 1, so the share and the "complete" flag agree.
     return total, min(float(np.clip(supported / area, 0.0, 1.0)), _JUST_BELOW_ONE)
-
-
-def _aligned_population_reader(
-    population: DatasetReader,
-    *,
-    crs: CRS,
-    transform: Affine,
-    window: Window,
-) -> Generator[WarpedVRT]:
-    """Yield a view of the population raster on one block of the footprint grid.
-
-    The view is virtual. Nothing is copied to disk. Values are worked out as
-    they are read. Each view covers only one small block, because some GDAL
-    versions (the one inside Rasterio 1.4.x) lose part of the last source
-    column when a single large view is warped in one step. Making one view
-    for each block costs some speed. On the real world-wide population file it
-    added about a quarter to the run time with GDAL 3.10, which was judged a
-    fair price for never losing people. Block windows hold whole numbers, so
-    their sizes are converted with ``int``.
-
-    Args:
-        population: The open population raster.
-        crs: The footprint coordinate system.
-        transform: The transform of the whole footprint grid, which places its
-            cells on the map.
-        window: The block of footprint cells the view should cover.
-
-    Yields:
-        rasterio.vrt.WarpedVRT: A reader that shows the population on the
-        cells of the block.
-
-    Examples:
-        >>> import rasterio
-        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-        ...     with _aligned_population_reader(
-        ...         raster,
-        ...         crs=raster.crs,
-        ...         transform=raster.transform,
-        ...         window=Window(0, 0, 10, 10),
-        ...     ) as aligned:
-        ...         aligned.shape
-        (10, 10)
-    """
-    with WarpedVRT(
-        population,
-        crs=crs,
-        transform=window_transform(window, transform),
-        height=int(window.height),
-        width=int(window.width),
-        src_nodata=population.nodata,
-        nodata=np.nan,
-        resampling=Resampling.sum,
-        dtype="float64",
-        warp_mem_limit=64,
-    ) as aligned:
-        yield aligned
