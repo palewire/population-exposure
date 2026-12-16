@@ -45,6 +45,9 @@ if TYPE_CHECKING:
 
 RasterSource: TypeAlias = str | PathLike[str] | DatasetReader
 _DEFAULT_BLOCK_SHAPE = (256, 256)
+# Reading in blocks smaller than this costs more in set-up than it saves. A file
+# stored one row at a time (such as GPW) would otherwise get millions of blocks.
+_SMALLEST_BLOCK_SHAPE = (64, 64)
 
 # A footprint counts as fully inside the population raster when it reaches past the
 # raster's outer edge by no more than this share of the shorter side of one population cell.
@@ -1323,22 +1326,32 @@ def _safe_block_shape(
     block_shape: tuple[int, int],
     shape: tuple[int, int],
 ) -> tuple[int, int]:
-    """Cap very large blocks of cells, so each read stays small.
+    """Choose the size of the blocks of cells to read at a time.
+
+    Very large source blocks are capped, so each read stays small. Very small
+    ones, such as the one-row blocks of a file stored row by row, are raised,
+    because each block costs a fixed amount of set-up time.
 
     Args:
         block_shape: The block size of the source, as rows and columns.
         shape: The grid shape as rows and columns.
 
     Returns:
-        tuple[int, int]: The block size, no larger than 256 by 256 or the grid.
+        tuple[int, int]: The block size, from 64 to 256 in each direction, and
+        never larger than the grid.
 
     Examples:
         >>> _safe_block_shape((1024, 1024), (500, 100))
         (256, 100)
+        >>> _safe_block_shape((1, 43200), (21600, 43200))
+        (64, 256)
     """
-    rows = min(block_shape[0], _DEFAULT_BLOCK_SHAPE[0], shape[0])
-    columns = min(block_shape[1], _DEFAULT_BLOCK_SHAPE[1], shape[1])
-    return rows, columns
+    rows = max(block_shape[0], _SMALLEST_BLOCK_SHAPE[0])
+    columns = max(block_shape[1], _SMALLEST_BLOCK_SHAPE[1])
+    return (
+        min(rows, _DEFAULT_BLOCK_SHAPE[0], shape[0]),
+        min(columns, _DEFAULT_BLOCK_SHAPE[1], shape[1]),
+    )
 
 
 def _split_window(window: Window, block_shape: tuple[int, int]) -> Iterator[Window]:
