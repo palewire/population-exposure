@@ -459,11 +459,40 @@ def test_bad_label_choices_are_refused(one_degree) -> None:
 
 
 @pytest.mark.parametrize("labels", list(LongitudeLabels))
-def test_a_raster_that_runs_from_0_to_360_has_no_repeated_names(
-    tmp_path: Path, labels: LongitudeLabels
+@pytest.mark.parametrize("west", [-180.0, -179.5, 0.0, 0.5, 90.25])
+def test_a_raster_that_runs_once_round_from_anywhere_has_no_repeated_names(
+    tmp_path: Path, labels: LongitudeLabels, west: float
 ) -> None:
-    """The columns at 0 and 360 are one column, so no two cells share a name."""
+    """The first and last columns are one column, so no two cells share a name."""
     values = np.random.default_rng(360).integers(0, 100, size=(180, 360))
+    path = tmp_path / "once_round.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=180,
+        width=360,
+        count=1,
+        dtype="int32",
+        crs="EPSG:4326",
+        transform=from_origin(west, 90, 1, 1),
+        nodata=NODATA,
+    ) as dataset:
+        dataset.write(values.astype("int32"), 1)
+
+    frame = sum_population_to_grid(path, cell_size=2.0, longitude_labels=labels)
+
+    assert not frame.duplicated(["longitude", "latitude"]).any()
+    assert frame.longitude.nunique() == 180
+    assert len(frame) == 180 * 91
+    assert frame.population.sum() == pytest.approx(values.sum())
+
+
+def test_the_greenwich_column_of_a_0_to_360_raster_holds_both_edges(
+    tmp_path: Path,
+) -> None:
+    """With exact whole cells, the two ends of the raster add up in one column."""
+    values = np.random.default_rng(361).integers(0, 100, size=(180, 360))
     path = tmp_path / "zero_to_360.tif"
     with rasterio.open(
         path,
@@ -479,10 +508,7 @@ def test_a_raster_that_runs_from_0_to_360_has_no_repeated_names(
     ) as dataset:
         dataset.write(values.astype("int32"), 1)
 
-    frame = sum_population_to_grid(path, cell_size=2.0, longitude_labels=labels)
+    frame = sum_population_to_grid(path, cell_size=2.0)
 
-    assert not frame.duplicated(["longitude", "latitude"]).any()
-    assert len(frame) == 180 * 91
-    assert frame.population.sum() == values.sum()
     greenwich = values[89:91, 0].sum() + values[89:91, 359].sum()
     assert cell(frame, 0.0, 0.0).population == greenwich

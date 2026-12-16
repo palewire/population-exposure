@@ -414,15 +414,19 @@ class _CellLayout:
         longitudes = _Axis.cover(west, east, options)
         latitudes = _Axis.cover(south, north, options)
         latitudes = _Axis(latitudes.edges[::-1], latitudes.centers[::-1])
-        # A raster that runs once round the globe, from -180 to 180 or from 0
-        # to 360, has the same line at both ends. When a column is centered on
-        # that line, its two halves are at opposite ends of the raster.
+        # A raster that runs once round the globe, from -180 to 180, from 0 to
+        # 360, or from any other starting longitude, has the same line at both
+        # ends. When the first and last columns are centered a full turn apart,
+        # they are the two halves of one column, at opposite ends of the raster.
         spans_world = abs((east - west) - 360.0) <= _LABEL_ROUNDING
         wraps = (
             spans_world
             and len(longitudes.centers) > 1
-            and math.isclose(longitudes.centers[0], west, abs_tol=_LABEL_ROUNDING)
-            and math.isclose(longitudes.centers[-1], east, abs_tol=_LABEL_ROUNDING)
+            and math.isclose(
+                longitudes.centers[-1] - longitudes.centers[0],
+                360.0,
+                abs_tol=_LABEL_ROUNDING,
+            )
         )
         if wraps:
             longitudes = _Axis(longitudes.edges[:-1], longitudes.centers[:-1])
