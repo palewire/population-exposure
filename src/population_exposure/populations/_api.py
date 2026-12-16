@@ -31,6 +31,7 @@ from population_exposure.populations._deliveries import (
     remove_if_file,
 )
 from population_exposure.populations._http import sha256_file
+from population_exposure.populations._installer import Installer
 from population_exposure.populations._landscan import (
     DEFAULT_EMAIL,
     LandScanForm,
@@ -337,10 +338,8 @@ def register(
                 except (OSError, ValueError):
                     remove_if_file(entry.partial)
                     raise
-                _install_with_receipt(
+                Installer(entry.raster, entry.receipt).install(
                     entry.partial,
-                    entry.raster,
-                    entry.receipt,
                     info=selected,
                     sha256=sha256,
                     observed=observed,
@@ -512,95 +511,14 @@ def _download_raster(
         landscan_form=landscan_form,
     )
     delivered = delivery.fetch()
-    _install_with_receipt(
+    Installer(raster_path, receipt_path).install(
         partial_path,
-        raster_path,
-        receipt_path,
         info=selected,
         sha256=delivered.sha256,
         observed=delivered.observed,
         processing_note=delivered.processing_note,
     )
     return raster_path
-
-
-def _install_with_receipt(
-    staged_path: Path,
-    final_path: Path,
-    receipt_path: Path,
-    *,
-    info: SelectionInfo,
-    sha256: str,
-    observed: Mapping[str, object],
-    processing_note: str,
-    source_file_sha256: str | None = None,
-) -> dict[str, object]:
-    """Move a new file into place with its receipt, and undo it if that fails.
-
-    Args:
-        staged_path: The checked file that is waiting to be moved into place.
-        final_path: Where the file should end up.
-        receipt_path: Where the receipt should end up.
-        info: Facts about the chosen source and year.
-        sha256: The SHA-256 fingerprint of the file.
-        observed: Facts read directly from the raster.
-        processing_note: A note on how the file was obtained.
-        source_file_sha256: The SHA-256 fingerprint of the larger source file the
-            raster was worked out from, if any.
-
-    Returns:
-        The receipt data that was written.
-
-    Raises:
-        OSError: If a file cannot be moved or the receipt cannot be written.
-            The earlier files are put back first.
-
-    Examples:
-        >>> _install_with_receipt(
-        ...     partial,
-        ...     final,
-        ...     receipt,
-        ...     info=selected,
-        ...     sha256="0" * 64,
-        ...     observed={},
-        ...     processing_note="Example.",
-        ... )  # doctest: +SKIP
-    """
-    file_backup = final_path.with_name(f"{final_path.name}.backup")
-    receipt_backup = receipt_path.with_name(f"{receipt_path.name}.backup")
-    remove_if_file(file_backup)
-    remove_if_file(receipt_backup)
-    file_was_backed_up = False
-    receipt_was_backed_up = False
-    try:
-        if final_path.is_file():
-            final_path.replace(file_backup)
-            file_was_backed_up = True
-        if receipt_path.is_file():
-            receipt_path.replace(receipt_backup)
-            receipt_was_backed_up = True
-        staged_path.replace(final_path)
-        receipt = write_receipt(
-            final_path,
-            receipt_path,
-            info=info,
-            sha256=sha256,
-            observed=observed,
-            processing_note=processing_note,
-            source_file_sha256=source_file_sha256,
-        )
-    except OSError:
-        remove_if_file(final_path)
-        remove_if_file(receipt_path)
-        remove_if_file(receipt_path.with_suffix(f"{receipt_path.suffix}.partial"))
-        if file_was_backed_up:
-            file_backup.replace(final_path)
-        if receipt_was_backed_up:
-            receipt_backup.replace(receipt_path)
-        raise
-    remove_if_file(file_backup)
-    remove_if_file(receipt_backup)
-    return receipt
 
 
 def _copy_bounded(source: Path, destination: Path, *, max_bytes: int) -> str:
