@@ -243,7 +243,7 @@ def test_a_file_stored_one_row_at_a_time_is_not_read_one_row_at_a_time(
 ) -> None:
     """Tiny source blocks must not mean tiny reads, or the world takes 24 minutes."""
     import population_exposure as pe
-    from population_exposure import raster
+    from population_exposure import _blocks
 
     rng = np.random.default_rng(124)
     values = rng.integers(1, 1000, size=(600, 1200))
@@ -251,13 +251,13 @@ def test_a_file_stored_one_row_at_a_time_is_not_read_one_row_at_a_time(
     tiles = write_tiled(tmp_path / "tiles.tif", values, 0.3, 256, "float32")
 
     reads: list[int] = []
-    original = raster._aligned_population_reader
+    original = _blocks.AlignedPopulation.view
 
     def counting_reader(*args, **kwargs):
         reads.append(1)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(raster, "_aligned_population_reader", counting_reader)
+    monkeypatch.setattr(_blocks.AlignedPopulation, "view", counting_reader)
     strip_total = pe.assign_population(strips, strips).attrs["population_aligned_total"]
     strip_reads = len(reads)
     reads.clear()

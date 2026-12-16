@@ -26,6 +26,7 @@ from rasterio.windows import Window
 from rasterio.windows import transform as window_transform
 from shapely.geometry import Polygon
 
+from population_exposure._blocks import AlignedPopulation, BlockGrid
 from population_exposure._crs import (
     boundary_tolerance,
     require_matching_crs,
@@ -44,10 +45,6 @@ if TYPE_CHECKING:
     from population_exposure.grid import PopulationSource
 
 RasterSource: TypeAlias = str | PathLike[str] | DatasetReader
-_DEFAULT_BLOCK_SHAPE = (256, 256)
-# Reading in blocks smaller than this costs more in set-up than it saves. A file
-# stored one row at a time (such as GPW) would otherwise get millions of blocks.
-_SMALLEST_BLOCK_SHAPE = (64, 64)
 
 # A footprint counts as fully inside the population raster when it reaches past the
 # raster's outer edge by no more than this share of the shorter side of one population cell.
@@ -108,7 +105,7 @@ class RasterAssignment:
     attrs: Mapping[str, object]
     _footprint: RasterSource = field(repr=False)
     _population: RasterSource = field(repr=False)
-    _block_shape: tuple[int, int] = field(repr=False)
+    _grid: BlockGrid = field(repr=False)
 
     def read(
         self,
@@ -155,14 +152,9 @@ class RasterAssignment:
             (int(low), int(high)) for low, high in area.toranges()
         )
         with open_raster(self._population, parameter="population") as population:
-            for block in _split_window(area, self._block_shape):
-                with _aligned_population_reader(
-                    population,
-                    crs=self.crs,
-                    transform=self.transform,
-                    window=block,
-                ) as aligned:
-                    values = aligned.read(1, masked=True)
+            aligned = AlignedPopulation(population, self.crs, self.transform)
+            for block in self._grid.split(area):
+                values = aligned.read(block)
                 (row_start, row_stop), (col_start, col_stop) = (
                     (int(low), int(high)) for low, high in block.toranges()
                 )
@@ -195,14 +187,9 @@ class RasterAssignment:
             open_raster(self._footprint, parameter="footprint") as footprint,
             open_raster(self._population, parameter="population") as population,
         ):
-            for window in _windows(self.shape, self._block_shape):
-                with _aligned_population_reader(
-                    population,
-                    crs=self.crs,
-                    transform=self.transform,
-                    window=window,
-                ) as aligned:
-                    values = aligned.read(1, masked=True)
+            aligned = AlignedPopulation(population, self.crs, self.transform)
+            for window in self._grid.windows():
+                values = aligned.read(window)
                 yield (
                     window,
                     footprint.read(self.footprint_band, window=window, masked=True),
@@ -291,7 +278,7 @@ def assign_raster_population(
         shape = footprint_reader.shape
         transform = footprint_reader.transform
         bounds = footprint_reader.bounds
-        block_shape = _safe_block_shape(
+        grid = BlockGrid.for_source(
             footprint_reader.block_shapes[selected_band - 1],
             shape,
         )
@@ -349,13 +336,9 @@ def assign_raster_population(
             # and no reason to warp every block just to add up zeros.
             aligned_total = 0.0
         else:
-            aligned_total = _aligned_population_total(
-                population_reader,
-                crs=footprint_crs,
-                transform=transform,
-                shape=shape,
-                block_shape=block_shape,
-            )
+            aligned_total = AlignedPopulation(
+                population_reader, footprint_crs, transform
+            ).total(grid)
 
     tolerance = resolve_conservation_tolerance(
         conservation_tolerance,
@@ -410,7 +393,7 @@ def assign_raster_population(
         attrs=attrs,
         _footprint=footprint_source,
         _population=population_source,
-        _block_shape=block_shape,
+        _grid=grid,
     )
 
 
@@ -1205,7 +1188,6 @@ def _population_in_footprint(
     return total, min(float(np.clip(supported / area, 0.0, 1.0)), _JUST_BELOW_ONE)
 
 
-@contextmanager
 def _aligned_population_reader(
     population: DatasetReader,
     *,
@@ -1260,144 +1242,3 @@ def _aligned_population_reader(
         warp_mem_limit=64,
     ) as aligned:
         yield aligned
-
-
-def _aligned_population_total(
-    population: DatasetReader,
-    *,
-    crs: CRS,
-    transform: Affine,
-    shape: tuple[int, int],
-    block_shape: tuple[int, int],
-) -> float:
-    """Add up the population on the footprint grid, one block of cells at a time.
-
-    Args:
-        population: The open population raster.
-        crs: The footprint coordinate system.
-        transform: The transform of the footprint grid, which places its cells on the map.
-        shape: The footprint grid shape as rows and columns.
-        block_shape: The size of each block of cells read at a time.
-
-    Returns:
-        float: The total population on the footprint grid.
-
-    Raises:
-        ValueError: If the population on the footprint grid has values that are
-            negative or not real numbers.
-
-    Examples:
-        >>> import rasterio
-        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-        ...     _aligned_population_total(
-        ...         raster,
-        ...         crs=raster.crs,
-        ...         transform=raster.transform,
-        ...         shape=raster.shape,
-        ...         block_shape=(256, 256),
-        ...     )
-        10.0
-    """
-    total = 0.0
-    for window in _windows(shape, block_shape):
-        with _aligned_population_reader(
-            population,
-            crs=crs,
-            transform=transform,
-            window=window,
-        ) as aligned:
-            values = aligned.read(1, masked=True)
-        valid = np.asarray(values.compressed(), dtype=float)
-        if not np.isfinite(valid).all():  # pragma: no cover
-            raise ValueError(
-                "Population on the footprint grid has values that are not real numbers, other than no-data."
-            )
-        if (valid < 0).any():  # pragma: no cover
-            raise ValueError("Population on the footprint grid has negative values.")
-        total += float(valid.sum(dtype=np.float64))
-    return total
-
-
-def _safe_block_shape(
-    block_shape: tuple[int, int],
-    shape: tuple[int, int],
-) -> tuple[int, int]:
-    """Choose the size of the blocks of cells to read at a time.
-
-    Very large source blocks are capped, so each read stays small. Very small
-    ones, such as the one-row blocks of a file stored row by row, are raised,
-    because each block costs a fixed amount of set-up time.
-
-    Args:
-        block_shape: The block size of the source, as rows and columns.
-        shape: The grid shape as rows and columns.
-
-    Returns:
-        tuple[int, int]: The block size, from 64 to 256 in each direction, and
-        never larger than the grid.
-
-    Examples:
-        >>> _safe_block_shape((1024, 1024), (500, 100))
-        (256, 100)
-        >>> _safe_block_shape((1, 43200), (21600, 43200))
-        (64, 256)
-    """
-    rows = max(block_shape[0], _SMALLEST_BLOCK_SHAPE[0])
-    columns = max(block_shape[1], _SMALLEST_BLOCK_SHAPE[1])
-    return (
-        min(rows, _DEFAULT_BLOCK_SHAPE[0], shape[0]),
-        min(columns, _DEFAULT_BLOCK_SHAPE[1], shape[1]),
-    )
-
-
-def _split_window(window: Window, block_shape: tuple[int, int]) -> Iterator[Window]:
-    """Cut a window into blocks no larger than the block size.
-
-    Args:
-        window: The window to cut. Its offsets and sizes are whole numbers.
-        block_shape: The largest block, as rows and columns.
-
-    Yields:
-        rasterio.windows.Window: Blocks that together cover the window.
-
-    Examples:
-        >>> len(list(_split_window(Window(2, 2, 5, 5), (3, 3))))
-        4
-    """
-    (row_start, row_stop), (col_start, col_stop) = window.toranges()
-    row_start, row_stop = int(row_start), int(row_stop)
-    col_start, col_stop = int(col_start), int(col_stop)
-    for row in range(row_start, row_stop, block_shape[0]):
-        for column in range(col_start, col_stop, block_shape[1]):
-            yield Window.from_slices(
-                (row, min(row + block_shape[0], row_stop)),
-                (column, min(column + block_shape[1], col_stop)),
-            )
-
-
-def _windows(
-    shape: tuple[int, int],
-    block_shape: tuple[int, int],
-) -> Iterator[Window]:
-    """Yield blocks of cells from top to bottom and from left to right.
-
-    Args:
-        shape: The grid shape as rows and columns.
-        block_shape: The size of each block, as rows and columns.
-
-    Yields:
-        rasterio.windows.Window: One block of cells. Blocks at the edges may be
-        smaller.
-
-    Examples:
-        >>> len(list(_windows((5, 5), (3, 3))))
-        4
-    """
-    height, width = shape
-    block_height, block_width = block_shape
-    for row in range(0, height, block_height):
-        for column in range(0, width, block_width):
-            yield Window.from_slices(
-                (row, min(row + block_height, height)),
-                (column, min(column + block_width, width)),
-            )

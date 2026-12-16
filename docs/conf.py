@@ -35,6 +35,7 @@ autosummary_generate = True
 nitpicky = True
 nitpick_ignore = [
     ("py:class", "Affine"),
+    ("py:class", "BlockGrid"),
     ("py:class", "BoundingBox"),
     ("py:class", "CRS"),
     ("py:class", "DatasetReader"),

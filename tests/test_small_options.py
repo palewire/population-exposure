@@ -12,7 +12,7 @@ from rasterio.transform import from_origin
 from shapely.geometry import box
 
 import population_exposure as pe
-from population_exposure import raster as raster_module
+from population_exposure import _blocks
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -175,7 +175,7 @@ def test_footprint_raster_outside_the_grid_with_partial_coverage(
     def fail(*args: object, **kwargs: object) -> float:
         raise AssertionError("A footprint outside the grid should not be warped.")
 
-    monkeypatch.setattr(raster_module, "_aligned_population_total", fail)
+    monkeypatch.setattr(_blocks.AlignedPopulation, "total", fail)
     population = write_grid(tmp_path / "p.tif", GRID, nodata=NODATA)
     footprint = write_grid(
         tmp_path / "h.tif",
