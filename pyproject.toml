@@ -167,7 +167,7 @@ addopts = [
     "--doctest-modules",
     "--strict-markers",
     "-m",
-    "not live",
+    "not live and not release",
     "--durations=10",
     "--durations-min=1.0",
 ]
@@ -181,6 +181,7 @@ markers = [
     "integration: Integration tests",
     "e2e: End-to-end tests",
     "live: Real downloads from official population data providers",
+    "release: Real-file population totals, run before a release with make release-check",
 ]
 filterwarnings = [
     "ignore::DeprecationWarning:pandas.*",

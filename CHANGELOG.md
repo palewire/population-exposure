@@ -8,6 +8,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Add release checks that count the world and the United States in every
+  catalog file through the package's own functions. `make release-check
+  CACHE=<folder>` runs them against a cache of downloaded files (about 30
+  minutes); they are skipped in ordinary test runs. The recorded totals, the
+  Natural Earth US outline and `scripts/update_release_totals.py` live with the
+  tests. Quick tests on the recorded totals run every time: each US total must
+  be 3.5% to 6% of its world total, and sources must agree within 5% for the
+  same year.
 - Check every downloaded or registered LandScan, GHSL and GPW file against the
   SHA-256 fingerprint of the file the publisher released. The fingerprints
   live in the package, and `scripts/update_checksums.py` rebuilds the list
