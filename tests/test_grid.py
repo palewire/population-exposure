@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
+import pandas as pd
 import pytest
 import rasterio
 from affine import Affine
@@ -13,8 +14,8 @@ from hypothesis import strategies as st
 from rasterio.transform import from_origin
 
 import population_exposure
-from population_exposure import grid_sum, sum_population_to_grid
-from population_exposure.grid_sum import GridOptions
+from population_exposure import assign_population, grid_sum, sum_population_to_grid
+from population_exposure.grid_sum import GridOptions, LongitudeLabels
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -56,8 +57,9 @@ def cell(frame, lon: float, lat: float):
 
 
 def test_is_public() -> None:
-    """The function is exported from the package."""
+    """The function and its label choices are exported from the package."""
     assert "sum_population_to_grid" in population_exposure.__all__
+    assert "LongitudeLabels" in population_exposure.__all__
 
 
 def test_seam_cell_gets_both_ends(one_degree) -> None:
@@ -72,16 +74,6 @@ def test_seam_cell_gets_both_ends(one_degree) -> None:
     assert frame.population.sum() == values.sum()
 
 
-def test_without_wrapping_the_sliver_has_its_own_column(one_degree) -> None:
-    """With the seam left alone, the sliver at 180 is its own column."""
-    path, values = one_degree
-    frame = sum_population_to_grid(path, cell_size=2.0, wrap_seam=False)
-    assert cell(frame, -180.0, 0.0).population == values[89:91, 0].sum()
-    assert cell(frame, 180.0, 0.0).population == values[89:91, 359].sum()
-    assert len(frame) == 181 * 91
-    assert frame.population.sum() == values.sum()
-
-
 def test_polar_cells_are_cut_off_at_the_pole(one_degree) -> None:
     """Cells centered on the poles hold only the half cell inside the raster."""
     path, values = one_degree
@@ -91,32 +83,21 @@ def test_polar_cells_are_cut_off_at_the_pole(one_degree) -> None:
     assert frame.latitude.iloc[-1] == -90.0
 
 
-def test_edges_on_multiples(one_degree) -> None:
-    """Cells can sit with their edges on multiples, with no seam."""
-    path, values = one_degree
-    frame = sum_population_to_grid(path, cell_size=6.0, centers_on_multiples=False)
-    assert len(frame) == 60 * 30
-    assert cell(frame, -177.0, 87.0).population == values[0:6, 0:6].sum()
-    assert frame.population.sum() == values.sum()
-
-
 def test_no_data_is_nan_unless_filled(tmp_path: Path) -> None:
     """Cells with no data are NaN, and a fill value is only used on request."""
     values = np.full((12, 24), 10)
-    values[0:2, 0:2] = NODATA
-    values[2, 2] = NODATA
+    values[3:5, 9:11] = NODATA  # all of the 30 degree cell centered on -30, 30
+    values[7, 13] = NODATA  # one of four raster cells in the cell on 30, -30
     path = write_world(tmp_path / "gappy.tif", values)
-    frame = sum_population_to_grid(path, cell_size=30.0, centers_on_multiples=False)
-    empty = cell(frame, -165.0, 75.0)
+    frame = sum_population_to_grid(path, cell_size=30.0)
+    empty = cell(frame, -30.0, 30.0)
     assert np.isnan(empty.population)
     assert empty.data_fraction == 0.0
-    partial = cell(frame, -135.0, 45.0)
+    partial = cell(frame, 30.0, -30.0)
     assert partial.population == 10 * 3
     assert partial.data_fraction == pytest.approx(3 / 4)
-    filled = sum_population_to_grid(
-        path, cell_size=30.0, centers_on_multiples=False, fill_value=0.0
-    )
-    assert cell(filled, -165.0, 75.0).population == 0.0
+    filled = sum_population_to_grid(path, cell_size=30.0, fill_value=0.0)
+    assert cell(filled, -30.0, 30.0).population == 0.0
     assert not filled.population.isna().any()
     assert filled.population.sum() == frame.population.sum()
 
@@ -162,8 +143,7 @@ def test_projected_raster_is_refused(tmp_path: Path) -> None:
 def test_options_have_defaults() -> None:
     """The options model fills in the defaults."""
     options = GridOptions(cell_size=0.25)
-    assert options.centers_on_multiples
-    assert options.wrap_seam
+    assert options.longitude_labels is LongitudeLabels.STARTS_AT_MINUS_180
     assert options.fill_value is None
 
 
@@ -172,13 +152,12 @@ def test_options_have_defaults() -> None:
     seed=st.integers(0, 1000),
     resolution=st.sampled_from([10.0, 15.0, 30.0]),
     cell_size=st.sampled_from([5.0, 7.5, 12.0, 20.0, 45.0]),
-    centered=st.booleans(),
-    wrap=st.booleans(),
+    labels=st.sampled_from(list(LongitudeLabels)),
     gaps=st.booleans(),
     rows=st.integers(1, 5),
 )
 def test_grid_keeps_every_person(
-    tmp_path_factory, seed, resolution, cell_size, centered, wrap, gaps, rows
+    tmp_path_factory, seed, resolution, cell_size, labels, gaps, rows
 ) -> None:
     """Totals match, nothing is negative, and the cell count is right."""
     rng = np.random.default_rng(seed)
@@ -191,8 +170,7 @@ def test_grid_keeps_every_person(
     frame = sum_population_to_grid(
         path,
         cell_size=cell_size,
-        centers_on_multiples=centered,
-        wrap_seam=wrap,
+        longitude_labels=labels,
         rows_per_chunk=rows,
     )
     assert frame.population.sum() == pytest.approx(values[values != NODATA].sum())
@@ -200,7 +178,7 @@ def test_grid_keeps_every_person(
     assert frame.data_fraction.between(0, 1).all()
 
     steps = np.arange(-1000, 1000)
-    centers = (steps + (0.0 if centered else 0.5)) * cell_size
+    centers = steps * cell_size
     for low, high, found in (
         (-180, 180, frame.longitude.nunique()),
         (-90, 90, frame.latitude.nunique()),
@@ -209,8 +187,8 @@ def test_grid_keeps_every_person(
             centers - cell_size / 2 < high - 1e-9
         )
         expected = inside.sum()
-        if low == -180 and centered and wrap:
-            expected -= 1
+        if low == -180:
+            expected -= 1  # the date line is one column, not two
         assert found == expected
     assert len(frame) == frame.longitude.nunique() * frame.latitude.nunique()
 
@@ -303,3 +281,147 @@ def test_the_seam_cell_is_extracted_as_two_narrow_pieces(
 
     assert max(seen) <= 2.0
     assert cell(frame, -180.0, 0.0).population > 0
+
+
+STYLES = {
+    LongitudeLabels.STARTS_AT_MINUS_180: np.arange(-180.0, 180.0, 2.0),
+    LongitudeLabels.ENDS_AT_180: np.arange(-178.0, 182.0, 2.0),
+    LongitudeLabels.STARTS_AT_ZERO: np.arange(0.0, 360.0, 2.0),
+}
+
+
+@pytest.mark.parametrize("labels", list(STYLES))
+def test_each_choice_names_the_columns_with_its_own_numbers(
+    one_degree, labels: LongitudeLabels
+) -> None:
+    """The same 180 columns get different numbers, and no person moves."""
+    path, values = one_degree
+    frame = sum_population_to_grid(path, cell_size=2.0, longitude_labels=labels)
+
+    assert sorted(frame.longitude.unique()) == STYLES[labels].tolist()
+    assert len(frame) == 180 * 91
+    assert frame.population.sum() == values.sum()
+    # Rows run north to south, and within a row from the smallest longitude.
+    assert frame.latitude.is_monotonic_decreasing
+    assert (
+        frame.groupby("latitude", sort=False)
+        .longitude.apply(lambda row: row.is_monotonic_increasing)
+        .all()
+    )
+
+
+def test_the_date_line_column_is_named_minus_180_or_180(one_degree) -> None:
+    """The date line holds both edges of the raster, whatever it is called."""
+    path, values = one_degree
+    both_edges = values[89:91, 0].sum() + values[89:91, 359].sum()
+    called = {
+        LongitudeLabels.STARTS_AT_MINUS_180: -180.0,
+        LongitudeLabels.ENDS_AT_180: 180.0,
+        LongitudeLabels.STARTS_AT_ZERO: 180.0,
+    }
+    for labels, name in called.items():
+        frame = sum_population_to_grid(path, cell_size=2.0, longitude_labels=labels)
+        assert cell(frame, name, 0.0).population == both_edges
+        assert (frame.longitude == name).sum() == 91
+
+
+def test_new_york_is_minus_74_or_286(one_degree) -> None:
+    """A place west of Greenwich is negative, or counted round from 0 to 360."""
+    path, _ = one_degree
+    first = sum_population_to_grid(path, cell_size=2.0)
+    ends = sum_population_to_grid(
+        path, cell_size=2.0, longitude_labels=LongitudeLabels.ENDS_AT_180
+    )
+    zero = sum_population_to_grid(
+        path, cell_size=2.0, longitude_labels="starts_at_zero"
+    )
+
+    people = cell(first, -74.0, 40.0).population
+    assert cell(ends, -74.0, 40.0).population == people
+    assert cell(zero, 286.0, 40.0).population == people
+    assert cell(first, 0.0, 0.0).population == cell(zero, 0.0, 0.0).population
+
+
+@pytest.mark.parametrize("labels", list(STYLES))
+def test_each_choice_joins_to_a_table_in_the_same_style(
+    one_degree, labels: LongitudeLabels
+) -> None:
+    """Every square of a climate-style table finds its people, and none are lost."""
+    path, values = one_degree
+    people = sum_population_to_grid(path, cell_size=2.0, longitude_labels=labels)
+    squares = pd.DataFrame(
+        [(lat, lon) for lat in np.arange(-90.0, 91.0, 2.0) for lon in STYLES[labels]],
+        columns=["latitude", "longitude"],
+    )
+    squares["temperature"] = 20.0
+
+    joined = assign_population(squares, people, cell_columns=["longitude", "latitude"])
+
+    assert len(joined) == len(squares)
+    assert joined.population.sum() == values.sum()
+
+
+def test_a_table_in_another_style_is_refused_loudly(one_degree) -> None:
+    """Joining 0 to 360 squares to a grid named from -180 stops with an error."""
+    path, _ = one_degree
+    people = sum_population_to_grid(path, cell_size=2.0)
+    squares = pd.DataFrame(
+        [
+            (lat, lon)
+            for lat in np.arange(-90.0, 91.0, 2.0)
+            for lon in STYLES[LongitudeLabels.STARTS_AT_ZERO]
+        ],
+        columns=["latitude", "longitude"],
+    )
+
+    with pytest.raises(ValueError, match="no population row"):
+        assign_population(squares, people, cell_columns=["longitude", "latitude"])
+
+
+def test_a_region_is_named_the_same_way_as_the_world(tmp_path: Path) -> None:
+    """A raster that is only part of the world gets the same relabeling."""
+    path = tmp_path / "east_coast.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=10,
+        width=10,
+        count=1,
+        dtype="int32",
+        crs="EPSG:4326",
+        transform=from_origin(-80, 40, 1, 1),
+        nodata=NODATA,
+    ) as dataset:
+        dataset.write(np.arange(100, dtype="int32").reshape(10, 10), 1)
+
+    plain = sum_population_to_grid(path, cell_size=2.0)
+    zero = sum_population_to_grid(
+        path, cell_size=2.0, longitude_labels="starts_at_zero"
+    )
+
+    assert plain.longitude.min() == -80.0
+    assert zero.longitude.min() == 280.0
+    assert zero.longitude.tolist() == (plain.longitude + 360).tolist()
+    assert zero.population.tolist() == plain.population.tolist()
+
+
+def test_relabeling_leaves_numbers_already_in_range_exactly_alone() -> None:
+    """A longitude that already fits is not nudged by rounding."""
+    inside = np.array([-74.1, 0.0, 33.3])
+
+    assert (
+        LongitudeLabels.STARTS_AT_MINUS_180.relabel(inside).tolist() == inside.tolist()
+    )
+    assert LongitudeLabels.ENDS_AT_180.relabel(inside).tolist() == inside.tolist()
+    assert LongitudeLabels.STARTS_AT_ZERO.relabel(np.array([0.0, 33.3])).tolist() == [
+        0.0,
+        33.3,
+    ]
+
+
+def test_bad_label_choices_are_refused(one_degree) -> None:
+    """A choice that does not exist stops with a message that lists the real ones."""
+    path, _ = one_degree
+    with pytest.raises(ValueError, match="starts_at_zero"):
+        sum_population_to_grid(path, longitude_labels="0 to 360")

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 import geopandas as gpd
@@ -45,24 +46,119 @@ _EDGE_ROUNDING = 1e-9
 # Most of the map cells exactextract may hold in memory at one time.
 _MAX_CELLS_IN_MEMORY = 1_000_000
 
+# How close to the end of a label range a longitude may be, in degrees, and
+# still count as sitting on it.
+_LABEL_ROUNDING = _EDGE_ROUNDING * 1e3
+
+
+class LongitudeLabels(StrEnum):
+    """Which numbers name the columns of the grid.
+
+    The same column of cells can be named with different longitudes. The date
+    line (where the map wraps around, at 180 degrees east and 180 degrees west)
+    is the awkward spot: it can be called -180 or 180. And some data counts
+    east from 0 all the way round to 360. Pick the one your other table uses,
+    so the two tables can be joined with an exact match on longitude and
+    latitude.
+
+    With 0.25 degree cells, the columns are named like this:
+
+    =======================  ==============================  =====================
+    Choice                   Longitudes run from ... to ...  Date line column is
+    =======================  ==============================  =====================
+    ``STARTS_AT_MINUS_180``  -180.0, -179.75 ... 179.75      -180.0
+    ``ENDS_AT_180``          -179.75, -179.5 ... 180.0       180.0
+    ``STARTS_AT_ZERO``       0.0, 0.25 ... 359.75            180.0
+    =======================  ==============================  =====================
+
+    Greenwich is 0.0 in every choice. New York, at 74 degrees west, is -74.0 in
+    the first two and 286.0 in the third. Each choice uses every number in its
+    range once, so the grid has the same cells whichever you pick, and the
+    people in each cell do not change. Only the names change, and the rows are
+    ordered from north to south and, within a row, from the smallest longitude
+    to the largest.
+
+    Examples:
+        >>> LongitudeLabels.STARTS_AT_ZERO.relabel(np.array([-74.0, 0.0, 179.75]))
+        array([286.  ,   0.  , 179.75])
+        >>> LongitudeLabels.ENDS_AT_180.relabel(np.array([-180.0, -179.75, 179.75]))
+        array([ 180.  , -179.75,  179.75])
+        >>> LongitudeLabels("ends_at_180") is LongitudeLabels.ENDS_AT_180
+        True
+    """
+
+    STARTS_AT_MINUS_180 = "starts_at_minus_180"
+    ENDS_AT_180 = "ends_at_180"
+    STARTS_AT_ZERO = "starts_at_zero"
+
+    def relabel(self, longitudes: np.ndarray) -> np.ndarray:
+        """Give each longitude the name it has in this choice.
+
+        A longitude that is already in the range is left exactly as it is. One
+        that is not is moved by a whole number of full turns (360 degrees).
+
+        Args:
+            longitudes: Longitudes in degrees. Any whole number of turns away
+                from the range is fine.
+
+        Returns:
+            np.ndarray: The same places, named with this choice.
+
+        Examples:
+            >>> LongitudeLabels.STARTS_AT_MINUS_180.relabel(np.array([180.0, 90.0]))
+            array([-180.,   90.])
+        """
+        first = 0.0 if self is LongitudeLabels.STARTS_AT_ZERO else -180.0
+        turns = (longitudes - first) / 360.0
+        slack = _LABEL_ROUNDING / 360.0
+        if self is LongitudeLabels.ENDS_AT_180:
+            # The first label itself belongs one turn up, so the range is open
+            # at the start and closed at the end.
+            return longitudes - 360.0 * (np.ceil(turns - slack) - 1.0)
+        return longitudes - 360.0 * np.floor(turns + slack)
+
+    def apply(self, frame: pd.DataFrame) -> pd.DataFrame:
+        """Rename the longitudes of a grid, and put its rows in order.
+
+        Args:
+            frame: A grid with ``longitude`` and ``latitude`` columns.
+
+        Returns:
+            pd.DataFrame: A new table with this choice's longitudes. Rows run
+            from north to south, and within a row from the smallest longitude
+            to the largest.
+
+        Examples:
+            >>> grid = pd.DataFrame(
+            ...     {"longitude": [-180.0, 0.0], "latitude": [0.0, 0.0]}
+            ... )
+            >>> LongitudeLabels.STARTS_AT_ZERO.apply(grid)["longitude"].tolist()
+            [0.0, 180.0]
+        """
+        renamed = frame.assign(
+            longitude=self.relabel(frame["longitude"].to_numpy(dtype="float64"))
+        )
+        return renamed.sort_values(
+            ["latitude", "longitude"], ascending=[False, True], kind="stable"
+        ).reset_index(drop=True)
+
 
 class GridOptions(BaseModel):
     """The checked choices that describe the grid to build.
 
     Args:
         cell_size: Width and height of each grid cell, in degrees.
-        centers_on_multiples: True to put cell centers on multiples of
-            ``cell_size`` (so 0.25 degree cells are centered on -0.25, 0.0,
-            0.25 and cover -0.125 to 0.125). False to put cell edges on
-            multiples of ``cell_size`` instead.
-        wrap_seam: True to treat the line at -180 and 180 degrees as one place
-            when cells are centered on multiples of ``cell_size``.
+        longitude_labels: Which numbers name the columns, as a
+            ``LongitudeLabels`` choice or its text value.
         fill_value: What to put in cells with no population data, or None to
             leave them as NaN.
         rows_per_chunk: How many rows of grid cells to add up at one time.
 
     Raises:
         ValueError: If a choice cannot be used.
+
+    Cells are always centered on multiples of ``cell_size``, so 0.25 degree
+    cells are centered on -0.25, 0.0, 0.25 and cover -0.125 to 0.125.
 
     Examples:
         >>> GridOptions(cell_size=0.25).rows_per_chunk
@@ -77,8 +173,7 @@ class GridOptions(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     cell_size: float
-    centers_on_multiples: bool = True
-    wrap_seam: bool = True
+    longitude_labels: LongitudeLabels = LongitudeLabels.STARTS_AT_MINUS_180
     fill_value: float | None = None
     rows_per_chunk: int = 4
 
@@ -188,7 +283,7 @@ class _Axis:
             [[-1.0, -0.5], [-0.5, 0.5], [0.5, 1.0]]
         """
         size = options.cell_size
-        shift = -0.5 if options.centers_on_multiples else 0.0
+        shift = -0.5
         first = math.floor(low / size - shift + _EDGE_ROUNDING)
         last = math.ceil(high / size - shift - _EDGE_ROUNDING) - 1
         steps = np.arange(first, last + 1, dtype="float64")
@@ -272,9 +367,7 @@ class _CellLayout:
             and abs(east - 180.0) <= _EDGE_ROUNDING * 1e3
         )
         wraps = (
-            options.wrap_seam
-            and options.centers_on_multiples
-            and spans_world
+            spans_world
             and len(longitudes.centers) > 1
             and math.isclose(
                 longitudes.centers[0], -180.0, abs_tol=_EDGE_ROUNDING * 1e3
@@ -342,6 +435,7 @@ class GridSums:
         layout: Where the grid cells sit.
         fill_value: What to put in cells without data, or None for NaN.
         rows_per_chunk: How many rows of cells to handle at one time.
+        labels: Which numbers name the columns.
 
     Examples:
         >>> GridSums.__name__
@@ -354,6 +448,7 @@ class GridSums:
         layout: _CellLayout,
         fill_value: float | None,
         rows_per_chunk: int,
+        labels: LongitudeLabels,
     ) -> None:
         """Remember the raster and the grid.
 
@@ -362,6 +457,7 @@ class GridSums:
             layout: Where the grid cells sit.
             fill_value: What to put in cells without data, or None for NaN.
             rows_per_chunk: How many rows of cells to handle at one time.
+            labels: Which numbers name the columns.
 
         Examples:
             >>> GridSums.__init__.__name__
@@ -371,20 +467,22 @@ class GridSums:
         self.layout = layout
         self.fill_value = fill_value
         self.rows_per_chunk = rows_per_chunk
+        self.labels = labels
 
     def frame(self) -> pd.DataFrame:
         """Add up every row of cells and join the answers.
 
         Returns:
-            pd.DataFrame: One row per cell, from the north-west corner, with
-            ``longitude``, ``latitude``, ``population`` and ``data_fraction``.
+            pd.DataFrame: One row per cell, from north to south and from the
+            smallest longitude to the largest, with ``longitude``, ``latitude``,
+            ``population`` and ``data_fraction``.
 
         Examples:
             >>> GridSums.frame.__name__
             'frame'
         """
         parts = [self._chunk(rows) for rows in self.layout.chunks(self.rows_per_chunk)]
-        return pd.concat(parts, ignore_index=True)
+        return self.labels.apply(pd.concat(parts, ignore_index=True))
 
     def _chunk(self, rows: range) -> pd.DataFrame:
         """Add up one run of rows of cells.
@@ -452,8 +550,7 @@ def sum_population_to_grid(
     population: PopulationSource,
     *,
     cell_size: float = 0.25,
-    centers_on_multiples: bool = True,
-    wrap_seam: bool = True,
+    longitude_labels: LongitudeLabels | str = LongitudeLabels.STARTS_AT_MINUS_180,
     fill_value: float | None = None,
     rows_per_chunk: int = 4,
 ) -> pd.DataFrame:
@@ -465,14 +562,22 @@ def sum_population_to_grid(
     and latitude degrees, not on the ground. The raster is read a few rows of
     grid cells at a time, so a world file never has to be loaded whole.
 
-    The grid covers the raster's edges. Cells at the edges are cut off at the
-    raster, so the last cell next to the pole is shorter than the others. With
-    ``centers_on_multiples`` and a raster that covers the whole world, the
-    first column is centered on -180 degrees and covers -180.125 to -179.875
-    for 0.25 degree cells. Its western half is past the raster's edge, so the
-    matching sliver at the eastern end of the raster is added to it
-    (``wrap_seam``). Without that, the sliver gets a column of its own,
-    centered on 180 degrees.
+    The cells are centered on multiples of ``cell_size``, so 0.25 degree cells
+    are centered on -0.25, 0.0, 0.25 and cover -0.125 to 0.125. The grid covers
+    the raster's edges, and cells at the edges are cut off at the raster, so the
+    last cell next to the pole is shorter than the others. On a raster that
+    covers the whole world, the column on the date line covers -180.125 to
+    -179.875 for 0.25 degree cells. Its western half is past the raster's edge,
+    so the matching sliver at the eastern end of the raster is added to it, and
+    the date line is one column, never two.
+
+    ``longitude_labels`` picks the numbers that name the columns, so the table
+    can be joined to another one with an exact match. With 0.25 degree cells:
+
+    * ``STARTS_AT_MINUS_180`` names them -180.0, -179.75 ... 179.75. This is
+      the default.
+    * ``ENDS_AT_180`` names them -179.75, -179.5 ... 180.0.
+    * ``STARTS_AT_ZERO`` names them 0.0, 0.25 ... 359.75.
 
     The first run on a file also checks every population cell, the same way
     ``assign_population`` does, and remembers the answer for next time.
@@ -482,12 +587,9 @@ def sum_population_to_grid(
             catalog choice such as the ones ``assign_population`` accepts. It
             must have one band and use longitude and latitude in degrees.
         cell_size: Width and height of each grid cell, in degrees.
-        centers_on_multiples: True to center cells on multiples of
-            ``cell_size``. False to put cell edges on multiples of
-            ``cell_size`` instead.
-        wrap_seam: True to fold the sliver at the east end of a world raster
-            into the first column. Ignored unless the cells are centered on
-            multiples and the raster covers -180 to 180 degrees.
+        longitude_labels: Which numbers name the columns, as a
+            ``LongitudeLabels`` choice or its text value, such as
+            ``"starts_at_zero"``. The people in each cell do not change.
         fill_value: What to put in cells that have no population data. The
             default, None, leaves them as NaN so missing data is never
             mistaken for an empty place. Pass 0.0 to fill zeros.
@@ -495,10 +597,11 @@ def sum_population_to_grid(
             Smaller numbers use less memory.
 
     Returns:
-        pd.DataFrame: One row per cell, from north to south and from west to
-        east, with these columns:
+        pd.DataFrame: One row per cell, from north to south and, within a row,
+        from the smallest longitude to the largest, with these columns:
 
         * ``longitude`` and ``latitude``: the cell's center, in degrees.
+          ``longitude`` is named as ``longitude_labels`` says.
         * ``population``: the people in the cell. NaN when no part of the cell
           has population data, unless ``fill_value`` is set.
         * ``data_fraction``: the share, from 0 to 1, of the part of the cell
@@ -525,8 +628,7 @@ def sum_population_to_grid(
 
     options = GridOptions(
         cell_size=cell_size,
-        centers_on_multiples=centers_on_multiples,
-        wrap_seam=wrap_seam,
+        longitude_labels=longitude_labels,
         fill_value=fill_value,
         rows_per_chunk=rows_per_chunk,
     )
@@ -537,7 +639,13 @@ def sum_population_to_grid(
     with open_raster(source, parameter="population") as raster:
         source_total = check.total(raster, resolved, seen)
         layout = _CellLayout.for_raster(raster, options)
-        cells = GridSums(raster, layout, options.fill_value, options.rows_per_chunk)
+        cells = GridSums(
+            raster,
+            layout,
+            options.fill_value,
+            options.rows_per_chunk,
+            options.longitude_labels,
+        )
         frame = cells.frame()
     problem = _problem_with_cells(frame, layout, source_total)
     if problem is not None:

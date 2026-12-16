@@ -833,27 +833,81 @@ cells = pe.sum_population_to_grid("landscan-global-2024.tif", cell_size=0.25)
 cells.head()
 ```
 
-The result has one row per cell, from north to south and from west to east:
+The result has one row per cell, from north to south. Within a row, the cells
+run from the smallest longitude to the largest:
 
 - `longitude` and `latitude` are the center of the cell.
 - `population` is the number of people in the cell.
 - `data_fraction` is the share of the cell's area that has population data. It is measured over the part of the cell that lies inside the raster, so a cell at the edge, such as one centered on a pole, is not marked down for the part that sticks out past the edge.
 
-Some choices matter when you compare the result with another grid:
+Some things matter when you compare the result with another grid:
 
-- By default the cells are centered on multiples of the cell size, so the
-  0.25 degree cell at longitude 0.0 and latitude 0.0 covers -0.125 to 0.125.
-  Pass `centers_on_multiples=False` to put the cell edges on multiples
-  instead.
-- With centered cells on a world raster, the first column is centered on -180
-  degrees, and half of it is past the raster's western edge. By default that
-  half is filled from the raster's eastern end, as the line at -180 and 180
-  degrees is one place. Pass `wrap_seam=False` to give the eastern sliver its
-  own column centered on 180 degrees.
+- The cells are centered on multiples of the cell size, so the 0.25 degree cell
+  at longitude 0.0 and latitude 0.0 covers -0.125 to 0.125.
+- On a world raster, the column of cells on the date line is one column. Half of
+  it is past the raster's western edge, so that half is filled from the raster's
+  eastern end, because 180 degrees east and 180 degrees west are the same line.
+  How that one column is named is the next section.
 - Cells next to the poles are cut off at the raster, so they are shorter.
 - A cell with no population data is `NaN`, never zero. Pass `fill_value=0.0` if
   you want zeros. Check `data_fraction` to find cells that are only partly
   covered by data.
+
+### Naming the longitudes
+
+To join the grid to another table, the longitudes in both tables must be the
+same numbers. Data providers do not agree on them, and the disagreement is
+about the date line. The line at 180 degrees east is the same line as 180 degrees
+west, so the column of cells on it can be called -180 or 180. Some data skips
+negative numbers and counts east from 0 all the way round to 360.
+
+`longitude_labels` picks the numbers. These are the three choices, with 0.25
+degree cells:
+
+| Choice | First column | Last column | Date line column | New York (74 degrees west) |
+| --- | --- | --- | --- | --- |
+| `STARTS_AT_MINUS_180` (the default) | -180.0 | 179.75 | -180.0 | -74.0 |
+| `ENDS_AT_180` | -179.75 | 180.0 | 180.0 | -74.0 |
+| `STARTS_AT_ZERO` | 0.0 | 359.75 | 180.0 | 286.0 |
+
+Greenwich is 0.0 in all three, and a place east of Greenwich, such as Tokyo at
+139.75, has the same number in all three. The choices differ only for places
+west of Greenwich and for the date line column. Each choice uses every number in
+its range once, so the grid has the same cells whichever you pick, and no
+people move. Only the names change.
+
+To pick one, look at the smallest and largest longitude in the table you want to
+join to:
+
+```python
+climate["longitude"].agg(["min", "max"])
+```
+
+| Smallest | Largest | Choice | Where you see it |
+| --- | --- | --- | --- |
+| -180.0 | 179.75 | `STARTS_AT_MINUS_180` | ECMWF open forecast data |
+| -179.75 | 180.0 | `ENDS_AT_180` | ERA5 after its longitudes above 180 are lowered by 360, as ECMWF's own instructions describe |
+| 0.0 | 359.75 | `STARTS_AT_ZERO` | ERA5 as downloaded from the Copernicus Climate Data Store |
+
+With 1 degree cells the numbers are whole degrees instead: -180 to 179, then
+-179 to 180, then 0 to 359.
+
+```python
+import population_exposure as pe
+
+cells = pe.sum_population_to_grid(
+    "landscan-global-2024.tif",
+    cell_size=0.25,
+    longitude_labels=pe.LongitudeLabels.STARTS_AT_ZERO,
+)
+```
+
+You can also pass the choice as text, such as `longitude_labels="starts_at_zero"`.
+
+If the numbers do not match, the join stops with an error, and it says how many
+rows found no match. A table that runs from -180 to 179.75 joined to a grid
+named from 0 to 359.75, for example, fails on every row west of Greenwich, which
+is half of them.
 
 The raster is read a few rows of cells at a time (`rows_per_chunk`), so a world
 file never has to be loaded whole. The function raises an error if the people
@@ -866,7 +920,8 @@ of 0.25-degree cells keyed by their center points. A population table keyed by
 the same longitude and latitude points, such as one made with
 `pe.sum_population_to_grid()`, can be joined to it with an exact match on cell
 coordinates. `pe.assign_population()` does that match. It does not overlay
-shapes on a map. The values below are small, made-up numbers.
+shapes on a map. The longitudes in both tables must be named the same way. See
+"Naming the longitudes" above. The values below are small, made-up numbers.
 
 ```python
 import pandas as pd
@@ -928,6 +983,8 @@ The public API is kept small on purpose.
    :members: close, closed
 
 .. autofunction:: population_exposure.sum_population_to_grid
+
+.. autoclass:: population_exposure.LongitudeLabels
 
 .. autoclass:: population_exposure.RasterAssignment
    :members: read, iter_blocks

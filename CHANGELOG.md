@@ -84,6 +84,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Add `longitude_labels` to `sum_population_to_grid()`, with a new `LongitudeLabels`
+  choice: `STARTS_AT_MINUS_180` (the default, -180 to 179.75 for 0.25 degree cells,
+  as in ECMWF open forecast data), `ENDS_AT_180` (-179.75 to 180) and
+  `STARTS_AT_ZERO` (0 to 359.75, as in ERA5 from the Copernicus Climate Data
+  Store). The grid has the same cells and people whichever you pick; only the
+  longitude names change, so the table joins to climate data with an exact
+  match. Rows now run from north to south and, within a row, from the smallest
+  longitude to the largest.
+- Remove the `centers_on_multiples` and `wrap_seam` options from
+  `sum_population_to_grid()`. Cells are always centered on multiples of the cell
+  size, and the column on the date line is always one column.
 - Stop accepting an open Rasterio reader as `population`, for `assign_population`
   and `sum_population_to_grid`. It now raises a `TypeError` that says to pass the
   file's path or make a `pe.PopulationGrid`. The package could not tell whether the
