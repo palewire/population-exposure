@@ -127,7 +127,7 @@ def test_changed_size_is_read_again(tmp_path: Path, scans: list[int]) -> None:
 def test_garbled_record_is_ignored(tmp_path: Path, scans: list[int]) -> None:
     path = write_population(tmp_path / "pop.tif")
     assign_population(footprint(), path)
-    folder = _cache.cache_root(None) / "validation"
+    folder = _cache.Cache.resolve().root / "validation"
     records = list(folder.glob("*.json"))
     assert records
     for record in records:
@@ -142,7 +142,7 @@ def test_record_for_other_file_version_is_ignored(
 ) -> None:
     path = write_population(tmp_path / "pop.tif")
     assign_population(footprint(), path)
-    folder = _cache.cache_root(None) / "validation"
+    folder = _cache.Cache.resolve().root / "validation"
     for record in folder.glob("*.json"):
         data = json.loads(record.read_text(encoding="utf-8"))
         data["population_total"] = 999.0
@@ -191,7 +191,7 @@ def test_in_memory_raster_is_never_cached(scans: list[int]) -> None:
             assert assign_population(footprint(), dataset)["population"].iloc[0] == 10.0
             assert assign_population(footprint(), dataset)["population"].iloc[0] == 10.0
     assert len(scans) == 2
-    assert not list((_cache.cache_root(None) / "validation").glob("*.json"))
+    assert not list((_cache.Cache.resolve().root / "validation").glob("*.json"))
 
 
 def test_caller_owned_reader_is_always_read_in_full(
@@ -237,7 +237,7 @@ def test_file_with_a_sidecar_is_never_reused(tmp_path: Path, scans: list[int]) -
 def test_huge_number_in_a_record_is_ignored(tmp_path: Path, scans: list[int]) -> None:
     path = write_population(tmp_path / "pop.tif")
     assign_population(footprint(), path)
-    for record in (_cache.cache_root(None) / "validation").glob("*.json"):
+    for record in (_cache.Cache.resolve().root / "validation").glob("*.json"):
         text = record.read_text(encoding="utf-8")
         data = json.loads(text)
         data["population_total"] = 10**400
@@ -298,9 +298,7 @@ def test_verified_receipt_total_skips_the_full_read(
 ) -> None:
     path = write_population(tmp_path / "pop.tif")
     receipt = path.with_suffix(".tif.json")
-    _cache.write_receipt(
-        path,
-        receipt,
+    _cache.Receipt(path, receipt).write(
         info=populations.info("worldpop-global-1km:2020"),
         sha256=sha256_file(path),
         observed={"population_total": 10.0},
@@ -317,9 +315,7 @@ def test_receipt_that_no_longer_matches_the_file_is_not_trusted(
 ) -> None:
     path = write_population(tmp_path / "pop.tif")
     receipt = path.with_suffix(".tif.json")
-    _cache.write_receipt(
-        path,
-        receipt,
+    _cache.Receipt(path, receipt).write(
         info=populations.info("worldpop-global-1km:2020"),
         sha256=sha256_file(path),
         observed={"population_total": 10.0},
@@ -406,7 +402,7 @@ def test_bad_saved_record_is_ignored_and_the_file_is_read_again(
     assign_population(footprint(), path)
     key = FileKey.from_path(path)
     assert key is not None
-    record = _cache.cache_root(None) / "validation" / key.record_name
+    record = _cache.Cache.resolve().root / "validation" / key.record_name
     fields = json.loads(record.read_text(encoding="utf-8"))
     fields["population_total"] = 999.0
     change(fields)

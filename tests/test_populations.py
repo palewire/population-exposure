@@ -28,7 +28,6 @@ from population_exposure.populations import (
     _api,
     _cache,
     _deliveries,
-    _installer,
     _landscan,
     _selection,
     _sources,
@@ -489,14 +488,14 @@ def test_failed_refresh_receipt_write_rolls_back_file_and_receipt(
         fake_downloader_from(second_fixture, []),
     )
 
-    def fail_receipt(*args, **kwargs):
-        target_receipt = args[1]
+    def fail_receipt(self, *args, **kwargs):
+        target_receipt = self.path
         target_receipt.with_suffix(f"{target_receipt.suffix}.partial").write_text(
             "partial"
         )
         raise OSError("disk full")
 
-    monkeypatch.setattr(_installer, "write_receipt", fail_receipt)
+    monkeypatch.setattr(_cache.Receipt, "write", fail_receipt)
     with pytest.raises(OSError, match="disk full"):
         populations.download(
             "worldpop-global-1km:2020",
@@ -1014,8 +1013,8 @@ def test_landscan_download_starts_over_instead_of_resuming(
 ) -> None:
     use_tiny_source(monkeypatch, "landscan-global")
     fake_landscan_form(monkeypatch, [])
-    entry = _cache.cache_entry(
-        tmp_path / "cache", _sources.SOURCES["landscan-global"], 2024
+    entry = _cache.Cache(tmp_path / "cache").entry(
+        _sources.SOURCES["landscan-global"], 2024
     )
     stale = entry.partial.with_suffix(".zip.partial")
     stale.parent.mkdir(parents=True)

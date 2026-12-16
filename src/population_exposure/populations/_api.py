@@ -18,12 +18,9 @@ from rasterio.io import DatasetReader
 
 from population_exposure._validation_cache import ValidationCache, ValidationRecord
 from population_exposure.populations._cache import (
-    assignment_metadata,
-    cache_entry,
-    cache_root,
+    Cache,
+    Receipt,
     offline_enabled,
-    verified_receipt,
-    write_receipt,
 )
 from population_exposure.populations._deliveries import (
     Delivery,
@@ -228,10 +225,10 @@ def download(
         if source.delivery == "landscan"
         else None
     )
-    entry = cache_entry(cache_root(cache_dir), source, year)
+    entry = Cache.resolve(cache_dir).entry(source, year)
     is_offline = offline_enabled(offline)
 
-    cached = verified_receipt(entry.raster, entry.receipt, selection=selection)
+    cached = entry.stored_receipt.verified(selection=selection)
     if cached is not None and not refresh:
         _require_cached_fingerprint(source, selected, cached)
         return entry.raster
@@ -241,11 +238,7 @@ def download(
     entry.directory.mkdir(parents=True, exist_ok=True)
     try:
         with FileLock(entry.lock, timeout=_LOCK_TIMEOUT_SECONDS):
-            cached = verified_receipt(
-                entry.raster,
-                entry.receipt,
-                selection=selection,
-            )
+            cached = entry.stored_receipt.verified(selection=selection)
             if cached is not None and not refresh:
                 _require_cached_fingerprint(source, selected, cached)
                 return entry.raster
@@ -308,7 +301,7 @@ def register(
         raise ValueError(
             f"The population file to register does not exist or is not a file: {original}."
         )
-    entry = cache_entry(cache_root(cache_dir), source, year)
+    entry = Cache.resolve(cache_dir).entry(source, year)
     entry.directory.mkdir(parents=True, exist_ok=True)
 
     try:
@@ -354,9 +347,7 @@ def register(
                 )
                 sha256 = sha256_file(entry.raster)
                 source.require_known_checksum(selected, sha256)
-                write_receipt(
-                    entry.raster,
-                    entry.receipt,
+                entry.stored_receipt.write(
                     info=selected,
                     sha256=sha256,
                     observed=observed,
@@ -565,10 +556,10 @@ def _metadata_from_adjacent_receipt(path: Path) -> Mapping[str, object]:
         {}
     """
     receipt_path = path.with_suffix(f"{path.suffix}.json")
-    receipt = verified_receipt(path, receipt_path, selection=None)
+    receipt = Receipt(path, receipt_path).verified(selection=None)
     if receipt is None:
         return MappingProxyType({})
-    return MappingProxyType(assignment_metadata(receipt))
+    return MappingProxyType(Receipt.assignment_metadata(receipt))
 
 
 def _reader_local_path(
@@ -671,7 +662,7 @@ def _require_cached_fingerprint(
 ) -> None:
     """Stop if a saved copy's receipt shows a fingerprint other than the known one.
 
-    The receipt already records the file's SHA-256, and ``verified_receipt``
+    The receipt already records the file's SHA-256, and ``Receipt.verified``
     has checked that the file is unchanged since, so this needs no new
     hashing. It catches copies saved before the fingerprint was known.
 
