@@ -28,6 +28,7 @@ from population_exposure.populations import (
     _api,
     _cache,
     _deliveries,
+    _installer,
     _landscan,
     _selection,
     _sources,
@@ -495,7 +496,7 @@ def test_failed_refresh_receipt_write_rolls_back_file_and_receipt(
         )
         raise OSError("disk full")
 
-    monkeypatch.setattr(_api, "write_receipt", fail_receipt)
+    monkeypatch.setattr(_installer, "write_receipt", fail_receipt)
     with pytest.raises(OSError, match="disk full"):
         populations.download(
             "worldpop-global-1km:2020",
