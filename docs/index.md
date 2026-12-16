@@ -675,7 +675,7 @@ yourself. The error message tells you this.
 | `population_source_total` | The total of the valid population counts in the source raster. |
 | `population_covered_total` | The source population counted inside the footprint, using coverage-weighted allocation. |
 | `population_aligned_total` | The population total after it was lined up with the footprint grid. |
-| `population_conservation_relative_difference` | The difference between the two totals caused by moving the counts to the new grid, as a share of the covered total. It is a check on the math. It does not measure completeness or margin of error. |
+| `population_conservation_relative_difference` | The difference between the two totals caused by moving the counts to the new grid, as a share of the covered total. It is a check on the math. It does not measure completeness or margin of error. A value around `1e-10` is ordinary rounding from adding billions of numbers: on the LandScan 2024 world file moved onto a 0.25 degree world grid, the totals differ by about 1.5 people out of 8.06 billion. |
 | `population_conservation_tolerance` | The difference that was allowed. |
 | `population_coverage_fraction` | The share of the footprint grid that sits inside the population raster's outer edge, from 0 to 1. It is measured on the flat coordinate grid the population raster uses. |
 | `population_coverage_complete` | `True` when the whole footprint grid sits inside that edge. |
