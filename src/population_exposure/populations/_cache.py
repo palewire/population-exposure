@@ -6,15 +6,17 @@ import json
 import math
 import os
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from filelock import FileLock, Timeout
 from platformdirs import user_cache_path
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Generator, Mapping
 
     from population_exposure.populations._models import SelectionInfo
     from population_exposure.populations._sources import SourceSpec
@@ -23,6 +25,7 @@ CACHE_ENV = "POPULATION_EXPOSURE_CACHE_DIR"
 OFFLINE_ENV = "POPULATION_EXPOSURE_OFFLINE"
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 _FALSY = frozenset({"0", "false", "no", "off", ""})
+_LOCK_TIMEOUT_SECONDS = 300
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +59,31 @@ class CacheEntry:
             True
         """
         return Receipt(self.raster, self.receipt)
+
+    @contextmanager
+    def locked(self, selection: str) -> Generator[None]:
+        """Hold this entry's lock, so two processes never change it at once.
+
+        Args:
+            selection: The ``source:year`` choice, used in the error message.
+
+        Yields:
+            Nothing. The lock is held until the block ends.
+
+        Raises:
+            ValueError: If another process holds the lock for too long.
+
+        Examples:
+            >>> with entry.locked("worldpop-global-1km:2020"):  # doctest: +SKIP
+            ...     pass
+        """
+        try:
+            with FileLock(self.lock, timeout=_LOCK_TIMEOUT_SECONDS):
+                yield
+        except Timeout as error:
+            raise ValueError(
+                f"Timed out waiting for another process to finish {selection!r}."
+            ) from error
 
 
 @dataclass(frozen=True, slots=True)

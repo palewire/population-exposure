@@ -295,12 +295,9 @@ def assign_raster_population(
         footprint_outline = raster_footprint(footprint_reader)
 
     from population_exposure._validation_cache import PopulationCheck
-    from population_exposure.populations._api import (
-        metadata_for_reader,
-        resolve_for_assignment,
-    )
+    from population_exposure.populations._api import ResolvedPopulation
 
-    resolved_population = resolve_for_assignment(population)
+    resolved_population = ResolvedPopulation.from_input(population)
     population_source = normalize_raster_source(
         resolved_population.source,
         parameter="population",
@@ -316,8 +313,7 @@ def assign_raster_population(
             allow_reprojection=allow_reprojection,
         )
         source_total = check.total(population_reader, resolved_population, seen)
-        population_metadata = metadata_for_reader(
-            resolved_population,
+        population_metadata = resolved_population.metadata_for(
             population_reader,
             total=source_total,
         )

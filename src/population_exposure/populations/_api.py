@@ -7,38 +7,24 @@ as ``"worldpop-global-1km:2020"``.
 from __future__ import annotations
 
 import os
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-from filelock import FileLock, Timeout
 from rasterio.io import DatasetReader
 
 from population_exposure._validation_cache import ValidationCache, ValidationRecord
-from population_exposure.populations._cache import (
-    Cache,
-    Receipt,
-    offline_enabled,
-)
-from population_exposure.populations._deliveries import (
-    Delivery,
-    RetryPolicy,
-    remove_if_file,
-)
+from population_exposure.populations._cache import Receipt
+from population_exposure.populations._downloads import CatalogDownload
 from population_exposure.populations._http import sha256_file
-from population_exposure.populations._installer import Installer
 from population_exposure.populations._landscan import (
     DEFAULT_EMAIL,
-    LandScanForm,
     LandScanPrimaryUse,
     LandScanSector,
 )
-from population_exposure.populations._raster import (
-    observed_raster_facts,
-    validate_catalog_raster,
-)
+from population_exposure.populations._raster import observed_raster_facts
+from population_exposure.populations._registration import Registration
 from population_exposure.populations._selection import (
     looks_like_selection,
     parse_selection,
@@ -51,13 +37,7 @@ if TYPE_CHECKING:
 
     from population_exposure.grid import PopulationSource
     from population_exposure.populations._models import SelectionInfo, SourceInfo
-    from population_exposure.populations._sources import SourceSpec
     from population_exposure.raster import RasterSource
-
-_COPY_CHUNK_SIZE = 1024 * 1024
-_MAX_REGISTERED_BYTES = 10_000_000_000
-_LOCK_TIMEOUT_SECONDS = 300
-_MAX_RETRIES = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +76,158 @@ class ResolvedPopulation:
         if not isinstance(observed, dict):
             return None
         return ValidationRecord.clean_total(observed.get("population_total"))
+
+    @classmethod
+    def from_input(cls, population: PopulationSource) -> ResolvedPopulation:
+        """Turn a catalog choice into a file, and pass paths and open readers through.
+
+        Args:
+            population: A catalog choice, a file path, an open Rasterio reader,
+                or a ``PopulationGrid``.
+
+        Returns:
+            The raster to use, plus any catalog facts found in a trusted
+            receipt.
+
+        Raises:
+            TypeError: If ``population`` is not a path, text, or open reader.
+            ValueError: If a path does not point to a file. Catalog choices are
+                downloaded with ``download``, which raises it for a bad choice
+                or a failed download.
+
+        Examples:
+            >>> ResolvedPopulation.from_input("population.tif")  # doctest: +SKIP
+            ResolvedPopulation(source=PosixPath('population.tif'), metadata=mappingproxy({}))
+        """
+        # Imported here because the grid module imports this one.
+        from population_exposure.grid import PopulationGrid
+
+        if isinstance(population, PopulationGrid):
+            return population.resolved
+        if isinstance(population, DatasetReader):
+            return cls(population, MappingProxyType({}))
+        if isinstance(population, os.PathLike):
+            return cls._from_file(Path(population).expanduser())
+        if isinstance(population, str):
+            path = Path(population).expanduser()
+            if path.is_file():
+                return cls._from_file(path)
+            if looks_like_selection(population):
+                return cls._from_file(download(population))
+            raise ValueError(
+                f"The population raster path does not exist or is not a file: {path}."
+            )
+        raise TypeError(
+            "population must be a GeoTIFF path, a catalog choice, or an open "
+            "Rasterio DatasetReader."
+        )
+
+    @classmethod
+    def _from_file(cls, path: Path) -> ResolvedPopulation:
+        """Wrap a local file, with the facts from a receipt saved beside it.
+
+        Args:
+            path: Path to a local raster.
+
+        Returns:
+            The raster to use, plus any facts found in a trusted receipt.
+
+        Raises:
+            ValueError: If the path does not point to a file.
+
+        Examples:
+            >>> ResolvedPopulation._from_file(Path("population.tif"))  # doctest: +SKIP
+        """
+        if not path.is_file():
+            raise ValueError(
+                f"The population raster path does not exist or is not a file: {path}."
+            )
+        return cls(path, cls._adjacent_receipt_metadata(path))
+
+    @staticmethod
+    def _adjacent_receipt_metadata(path: Path) -> Mapping[str, object]:
+        """Load catalog facts, but only from a valid receipt saved beside the file.
+
+        Args:
+            path: Path to a local raster. Its receipt sits beside it.
+
+        Returns:
+            Read-only catalog facts from the receipt, or an empty mapping if
+            there is no valid receipt.
+
+        Examples:
+            >>> dict(ResolvedPopulation._adjacent_receipt_metadata(Path("missing.tif")))
+            {}
+        """
+        receipt_path = path.with_suffix(f"{path.suffix}.json")
+        receipt = Receipt(path, receipt_path).verified(selection=None)
+        if receipt is None:
+            return MappingProxyType({})
+        return MappingProxyType(Receipt.assignment_metadata(receipt))
+
+    def metadata_for(
+        self,
+        reader: DatasetReader,
+        *,
+        total: float,
+    ) -> Mapping[str, object]:
+        """Return facts about the population source, for the result.
+
+        For a catalog file, the facts come from its receipt. For a file the
+        user supplied, they are read from the raster.
+
+        Args:
+            reader: The open raster reader.
+            total: The population total, already measured from the raster.
+
+        Returns:
+            Receipt facts for catalog files, or facts read from the raster for
+            a file the user supplied.
+
+        Examples:
+            >>> resolved.metadata_for(reader, total=1000.0)  # doctest: +SKIP
+            {'source_id': 'custom', ...}
+        """
+        if self.metadata:
+            return dict(self.metadata)
+        observed = observed_raster_facts(reader, total=total)
+        metadata: dict[str, object] = {
+            "source_id": "custom",
+            "units": observed.get("units"),
+            "population_meaning": "caller-supplied",
+            "observed": observed,
+            "processing_note": (
+                "Population-count raster supplied by the user. No publisher "
+                "license or citation was guessed."
+            ),
+        }
+        path = self._local_path(reader)
+        if path is not None:
+            metadata["local_path"] = str(path.resolve())
+            metadata["local_sha256"] = (
+                sha256_file(path)
+                if isinstance(self.source, DatasetReader)
+                else ValidationCache.default().sha256_for(path)
+            )
+        return metadata
+
+    def _local_path(self, reader: DatasetReader) -> Path | None:
+        """Return the local file path of the raster, if it has one.
+
+        Args:
+            reader: The open raster reader.
+
+        Returns:
+            The path if it points to a real file, otherwise None.
+
+        Examples:
+            >>> resolved._local_path(reader)  # doctest: +SKIP
+        """
+        if isinstance(self.source, (str, os.PathLike)):
+            path = Path(self.source)
+        else:
+            path = Path(reader.name)
+        return path if path.is_file() else None
 
 
 def list() -> tuple[SourceInfo, ...]:
@@ -185,14 +317,13 @@ def download(
     Returns:
         Path to the saved GeoTIFF.
 
-    Raises:
-        TypeError: If ``refresh`` is not True or False, ``retries`` is not a
-            whole number, or, for LandScan, an
-            answer is not text or an enum member. The LandScan options are
-            ignored for other sources.
-        ValueError: If the choice is not valid, a LandScan form answer is not
-            accepted, offline mode has no saved copy, another process holds
-            the lock for too long, or the download fails its checks.
+    Note:
+        Helpers raise ``TypeError`` if ``refresh`` is not True or False,
+        ``retries`` is not a whole number, or, for LandScan, an answer is not
+        text or an enum member. The LandScan options are ignored for other
+        sources. They raise ``ValueError`` if the choice is not valid, a LandScan
+        form answer is not accepted, offline mode has no saved copy, another
+        process holds the lock for too long, or the download fails its checks.
 
     Examples:
         >>> download("worldpop-global-1km:2020")  # doctest: +SKIP
@@ -205,60 +336,17 @@ def download(
         ... )
         PosixPath('.../landscan-global/.../2024/landscan-global-2024.tif')
     """
-    if not isinstance(refresh, bool):
-        raise TypeError("refresh must be True or False.")
-    if isinstance(retries, bool) or not isinstance(retries, int):
-        raise TypeError("retries must be a whole number, such as 3.")
-    if not 0 <= retries <= _MAX_RETRIES:
-        raise ValueError(f"retries must be from 0 to {_MAX_RETRIES}; got {retries}.")
-    source, year = parse_selection(selection)
-    selected = source.selection_info(year)
-    # The LandScan answers are checked only for LandScan, so they never block
-    # another source. They are checked before the cache, so a mistake shows up
-    # on the first call rather than only when a new download is needed.
-    landscan_form = (
-        LandScanForm.from_options(
-            email=landscan_email,
-            primary_use=landscan_primary_use,
-            sector=landscan_sector,
-        )
-        if source.delivery == "landscan"
-        else None
-    )
-    entry = Cache.resolve(cache_dir).entry(source, year)
-    is_offline = offline_enabled(offline)
-
-    cached = entry.stored_receipt.verified(selection=selection)
-    if cached is not None and not refresh:
-        _require_cached_fingerprint(source, selected, cached)
-        return entry.raster
-    if is_offline:
-        raise ValueError(_offline_message(selected))
-
-    entry.directory.mkdir(parents=True, exist_ok=True)
-    try:
-        with FileLock(entry.lock, timeout=_LOCK_TIMEOUT_SECONDS):
-            cached = entry.stored_receipt.verified(selection=selection)
-            if cached is not None and not refresh:
-                _require_cached_fingerprint(source, selected, cached)
-                return entry.raster
-            if refresh:
-                remove_if_file(entry.partial)
-                remove_if_file(entry.partial.with_suffix(".zip.partial"))
-            return _download_raster(
-                source,
-                selected,
-                entry.raster,
-                entry.receipt,
-                entry.partial,
-                earthdata_token=earthdata_token,
-                landscan_form=landscan_form,
-                retries=retries,
-            )
-    except Timeout as error:
-        raise ValueError(
-            f"Timed out waiting for another process to finish {selection!r}."
-        ) from error
+    return CatalogDownload.from_arguments(
+        selection,
+        cache_dir=cache_dir,
+        refresh=refresh,
+        offline=offline,
+        earthdata_token=earthdata_token,
+        landscan_email=landscan_email,
+        landscan_primary_use=landscan_primary_use,
+        landscan_sector=landscan_sector,
+        retries=retries,
+    ).run()
 
 
 def register(
@@ -281,12 +369,11 @@ def register(
     Returns:
         Path to the registered copy.
 
-    Raises:
-        OSError: If copying the file fails. The partly copied file is removed
-            first.
-        ValueError: If the file is missing, too large, or fails the year, grid or
-            population checks, or if another process holds the lock for too
-            long.
+    Note:
+        Helpers raise ``OSError`` if copying the file fails (the partly copied
+        file is removed first). They raise ``ValueError`` if the file is missing,
+        too large, or fails the year, grid or population checks, or if another
+        process holds the lock for too long.
 
     Examples:
         >>> register(
@@ -294,399 +381,4 @@ def register(
         ... )  # doctest: +SKIP
         PosixPath('.../2022/....tif')
     """
-    source, year = parse_selection(selection)
-    selected = source.selection_info(year)
-    original = Path(path).expanduser()
-    if not original.is_file():
-        raise ValueError(
-            f"The population file to register does not exist or is not a file: {original}."
-        )
-    entry = Cache.resolve(cache_dir).entry(source, year)
-    entry.directory.mkdir(parents=True, exist_ok=True)
-
-    try:
-        with FileLock(entry.lock, timeout=_LOCK_TIMEOUT_SECONDS):
-            validate_catalog_raster(
-                original,
-                source,
-                year,
-                require_year_marker=True,
-            )
-            same_file = _same_file(original, entry.raster)
-            if not same_file:
-                remove_if_file(entry.partial)
-                try:
-                    sha256 = _copy_bounded(
-                        original,
-                        entry.partial,
-                        max_bytes=_MAX_REGISTERED_BYTES,
-                    )
-                    observed = validate_catalog_raster(
-                        entry.partial,
-                        source,
-                        year,
-                        require_year_marker=False,
-                    )
-                    source.require_known_checksum(selected, sha256)
-                except (OSError, ValueError):
-                    remove_if_file(entry.partial)
-                    raise
-                Installer(entry.raster, entry.receipt).install(
-                    entry.partial,
-                    info=selected,
-                    sha256=sha256,
-                    observed=observed,
-                    processing_note=_registration_note(source, year),
-                )
-            else:
-                observed = validate_catalog_raster(
-                    entry.raster,
-                    source,
-                    year,
-                    require_year_marker=True,
-                )
-                sha256 = sha256_file(entry.raster)
-                source.require_known_checksum(selected, sha256)
-                entry.stored_receipt.write(
-                    info=selected,
-                    sha256=sha256,
-                    observed=observed,
-                    processing_note=_registration_note(source, year),
-                )
-            return entry.raster
-    except Timeout as error:
-        raise ValueError(
-            f"Timed out waiting for another process to finish {selection!r}."
-        ) from error
-
-
-def resolve_for_assignment(population: PopulationSource) -> ResolvedPopulation:
-    """Turn a catalog choice into a file, and pass paths and open readers through.
-
-    Args:
-        population: A catalog choice, a file path, an open Rasterio reader, or
-            a ``PopulationGrid``.
-
-    Returns:
-        The raster to use, plus any catalog facts found in a trusted receipt.
-
-    Raises:
-        TypeError: If ``population`` is not a path, text, or open reader.
-        ValueError: If a path does not point to a file. Catalog choices are
-            downloaded with ``download``, which raises it for a bad choice or
-            a failed download.
-
-    Examples:
-        >>> resolve_for_assignment("population.tif")  # doctest: +SKIP
-        ResolvedPopulation(source=PosixPath('population.tif'), metadata=mappingproxy({}))
-    """
-    # Imported here because the grid module imports this one.
-    from population_exposure.grid import PopulationGrid
-
-    if isinstance(population, PopulationGrid):
-        return population.resolved
-    if isinstance(population, DatasetReader):
-        return ResolvedPopulation(population, MappingProxyType({}))
-    if isinstance(population, os.PathLike):
-        path = Path(population).expanduser()
-        if not path.is_file():
-            raise ValueError(
-                f"The population raster path does not exist or is not a file: {path}."
-            )
-        return ResolvedPopulation(path, _metadata_from_adjacent_receipt(path))
-    if isinstance(population, str):
-        path = Path(population).expanduser()
-        if path.is_file():
-            return ResolvedPopulation(path, _metadata_from_adjacent_receipt(path))
-        if looks_like_selection(population):
-            downloaded = download(population)
-            return ResolvedPopulation(
-                downloaded,
-                _metadata_from_adjacent_receipt(downloaded),
-            )
-        raise ValueError(
-            f"The population raster path does not exist or is not a file: {path}."
-        )
-    raise TypeError(
-        "population must be a GeoTIFF path, a catalog choice, or an open Rasterio "
-        "DatasetReader."
-    )
-
-
-def metadata_for_reader(
-    resolved: ResolvedPopulation,
-    reader: DatasetReader,
-    *,
-    total: float,
-) -> Mapping[str, object]:
-    """Return facts about the population source, for the result.
-
-    For a catalog file, the facts come from its receipt. For a file the user
-    supplied, they are read from the raster.
-
-    Args:
-        resolved: The result of ``resolve_for_assignment``.
-        reader: The open raster reader.
-        total: The population total, already measured from the raster.
-
-    Returns:
-        Receipt facts for catalog files, or facts read from the raster for a
-        file the user supplied.
-
-    Examples:
-        >>> metadata_for_reader(resolved, reader, total=1000.0)  # doctest: +SKIP
-        {'source_id': 'custom', ...}
-    """
-    if resolved.metadata:
-        return dict(resolved.metadata)
-    observed = observed_raster_facts(reader, total=total)
-    metadata: dict[str, object] = {
-        "source_id": "custom",
-        "units": observed.get("units"),
-        "population_meaning": "caller-supplied",
-        "observed": observed,
-        "processing_note": (
-            "Population-count raster supplied by the user. No publisher license or "
-            "citation was guessed."
-        ),
-    }
-    path = _reader_local_path(resolved.source, reader)
-    if path is not None:
-        metadata["local_path"] = str(path.resolve())
-        metadata["local_sha256"] = (
-            sha256_file(path)
-            if isinstance(resolved.source, DatasetReader)
-            else ValidationCache.default().sha256_for(path)
-        )
-    return metadata
-
-
-def _download_raster(
-    source: SourceSpec,
-    selected: SelectionInfo,
-    raster_path: Path,
-    receipt_path: Path,
-    partial_path: Path,
-    *,
-    earthdata_token: str | None,
-    landscan_form: LandScanForm | None = None,
-    retries: int = 0,
-) -> Path:
-    """Download a catalog raster with the right delivery, then save it with a receipt.
-
-    Args:
-        source: The catalog source being downloaded.
-        selected: Facts about the chosen source and year.
-        raster_path: Where the raster is finally saved.
-        receipt_path: Where the receipt is finally saved.
-        partial_path: A temporary place used while downloading.
-        earthdata_token: Earthdata token, or None.
-        landscan_form: The answers to send to ORNL's LandScan form, or None
-            to use the defaults.
-        retries: How many more times to try after a network failure.
-
-    Returns:
-        Path to the saved raster.
-
-    Examples:
-        >>> _download_raster(
-        ...     source, selected, raster, receipt, partial, earthdata_token=None
-        ... )  # doctest: +SKIP
-    """
-    delivery = Delivery.for_source(
-        source,
-        selected,
-        partial_path,
-        retry=RetryPolicy(retries=retries),
-        earthdata_token=earthdata_token,
-        landscan_form=landscan_form,
-    )
-    delivered = delivery.fetch()
-    Installer(raster_path, receipt_path).install(
-        partial_path,
-        info=selected,
-        sha256=delivered.sha256,
-        observed=delivered.observed,
-        processing_note=delivered.processing_note,
-    )
-    return raster_path
-
-
-def _copy_bounded(source: Path, destination: Path, *, max_bytes: int) -> str:
-    """Copy a local file without changing the original, and enforce a size limit.
-
-    Args:
-        source: File to copy.
-        destination: Where to write the copy.
-        max_bytes: The largest file size allowed, in bytes.
-
-    Returns:
-        The SHA-256 fingerprint of the copied file.
-
-    Raises:
-        ValueError: If the file is larger than ``max_bytes``.
-
-    Examples:
-        >>> _copy_bounded(Path("a.tif"), Path("b.tif"), max_bytes=100)  # doctest: +SKIP
-        '...'
-    """
-    if source.stat().st_size > max_bytes:
-        raise ValueError(
-            f"The population file is larger than the registration safety limit of {max_bytes} bytes."
-        )
-    with source.open("rb") as input_file, destination.open("wb") as output_file:
-        shutil.copyfileobj(input_file, output_file, length=_COPY_CHUNK_SIZE)
-        output_file.flush()
-        os.fsync(output_file.fileno())
-    return sha256_file(destination)
-
-
-def _metadata_from_adjacent_receipt(path: Path) -> Mapping[str, object]:
-    """Load catalog facts, but only from a valid receipt saved beside the file.
-
-    Args:
-        path: Path to a local raster. Its receipt sits beside it.
-
-    Returns:
-        Read-only catalog facts from the receipt, or an empty mapping if there
-        is no valid receipt.
-
-    Examples:
-        >>> dict(_metadata_from_adjacent_receipt(Path("missing.tif")))
-        {}
-    """
-    receipt_path = path.with_suffix(f"{path.suffix}.json")
-    receipt = Receipt(path, receipt_path).verified(selection=None)
-    if receipt is None:
-        return MappingProxyType({})
-    return MappingProxyType(Receipt.assignment_metadata(receipt))
-
-
-def _reader_local_path(
-    source: RasterSource,
-    reader: DatasetReader,
-) -> Path | None:
-    """Return the local file path of a raster, if it has one.
-
-    Args:
-        source: The path or open reader that was passed in.
-        reader: The open raster reader.
-
-    Returns:
-        The path if it points to a real file, otherwise None.
-
-    Examples:
-        >>> _reader_local_path("missing.tif", reader)  # doctest: +SKIP
-    """
-    if isinstance(source, (str, os.PathLike)):
-        path = Path(source)
-    else:
-        path = Path(reader.name)
-    return path if path.is_file() else None
-
-
-def _same_file(left: Path, right: Path) -> bool:
-    """Return True if two paths point to the same file.
-
-    Args:
-        left: The first path.
-        right: The second path.
-
-    Returns:
-        True if both paths are the same file. False if they differ or if the
-        second file is missing.
-
-    Examples:
-        >>> _same_file(Path(__file__), Path(__file__))
-        True
-    """
-    try:
-        return left.samefile(right)
-    except FileNotFoundError:
-        return False
-
-
-def _offline_message(selected: SelectionInfo) -> str:
-    """Return the error text for a choice that is not saved and cannot be downloaded offline.
-
-    Args:
-        selected: Facts about the chosen source and year.
-
-    Returns:
-        The error message.
-
-    Examples:
-        >>> _offline_message(info("worldpop-global-1km:2020")).startswith(
-        ...     "Offline mode"
-        ... )
-        True
-    """
-    return (
-        f"Offline mode made no internet request, but {selected.selection!r} has no "
-        "saved or registered raster that passed the checks. Run "
-        "populations.download() while online, or run populations.register() first."
-    )
-
-
-def _registration_note(source: SourceSpec, year: int) -> str:
-    """Describe a registered file for its receipt.
-
-    Args:
-        source: The catalog source.
-        year: The year registered.
-
-    Returns:
-        The receipt's processing note.
-
-    Examples:
-        >>> "known fingerprint" in _registration_note(SOURCES["landscan-global"], 2024)
-        True
-    """
-    if source.known_sha256_for(year) is not None:
-        return (
-            "Copied from a caller-owned file after year, grid, and population-count "
-            "checks; its SHA-256 matches the known fingerprint of the publisher's "
-            "file. The original file was not modified."
-        )
-    return (
-        "Copied from a caller-owned file after year, grid, and population-count "
-        "checks; source identity remains the registrant's responsibility. The "
-        "original file was not modified."
-    )
-
-
-def _require_cached_fingerprint(
-    source: SourceSpec,
-    selected: SelectionInfo,
-    receipt: Mapping[str, object],
-) -> None:
-    """Stop if a saved copy's receipt shows a fingerprint other than the known one.
-
-    The receipt already records the file's SHA-256, and ``Receipt.verified``
-    has checked that the file is unchanged since, so this needs no new
-    hashing. It catches copies saved before the fingerprint was known.
-
-    Args:
-        source: The catalog source.
-        selected: Facts about the chosen source and year.
-        receipt: The saved copy's checked receipt.
-
-    Raises:
-        ValueError: If a fingerprint is known for the year and the saved copy
-            does not have it.
-
-    Examples:
-        >>> _require_cached_fingerprint(
-        ...     SOURCES["worldpop-global-1km"], info("worldpop-global-1km:2020"), {}
-        ... )
-    """
-    known = source.known_sha256_for(selected.year)
-    if known is None or receipt.get("local_sha256") == known:
-        return
-    raise ValueError(
-        f"The saved copy of {selected.selection!r} is not the file the package "
-        "knows the publisher released, so it was not used. It may have been "
-        "registered from another copy or saved by an older version of the "
-        f"package. Run populations.download({selected.selection!r}, refresh=True) "
-        "to replace it with the publisher's file, or register a fresh copy."
-    )
+    return Registration.from_arguments(selection, path, cache_dir=cache_dir).run()

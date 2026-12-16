@@ -518,7 +518,7 @@ def sum_population_to_grid(
         8057445205.0
     """
     from population_exposure._validation_cache import PopulationCheck
-    from population_exposure.populations._api import resolve_for_assignment
+    from population_exposure.populations._api import ResolvedPopulation
 
     options = GridOptions(
         cell_size=cell_size,
@@ -527,7 +527,7 @@ def sum_population_to_grid(
         fill_value=fill_value,
         rows_per_chunk=rows_per_chunk,
     )
-    resolved = resolve_for_assignment(population)
+    resolved = ResolvedPopulation.from_input(population)
     source = normalize_raster_source(resolved.source, parameter="population")
     check = PopulationCheck()
     seen = check.identify(resolved)

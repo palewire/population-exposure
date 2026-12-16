@@ -70,10 +70,7 @@ class PopulationGrid:
             PopulationGrid('population.tif')
         """
         from population_exposure._validation_cache import PopulationCheck
-        from population_exposure.populations._api import (
-            metadata_for_reader,
-            resolve_for_assignment,
-        )
+        from population_exposure.populations._api import ResolvedPopulation
         from population_exposure.raster import normalize_raster_source
 
         if not isinstance(population, (str, PathLike)):
@@ -81,7 +78,7 @@ class PopulationGrid:
                 "PopulationGrid needs a GeoTIFF path or a catalog choice. "
                 "Pass an open reader straight to assign_population instead."
             )
-        resolved = resolve_for_assignment(population)
+        resolved = ResolvedPopulation.from_input(population)
         source = normalize_raster_source(resolved.source, parameter="population")
         check = PopulationCheck()
         seen = check.identify(resolved)
@@ -91,7 +88,7 @@ class PopulationGrid:
                 open_raster(source, parameter="population")
             )
             total = check.total(reader, resolved, seen)
-            metadata = metadata_for_reader(resolved, reader, total=total)
+            metadata = resolved.metadata_for(reader, total=total)
         except Exception:
             # Tell the open file about the error, so it can turn a read
             # failure into the same plain ValueError a file path gives.
