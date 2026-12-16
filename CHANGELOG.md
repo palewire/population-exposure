@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Say in the docs that a conservation difference around `1e-10` is ordinary
+  rounding, with the measured size on the LandScan 2024 file.
 - Explain in the docs how to handle a shape drawn past 180 degrees, and why
   `antimeridian="split"` fixes a shape that jumps across the date line but not
   one whose longitudes keep counting past 180.
