@@ -17,8 +17,8 @@ from population_exposure import (
     PartialCoverageError,
     PopulationGrid,
     assign_population,
-    raster,
 )
+from population_exposure._raster_checks import RasterChecks
 from tests.test_validation_cache import footprint, write_population
 
 if TYPE_CHECKING:
@@ -29,13 +29,13 @@ if TYPE_CHECKING:
 def scans(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """Count how many times the whole raster is read cell by cell."""
     calls: list[int] = []
-    original = raster.scan_population_values
+    original = RasterChecks.scan_values
 
-    def spy(population):
+    def spy(self):
         calls.append(1)
-        return original(population)
+        return original(self)
 
-    monkeypatch.setattr(raster, "scan_population_values", spy)
+    monkeypatch.setattr(RasterChecks, "scan_values", spy)
     return calls
 
 

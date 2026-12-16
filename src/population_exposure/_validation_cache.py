@@ -22,7 +22,7 @@ from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from rasterio.io import DatasetReader
 
-from population_exposure import raster
+from population_exposure._raster_checks import RasterChecks
 
 if TYPE_CHECKING:
     from population_exposure.populations._api import ResolvedPopulation
@@ -502,13 +502,13 @@ class PopulationCheck:
         Returns:
             The sum of all the population values that are not no-data. A raster
             that is not a valid population raster raises the same
-            ``ValueError`` that ``validate_population_raster`` does.
+            ``ValueError`` that ``RasterChecks.validate_population`` does.
 
         Examples:
             >>> PopulationCheck().total(reader, resolved, seen)  # doctest: +SKIP
             10.0
         """
-        raster.check_population_structure(reader)
+        RasterChecks(reader).check_structure()
         if resolved.known_total is not None:
             return resolved.known_total
         key = None
@@ -524,7 +524,7 @@ class PopulationCheck:
             saved = self.cache.lookup(key).get("population_total")
             if isinstance(saved, float):
                 return saved
-        total = raster.scan_population_values(reader)
+        total = RasterChecks(reader).scan_values()
         # Remember the answer only if the file did not change while it was read.
         if (
             key is not None

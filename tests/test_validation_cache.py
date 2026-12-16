@@ -18,7 +18,8 @@ from rasterio.transform import from_origin
 from shapely.geometry import box
 
 import population_exposure.populations as populations
-from population_exposure import assign_population, raster
+from population_exposure import assign_population
+from population_exposure._raster_checks import RasterChecks
 from population_exposure._validation_cache import (
     FileKey,
     PopulationCheck,
@@ -63,13 +64,13 @@ def bump_time(path: Path) -> None:
 def scans(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """Count how many times the whole raster is read cell by cell."""
     calls: list[int] = []
-    original = raster.scan_population_values
+    original = RasterChecks.scan_values
 
-    def spy(population):
+    def spy(self):
         calls.append(1)
-        return original(population)
+        return original(self)
 
-    monkeypatch.setattr(raster, "scan_population_values", spy)
+    monkeypatch.setattr(RasterChecks, "scan_values", spy)
     return calls
 
 
@@ -333,7 +334,7 @@ def test_download_time_check_always_reads_every_cell(
     path = write_population(tmp_path / "pop.tif")
     assign_population(footprint(), path)
     with rasterio.open(path) as dataset:
-        assert raster.validate_population_raster(dataset) == 10.0
+        assert RasterChecks(dataset).validate_population() == 10.0
     assert len(scans) == 2
 
 
@@ -366,7 +367,7 @@ def test_saved_answer_always_matches_a_fresh_check(values: list[float]) -> None:
                     outcomes.append(str(error))
         with rasterio.open(path) as dataset:
             try:
-                fresh: float | str = raster.validate_population_raster(dataset)
+                fresh: float | str = RasterChecks(dataset).validate_population()
             except ValueError as error:
                 fresh = str(error)
         assert outcomes == [fresh, fresh]

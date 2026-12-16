@@ -16,7 +16,7 @@ from shapely.geometry import MultiPolygon, Polygon, box
 
 import population_exposure as pe
 from population_exposure import populations
-from population_exposure.raster import CROSS_CRS_CONSERVATION_TOLERANCE
+from population_exposure._raster_checks import CROSS_CRS_CONSERVATION_TOLERANCE
 from tests.test_populations import use_tiny_source
 
 if TYPE_CHECKING:
