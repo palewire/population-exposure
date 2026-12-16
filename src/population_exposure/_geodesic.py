@@ -8,9 +8,13 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import shapely
-from pyproj import Geod
+from pyproj import CRS, Geod
+
+from population_exposure._crs import as_crs, transform_geometries
+from population_exposure.raster import _JUST_BELOW_ONE, raster_footprint
 
 if TYPE_CHECKING:
+    from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
 
 _WGS84_GEOD = Geod(ellps="WGS84")
@@ -27,6 +31,8 @@ _WGS84_HALF_SURFACE_AREA = (
     )
 )
 _HALF_SURFACE_TOLERANCE = 1e-12
+_SURFACE_AREA_CRS = CRS.from_epsg(4326)
+_SURFACE_AREA_TOLERANCE = 1e-7
 
 
 @dataclass(frozen=True, slots=True)
@@ -282,3 +288,133 @@ class GeodesicMeasurer:
         differences = np.diff(coordinates, axis=0)
         lengths = np.hypot(differences[:, 0], differences[:, 1])
         return np.ceil(lengths / _MAX_GEODESIC_SEGMENT_DEGREES)
+
+
+class SurfaceCoverage:
+    """Estimate how much of each feature's real surface area a raster covers.
+
+    Examples:
+        >>> from shapely.geometry import box
+        >>> SurfaceCoverage.geographic_geometries([box(0, 0, 1, 1)], "EPSG:4326")[
+        ...     0
+        ... ].geom_type
+        'Polygon'
+    """
+
+    @staticmethod
+    def fractions(
+        geometries: list[BaseGeometry],
+        population: DatasetReader,
+        population_crs: object,
+        *,
+        covered: np.ndarray,
+        outside: np.ndarray,
+    ) -> np.ndarray:
+        """Return the approximate share of each feature's real surface area that is covered.
+
+        The strict coverage rule works on the flat map of the population grid. This
+        separate calculation reports the share of real surface area on the Earth,
+        which does not depend on the map system. It does not change the strict rule.
+        A feature that the rule counts as fully covered is reported as exactly 1, so
+        the share and the "complete" flag agree.
+
+        Helper functions measure the area, so this function can raise
+        ``RuntimeError`` if the part of a feature that overlaps the population
+        raster has no polygon area. It can also raise ``ValueError`` if a polygon
+        covers half or more of the Earth, which the area measuring routine cannot
+        measure without ambiguity. It raises ``ValueError`` as well if the measured
+        area is zero, negative or not a real number, if the polygon is empty, if an
+        outline has coordinates that are not real numbers, or if more than 100,000
+        extra points are needed to cut long edges into short pieces.
+
+        Args:
+            geometries: Footprint shapes in the coordinate system of the
+                population raster.
+            population: The open population raster.
+            population_crs: The coordinate system of the population raster.
+            covered: True for each feature that the strict rule counts as fully
+                inside the population raster.
+            outside: True for each feature entirely outside the population
+                raster. These get a share of exactly 0.
+
+        Returns:
+            numpy.ndarray: One share between 0 and 1 for each feature, measured on
+            the WGS84 ellipsoid (a standard model of the shape of the Earth). It is
+            exactly 1 for a covered feature and less than 1 for any other.
+
+        Examples:
+            >>> import numpy as np
+            >>> import rasterio
+            >>> from shapely.geometry import box
+            >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+            ...     SurfaceCoverage.fractions(
+            ...         [box(0, 0, 1, 1)],
+            ...         raster,
+            ...         raster.crs,
+            ...         covered=np.array([True]),
+            ...         outside=np.array([False]),
+            ...     )
+            array([1.])
+        """
+        measurer = GeodesicMeasurer()
+        footprint = raster_footprint(population)
+        measured = np.flatnonzero(~outside)
+        reached = [geometries[position] for position in measured]
+        covered_geometries = [
+            GeodesicMeasurer.polygonal_geometry(geometry.intersection(footprint))
+            for geometry in reached
+        ]
+        geographic_geometries = SurfaceCoverage.geographic_geometries(
+            reached, population_crs
+        )
+        geographic_covered = SurfaceCoverage.geographic_geometries(
+            covered_geometries, population_crs
+        )
+        full_areas = np.asarray(
+            [measurer.area(geometry) for geometry in geographic_geometries],
+            dtype=float,
+        )
+        covered_areas = np.asarray(
+            [measurer.area(geometry) for geometry in geographic_covered],
+            dtype=float,
+        )
+        fractions = np.zeros(len(geometries), dtype=float)
+        fractions[measured] = np.clip(covered_areas / full_areas, 0.0, 1.0)
+        # The measurement on the Earth's surface is approximate, so a feature that is
+        # barely incomplete can measure as fully covered. Keep it just below 1, so a
+        # share of exactly 1 always means the strict rule counted the feature as
+        # covered.
+        return np.where(covered, 1.0, np.minimum(fractions, _JUST_BELOW_ONE))
+
+    @staticmethod
+    def geographic_geometries(
+        geometries: list[BaseGeometry],
+        source_crs: object,
+    ) -> list[BaseGeometry]:
+        """Return polygon shapes in WGS84 longitude and latitude.
+
+        WGS84 is the standard longitude and latitude system used by GPS.
+
+        Args:
+            geometries: Polygon or multipolygon shapes in ``source_crs``.
+            source_crs: The coordinate system of the shapes.
+
+        Returns:
+            list[shapely.geometry.base.BaseGeometry]: The input shapes in WGS84
+            longitude and latitude.
+
+        Examples:
+            >>> from shapely.geometry import box
+            >>> SurfaceCoverage.geographic_geometries([box(0, 0, 1, 1)], "EPSG:4326")[
+            ...     0
+            ... ].geom_type
+            'Polygon'
+        """
+        if as_crs(source_crs, parameter="population") == _SURFACE_AREA_CRS:
+            return geometries
+        return transform_geometries(
+            geometries,
+            source_crs=source_crs,
+            target_crs=_SURFACE_AREA_CRS,
+            tolerance=_SURFACE_AREA_TOLERANCE,
+        )
