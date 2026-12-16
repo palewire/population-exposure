@@ -40,6 +40,8 @@ TURNED_ON = {
     "allow_missing_population_data": True,
     "allow_reprojection": True,
     "footprint_band": 1,
+    "cell_columns": "cell",
+    "conservation_tolerance": 0.5,
 }
 VECTOR_ONLY = ("antimeridian", "allow_overlaps", "keep_polygon_parts")
 SPATIAL_ONLY = ("allow_partial_coverage", "allow_missing_population_data")
@@ -64,6 +66,18 @@ REJECTIONS = (
     + [
         (kind, "footprint_band", "footprint_band applies only to raster footprints.")
         for kind in ("frame", "vector path")
+    ]
+    + [
+        (kind, "cell_columns", "cell_columns applies only to table footprints.")
+        for kind in ("frame", "vector path", "raster path")
+    ]
+    + [
+        (
+            kind,
+            "conservation_tolerance",
+            "conservation_tolerance applies only to raster footprints.",
+        )
+        for kind in ("table", "frame", "vector path")
     ]
 )
 
@@ -106,19 +120,21 @@ def test_an_option_that_does_not_apply_is_rejected_with_its_own_message(
     footprint = footprints(tmp_path)[kind]
     population = TABLE_POPULATION if kind == "table" else tmp_path / "population.tif"
 
+    # A table needs its key column named; the other kinds must not be given one.
+    keys = {"cell_columns": "cell"} if kind == "table" else {}
+
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         pe.assign_population(
             footprint,
             population,
-            cell_columns="cell",
-            **{option: TURNED_ON[option]},
+            **{**keys, option: TURNED_ON[option]},
         )
 
 
 # For every option: the kinds that accept it turned on. Any other kind must
-# reject it, except where the option is quietly ignored (listed in IGNORED).
+# reject it.
 ACCEPTED_BY = {
-    "cell_columns": {"table", "vector", "raster"},
+    "cell_columns": {"table"},
     "population_column": {"table", "vector", "raster"},
     "antimeridian": {"vector"},
     "allow_overlaps": {"vector"},
@@ -127,7 +143,7 @@ ACCEPTED_BY = {
     "allow_missing_population_data": {"vector", "raster"},
     "allow_reprojection": {"vector", "raster"},
     "footprint_band": {"raster"},
-    "conservation_tolerance": {"table", "vector", "raster"},
+    "conservation_tolerance": {"raster"},
 }
 TURNED_ON_ANY = {
     **TURNED_ON,

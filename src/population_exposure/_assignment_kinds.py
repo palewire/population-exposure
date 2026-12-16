@@ -208,7 +208,6 @@ def _option(
     scope: Scope,
     check: Callable[[str, object], None] | None = None,
     *,
-    ignored_elsewhere: bool = False,
     rejected_late: bool = False,
 ) -> _Value:
     """Declare one option of ``AssignmentOptions`` in a single place.
@@ -218,8 +217,6 @@ def _option(
         scope: The kinds of footprint the option applies to.
         check: A function that takes the option name and a value and raises
             an error if the value cannot be used. None for no check.
-        ignored_elsewhere: True if the other kinds of footprint quietly ignore
-            this option instead of rejecting it.
         rejected_late: True if, when several options do not apply, this one
             is reported after the others. This keeps the order of the
             messages the same as it has always been.
@@ -236,7 +233,6 @@ def _option(
         metadata={
             "scope": scope,
             "check": check,
-            "ignored_elsewhere": ignored_elsewhere,
             "rejected_late": rejected_late,
         },
     )
@@ -253,8 +249,8 @@ class AssignmentOptions:
     footprint it applies to and how to check it.
 
     Attributes:
-        cell_columns: One key column, or a sequence of key columns, used only
-            for table footprints. Other kinds ignore it.
+        cell_columns: One key column, or a sequence of key columns. Table
+            footprints only.
         population_column: Name of the population column to add.
         antimeridian: ``"error"`` or ``"split"``. Vector footprints only.
         allow_overlaps: True to allow overlapping vector polygons.
@@ -266,8 +262,7 @@ class AssignmentOptions:
             raster has no values for.
         footprint_band: A one-based band number, or None. Raster footprints only.
         conservation_tolerance: The allowed difference as a share of the
-            total, or None to use the default. Only raster footprints use it;
-            other kinds ignore it.
+            total, or None to use the default. Raster footprints only.
 
     Raises:
         TypeError: If a flag is not True or False, or a band number is not a
@@ -284,9 +279,7 @@ class AssignmentOptions:
         TypeError: allow_overlaps must be a boolean (True or False).
     """
 
-    cell_columns: str | Sequence[str] = _option(
-        ("longitude", "latitude"), Scope.TABLE, ignored_elsewhere=True
-    )
+    cell_columns: str | Sequence[str] = _option(("longitude", "latitude"), Scope.TABLE)
     population_column: str = _option(
         "population", Scope.TABLE | Scope.VECTOR | Scope.RASTER, _check_column_name
     )
@@ -307,9 +300,7 @@ class AssignmentOptions:
     footprint_band: int | None = _option(
         None, Scope.RASTER, _check_band, rejected_late=True
     )
-    conservation_tolerance: float | None = _option(
-        None, Scope.RASTER, _check_tolerance, ignored_elsewhere=True
-    )
+    conservation_tolerance: float | None = _option(None, Scope.RASTER, _check_tolerance)
 
     def __post_init__(self) -> None:
         """Check every value, raising the first problem found.
@@ -455,7 +446,7 @@ class _Kind(ABC):
         in_order = sorted(fields(options), key=lambda f: f.metadata["rejected_late"])
         for item in in_order:
             option_scope = item.metadata["scope"]
-            if item.metadata["ignored_elsewhere"] or option_scope & self.scope:
+            if option_scope & self.scope:
                 continue
             if options.turned_on(item.name):
                 raise ValueError(
