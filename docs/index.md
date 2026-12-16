@@ -727,6 +727,30 @@ raise a "population raster reader is closed" error, unlike a result made from
 a file path. A grid takes a file path or a catalog choice, not
 an open reader.
 
+### World grids and the date line
+
+The date line (180 degrees, where -180 and 180 are the same place) matters when
+the footprint grid covers the whole world.
+
+- **A grid whose outer edge matches the world's edge works as normal.** A world
+  grid of 0.5 degree cells from -180 to 180 degrees gives exact totals, and
+  nothing is split.
+- **A grid whose cells are centered on multiples of the cell size sticks out
+  past the edge.** Climate grids such as ERA5 are like this: the first column
+  is centered on -180 degrees, so half of it lies west of the world. By
+  default, the package stops with a `PartialCoverageError` that says how far
+  the grid reaches past the edge.
+- **With `allow_partial_coverage=True`, it runs, and it says what it left out.**
+  The first column holds only the people on the raster's side of the edge. A
+  grid that stops short of 180 degrees leaves out the people in the sliver
+  after its last column. `population_coverage_fraction` in `attrs` records the
+  share of the grid that sits inside the raster. The package does not fold the
+  two ends of the date line into one column.
+
+To add people to a grid that is centered on multiples of its cell size, use
+`pe.sum_population_to_grid()` (see below). By default it folds the date line
+into one cell, and the total does not change.
+
 ## Bring your own population raster
 
 If you already have a good local dataset, use a one-band GeoTIFF of finite,
