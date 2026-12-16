@@ -98,7 +98,7 @@ test-serial: test ## Run tests without parallel workers
 
 release-check: ## Check world and US population totals in real files (CACHE=folder of downloads)
 	@test -n "$(CACHE)" || { echo "Set CACHE to a cache folder of downloaded files, for example make release-check CACHE=~/population-cache" >&2; exit 1; }
-	POPULATION_EXPOSURE_RELEASE_CACHE="$(CACHE)" $(RUN) pytest -m release tests/test_release_population.py --timeout=1800
+	POPULATION_EXPOSURE_RELEASE_CACHE="$(CACHE)" $(RUN) pytest -m "not live" tests/test_release_population.py --timeout=1800
 
 minimum-dependency-check: ## Run tests with the lowest compatible direct dependencies
 	@set -eu; \
