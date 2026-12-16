@@ -11,6 +11,7 @@ from rasterio.transform import from_origin
 
 from population_exposure import populations
 from tests.live_downloads import (
+    CHAMBERS,
     DOWNLOADABLE_PROVIDERS,
     GHSL,
     GPW,
@@ -28,6 +29,7 @@ from tests.live_downloads import (
 
 def test_scheduled_live_coverage_is_the_small_anonymous_subset() -> None:
     assert providers_for_run("scheduled") == (WORLDPOP, GHSL)
+    assert CHAMBERS not in SCHEDULED_PROVIDERS
     assert GPW not in SCHEDULED_PROVIDERS
     assert LANDSCAN not in DOWNLOADABLE_PROVIDERS
 
@@ -38,6 +40,7 @@ def test_scheduled_live_coverage_is_the_small_anonymous_subset() -> None:
         (WORLDPOP, (WORLDPOP,)),
         (GHSL, (GHSL,)),
         (GPW, (GPW,)),
+        (CHAMBERS, (CHAMBERS,)),
     ],
 )
 def test_manual_live_choices_cover_each_downloadable_provider(

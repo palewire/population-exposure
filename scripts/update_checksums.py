@@ -10,6 +10,9 @@ grid and count checks.
 Run it after downloading new years::
 
     uv run python scripts/update_checksums.py ~/path/to/cache
+
+Sources whose files are made on the reader's computer (Chambers) are left
+out, because their bytes can differ with the software version.
 """
 
 from __future__ import annotations

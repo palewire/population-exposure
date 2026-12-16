@@ -12,12 +12,14 @@ import os
 import time
 import warnings
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
 
+from population_exposure.populations._cache import CacheLock, Receipt
+from population_exposure.populations._chambers import derive_chambers_year
 from population_exposure.populations._http import (
     DownloadError,
     DownloadResult,
@@ -36,6 +38,7 @@ if TYPE_CHECKING:
 _EARTHDATA_TOKEN_ENV = "EARTHDATA_TOKEN"  # noqa: S105
 _COPY_CHUNK_SIZE = 1024 * 1024
 _MAX_EXTRACTED_BYTES = 10_000_000_000
+_CHAMBERS_FILENAME = "demographics_hybrid_1950_2020_15_min.nc"
 _FIRST_WAIT_SECONDS = 2.0
 _LONGEST_WAIT_SECONDS = 60.0
 # A server that asks for a longer wait than this is treated as unavailable.
@@ -145,6 +148,7 @@ class RetryPolicy:
         *,
         hints: Sequence[str] = (),
         retry_advice: str = RETRY_ADVICE,
+        manual_advice: str | None = None,
     ) -> str:
         """Explain a failed download and what to try next.
 
@@ -157,6 +161,8 @@ class RetryPolicy:
             tries: How many tries ran.
             hints: Extra tips from the source's delivery, shown first.
             retry_advice: What to say when a later try may work.
+            manual_advice: What to say about getting the file another way, or
+                None to suggest downloading it by hand and registering it.
 
         Returns:
             The error message.
@@ -196,8 +202,11 @@ class RetryPolicy:
             "network team. Python uses the HTTPS_PROXY setting for proxies."
         )
         lines.append(
-            f"- Download the file by hand from {selected.landing_page}, then add "
-            f"it with populations.register({selected.selection!r}, path)."
+            manual_advice
+            or (
+                f"- Download the file by hand from {selected.landing_page}, then "
+                f"add it with populations.register({selected.selection!r}, path)."
+            )
         )
         return "\n".join(lines)
 
@@ -210,11 +219,14 @@ class DeliveredRaster:
         sha256: The SHA-256 fingerprint of the raster file.
         observed: Facts read directly from the raster.
         processing_note: A note on how the file was obtained.
+        source_file_sha256: The fingerprint of the larger source file the
+            raster was worked out from, if any.
     """
 
     sha256: str
     observed: Mapping[str, object]
     processing_note: str
+    source_file_sha256: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -229,12 +241,16 @@ class Delivery:
         selected: Facts about the chosen source and year.
         partial_path: A temporary place used while downloading.
         retry: How to retry network failures.
+        refresh: Whether the caller asked to replace files that were saved.
+        offline: Whether using the internet is forbidden.
     """
 
     source: SourceSpec
     selected: SelectionInfo
     partial_path: Path
     retry: RetryPolicy
+    refresh: bool = False
+    offline: bool = False
 
     @classmethod
     def for_source(
@@ -244,6 +260,8 @@ class Delivery:
         partial_path: Path,
         *,
         retry: RetryPolicy,
+        refresh: bool = False,
+        offline: bool = False,
         earthdata_token: str | None = None,
         landscan_form: LandScanForm | None = None,
     ) -> Delivery:
@@ -254,6 +272,8 @@ class Delivery:
             selected: Facts about the chosen source and year.
             partial_path: A temporary place used while downloading.
             retry: How to retry network failures.
+            refresh: Whether the caller asked to replace files that were saved.
+            offline: Whether using the internet is forbidden.
             earthdata_token: Earthdata token, or None.
             landscan_form: The answers to send to ORNL's form, or None.
 
@@ -267,7 +287,7 @@ class Delivery:
             source.acquisition if source.acquisition == "earthdata" else source.delivery
         )
         kind = _DELIVERIES[key]
-        return kind._create(
+        delivery = kind._create(
             source=source,
             selected=selected,
             partial_path=partial_path,
@@ -275,6 +295,7 @@ class Delivery:
             earthdata_token=earthdata_token,
             landscan_form=landscan_form,
         )
+        return replace(delivery, refresh=refresh, offline=offline)
 
     @classmethod
     def _create(
@@ -330,6 +351,28 @@ class Delivery:
         """
         return RETRY_ADVICE
 
+    @property
+    def manual_advice(self) -> str | None:
+        """Return what to say about getting the file another way.
+
+        Returns:
+            One line that starts with ``"- "``, or None to suggest a hand
+            download that is then registered.
+        """
+        return None
+
+    def works_offline(self) -> bool:
+        """Say whether this delivery can finish without the internet.
+
+        Returns:
+            False for a plain download, which always needs the internet.
+
+        Examples:
+            >>> delivery.works_offline()  # doctest: +SKIP
+            False
+        """
+        return False
+
     def explain_failure(self, error: DownloadError, tries: int) -> str:
         """Explain a failed download, with tips that fit this source.
 
@@ -349,6 +392,7 @@ class Delivery:
             tries,
             hints=self.failure_hints(error),
             retry_advice=self.retry_advice,
+            manual_advice=self.manual_advice,
         )
 
     def failure_hints(self, error: DownloadError) -> tuple[str, ...]:
@@ -799,9 +843,195 @@ class LandScanDelivery(ArchiveDelivery):
         )
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ChambersDelivery(Delivery):
+    """A one-year raster worked out from one big multi-year NetCDF file.
+
+    The big file is downloaded once from Zenodo and reused for every year. Each
+    year is worked out from it by adding up its 14 age bands. Once the big file
+    is saved, any year can be made without the internet.
+    """
+
+    @property
+    def shared_directory(self) -> Path:
+        """Return the folder that holds the shared source file.
+
+        The year's own folder sits inside the source's folder, and the shared
+        folder sits beside it.
+
+        Returns:
+            The folder path.
+        """
+        return self.partial_path.parent.parent / "source"
+
+    @property
+    def source_path(self) -> Path:
+        """Return where the shared NetCDF file is saved.
+
+        Returns:
+            The file path.
+        """
+        return self.shared_directory / _CHAMBERS_FILENAME
+
+    @property
+    def source_receipt(self) -> Receipt:
+        """Return the receipt that belongs to the shared file.
+
+        Returns:
+            The receipt, which may not exist on disk yet.
+        """
+        return Receipt(
+            self.source_path,
+            self.source_path.with_suffix(f"{self.source_path.suffix}.json"),
+        )
+
+    @property
+    def source_partial(self) -> Path:
+        """Return the temporary file used while the shared file downloads.
+
+        Returns:
+            The file path.
+        """
+        return self.shared_directory / f"{_CHAMBERS_FILENAME}.partial"
+
+    @property
+    def manual_advice(self) -> str:
+        """Say that a hand download cannot be registered in place of a year.
+
+        Returns:
+            One line that starts with ``"- "``.
+        """
+        return (
+            f"- Check that {self.selected.landing_page} is up. Chambers files can "
+            "only be made from the package's own download of the shared source "
+            "file."
+        )
+
+    @property
+    def processing_note(self) -> str:
+        """Describe how the file was obtained, for the receipt.
+
+        Returns:
+            The receipt's processing note.
+        """
+        return (
+            "Worked out from the one saved NetCDF-4 source by adding up the "
+            "selected year's 14 age bands, one block of cells at a time."
+        )
+
+    def works_offline(self) -> bool:
+        """Say whether the shared file is saved and no refresh was asked for.
+
+        Returns:
+            True if every year can be worked out from the saved file.
+
+        Examples:
+            >>> delivery.works_offline()  # doctest: +SKIP
+            True
+        """
+        if self.refresh:
+            return False
+        return self.source_receipt.verified(selection=None) is not None
+
+    def fetch(self) -> DeliveredRaster:
+        """Make sure the shared file is saved, then work out this year from it.
+
+        Returns:
+            The checked raster's fingerprint, facts and processing note, with
+            the fingerprint of the shared file. The raster stays at
+            ``partial_path`` for the caller to move into place.
+
+        Raises:
+            OSError: If a file cannot be read or written. The unfinished file
+                is removed first.
+            ValueError: If offline mode has no saved copy of the shared file,
+                another process holds its lock for too long, or the new raster
+                fails its checks.
+
+        Examples:
+            >>> delivery.fetch()  # doctest: +SKIP
+        """
+        self.shared_directory.mkdir(parents=True, exist_ok=True)
+        lock = CacheLock(self.shared_directory / ".lock")
+        with lock.hold(
+            "Timed out waiting for another process to finish the Chambers source."
+        ):
+            source_sha256 = self._ensure_shared_source()
+        try:
+            derive_chambers_year(
+                self.source_path, self.partial_path, self.selected.year
+            )
+            observed = validate_catalog_raster(
+                self.partial_path,
+                self.source,
+                self.selected.year,
+                require_year_marker=True,
+            )
+            sha256 = sha256_file(self.partial_path)
+        except (OSError, ValueError):
+            remove_if_file(self.partial_path)
+            raise
+        return DeliveredRaster(
+            sha256,
+            observed,
+            self.processing_note,
+            source_file_sha256=source_sha256,
+        )
+
+    def _ensure_shared_source(self) -> str:
+        """Download the shared file unless a checked copy is already saved.
+
+        Returns:
+            The fingerprint of the shared file.
+
+        Raises:
+            ValueError: If offline mode has no saved copy of the shared file.
+
+        Examples:
+            >>> delivery._ensure_shared_source()  # doctest: +SKIP
+            '...'
+        """
+        # Imported here because the installer imports this module.
+        from population_exposure.populations._installer import Installer
+
+        if self.refresh:
+            remove_if_file(self.source_partial)
+        saved = None if self.refresh else self.source_receipt.verified(selection=None)
+        if saved is None:
+            if self.offline:
+                raise ValueError(
+                    f"Offline mode made no internet request, but "
+                    f"{self.selected.selection!r} has no saved or registered "
+                    "raster that passed the checks. Run populations.download() "
+                    "while online, or run populations.register() first."
+                )
+            result = self._download(
+                self.selected.official_url, self.source_partial, self.headers()
+            )
+            saved = Installer(self.source_path, self.source_receipt.path).install(
+                self.source_partial,
+                info=self.selected,
+                sha256=result.sha256,
+                observed={
+                    "format": "NetCDF-4",
+                    "variable": "demographic_totals",
+                    "year_coverage": "1950-2020",
+                    "age_bands": 14,
+                },
+                processing_note=(
+                    "Downloaded once from Zenodo record 6011021, which never "
+                    "changes, so it can be reused for every requested year."
+                ),
+            )
+        sha256 = saved.get("local_sha256")
+        assert isinstance(sha256, str)
+        return sha256
+
+
 _DELIVERIES: dict[str, type[Delivery]] = {
     "geotiff": Delivery,
     "zip": ArchiveDelivery,
     "earthdata": EarthdataDelivery,
     "landscan": LandScanDelivery,
+    "chambers": ChambersDelivery,
 }

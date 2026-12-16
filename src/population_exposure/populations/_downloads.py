@@ -143,7 +143,8 @@ class CatalogDownload:
         saved = self._saved_copy()
         if saved is not None:
             return saved
-        if self.offline:
+        delivery = self._delivery()
+        if self.offline and not delivery.works_offline():
             raise ValueError(self._offline_message())
 
         self.entry.directory.mkdir(parents=True, exist_ok=True)
@@ -154,7 +155,7 @@ class CatalogDownload:
             if self.refresh:
                 remove_if_file(self.entry.partial)
                 remove_if_file(self.entry.partial.with_suffix(".zip.partial"))
-            return self._fetch()
+            return self._fetch(delivery)
 
     def _saved_copy(self) -> Path | None:
         """Return the saved raster if it is still good, and no refresh was asked for.
@@ -177,23 +178,38 @@ class CatalogDownload:
         self._require_known_fingerprint(receipt)
         return self.entry.raster
 
-    def _fetch(self) -> Path:
-        """Download the raster with the right delivery, then save it with a receipt.
+    def _delivery(self) -> Delivery:
+        """Pick the delivery that matches how the source is published.
+
+        Returns:
+            A delivery ready to run.
+
+        Examples:
+            >>> request._delivery()  # doctest: +SKIP
+        """
+        return Delivery.for_source(
+            self.source,
+            self.selected,
+            self.entry.partial,
+            retry=RetryPolicy(retries=self.retries),
+            refresh=self.refresh,
+            offline=self.offline,
+            earthdata_token=self.earthdata_token,
+            landscan_form=self.landscan_form,
+        )
+
+    def _fetch(self, delivery: Delivery) -> Path:
+        """Download the raster with the delivery, then save it with a receipt.
+
+        Args:
+            delivery: The delivery that fetches this source.
 
         Returns:
             Path to the saved raster.
 
         Examples:
-            >>> request._fetch()  # doctest: +SKIP
+            >>> request._fetch(request._delivery())  # doctest: +SKIP
         """
-        delivery = Delivery.for_source(
-            self.source,
-            self.selected,
-            self.entry.partial,
-            retry=RetryPolicy(retries=self.retries),
-            earthdata_token=self.earthdata_token,
-            landscan_form=self.landscan_form,
-        )
         delivered = delivery.fetch()
         Installer(self.entry.raster, self.entry.receipt).install(
             self.entry.partial,
@@ -201,6 +217,7 @@ class CatalogDownload:
             sha256=delivered.sha256,
             observed=delivered.observed,
             processing_note=delivered.processing_note,
+            source_file_sha256=delivered.source_file_sha256,
         )
         return self.entry.raster
 
