@@ -212,6 +212,22 @@ class LandScanForm(BaseModel):
         """
         return _member(LandScanSector, value, "landscan_sector")
 
+    @property
+    def uses_default_email(self) -> bool:
+        """Say whether the form still has the package's stand-in email address.
+
+        Returns:
+            True if the email is the default, which ORNL cannot use to count
+            the real user.
+
+        Examples:
+            >>> LandScanForm().uses_default_email
+            True
+            >>> LandScanForm(email="me@example.com").uses_default_email
+            False
+        """
+        return self.email == DEFAULT_EMAIL
+
     @classmethod
     def from_options(
         cls,
