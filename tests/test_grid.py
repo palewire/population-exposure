@@ -512,3 +512,36 @@ def test_the_greenwich_column_of_a_0_to_360_raster_holds_both_edges(
 
     greenwich = values[89:91, 0].sum() + values[89:91, 359].sum()
     assert cell(frame, 0.0, 0.0).population == greenwich
+
+
+@pytest.mark.parametrize("labels", list(LongitudeLabels))
+def test_a_raster_a_little_short_of_a_full_turn_still_has_no_repeated_names(
+    tmp_path: Path, labels: LongitudeLabels
+) -> None:
+    """Half a degree short, the two end columns are still one column of cells."""
+    values = np.random.default_rng(362).integers(0, 100, size=(360, 719))
+    path = tmp_path / "almost_round.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=360,
+        width=719,
+        count=1,
+        dtype="int32",
+        crs="EPSG:4326",
+        transform=from_origin(-179.5, 90, 0.5, 0.5),
+        nodata=NODATA,
+    ) as dataset:
+        dataset.write(values.astype("int32"), 1)
+
+    frame = sum_population_to_grid(path, cell_size=2.0, longitude_labels=labels)
+
+    assert not frame.duplicated(["longitude", "latitude"]).any()
+    assert len(frame) == 180 * 91
+    assert frame.population.sum() == values.sum()
+    # The date line column holds the two pieces the raster has of it.
+    # West: one 0.5 degree column (-179.5 to -179). East: two (179 to 180).
+    pieces = values[178:182, 0:1].sum() + values[178:182, 717:719].sum()
+    name = -180.0 if labels is LongitudeLabels.STARTS_AT_MINUS_180 else 180.0
+    assert cell(frame, name, 0.0).population == pieces
