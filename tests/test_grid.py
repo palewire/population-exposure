@@ -406,6 +406,37 @@ def test_a_region_is_named_the_same_way_as_the_world(tmp_path: Path) -> None:
     assert zero.population.tolist() == plain.population.tolist()
 
 
+def test_numbers_right_next_to_the_ends_are_not_moved_if_they_fit() -> None:
+    """A longitude just inside the range is its own name, however close to the end."""
+    near_top = np.array([179.9999995])
+    near_bottom = np.array([-179.9999995])
+
+    assert LongitudeLabels.STARTS_AT_MINUS_180.relabel(near_top).tolist() == [
+        179.9999995
+    ]
+    assert LongitudeLabels.ENDS_AT_180.relabel(near_bottom).tolist() == [-179.9999995]
+    assert LongitudeLabels.STARTS_AT_ZERO.relabel(np.array([359.9999995])).tolist() == [
+        359.9999995
+    ]
+
+
+def test_rounding_noise_past_an_end_goes_to_the_end_the_range_includes() -> None:
+    """A date line column off by a hair is still named for the date line."""
+    noisy = np.array([-180.00000000000003, 180.00000000000003])
+
+    assert LongitudeLabels.STARTS_AT_MINUS_180.relabel(noisy).tolist() == [
+        -180.0,
+        -180.0,
+    ]
+    assert LongitudeLabels.ENDS_AT_180.relabel(noisy).tolist() == [180.0, 180.0]
+    assert LongitudeLabels.STARTS_AT_ZERO.relabel(
+        np.array([-2e-14, 360.0])
+    ).tolist() == [
+        0.0,
+        0.0,
+    ]
+
+
 def test_relabeling_leaves_numbers_already_in_range_exactly_alone() -> None:
     """A longitude that already fits is not nudged by rounding."""
     inside = np.array([-74.1, 0.0, 33.3])
@@ -425,3 +456,33 @@ def test_bad_label_choices_are_refused(one_degree) -> None:
     path, _ = one_degree
     with pytest.raises(ValueError, match="starts_at_zero"):
         sum_population_to_grid(path, longitude_labels="0 to 360")
+
+
+@pytest.mark.parametrize("labels", list(LongitudeLabels))
+def test_a_raster_that_runs_from_0_to_360_has_no_repeated_names(
+    tmp_path: Path, labels: LongitudeLabels
+) -> None:
+    """The columns at 0 and 360 are one column, so no two cells share a name."""
+    values = np.random.default_rng(360).integers(0, 100, size=(180, 360))
+    path = tmp_path / "zero_to_360.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=180,
+        width=360,
+        count=1,
+        dtype="int32",
+        crs="EPSG:4326",
+        transform=from_origin(0, 90, 1, 1),
+        nodata=NODATA,
+    ) as dataset:
+        dataset.write(values.astype("int32"), 1)
+
+    frame = sum_population_to_grid(path, cell_size=2.0, longitude_labels=labels)
+
+    assert not frame.duplicated(["longitude", "latitude"]).any()
+    assert len(frame) == 180 * 91
+    assert frame.population.sum() == values.sum()
+    greenwich = values[89:91, 0].sum() + values[89:91, 359].sum()
+    assert cell(frame, 0.0, 0.0).population == greenwich

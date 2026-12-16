@@ -91,31 +91,83 @@ class LongitudeLabels(StrEnum):
     ENDS_AT_180 = "ends_at_180"
     STARTS_AT_ZERO = "starts_at_zero"
 
+    @property
+    def low(self) -> float:
+        """The bottom of the range these names run through, in degrees.
+
+        Returns:
+            float: 0.0 for ``STARTS_AT_ZERO``, otherwise -180.0.
+
+        Examples:
+            >>> LongitudeLabels.ENDS_AT_180.low
+            -180.0
+        """
+        return 0.0 if self is LongitudeLabels.STARTS_AT_ZERO else -180.0
+
+    @property
+    def includes_low(self) -> bool:
+        """Whether the bottom of the range is itself a name.
+
+        Returns:
+            bool: False for ``ENDS_AT_180``, which runs just above -180 up to
+            180. True for the other two, which start at their lowest number.
+
+        Examples:
+            >>> LongitudeLabels.ENDS_AT_180.includes_low
+            False
+        """
+        return self is not LongitudeLabels.ENDS_AT_180
+
+    def fits(self, longitudes: np.ndarray) -> np.ndarray:
+        """Say which longitudes are already named in this choice's range.
+
+        Args:
+            longitudes: Longitudes in degrees.
+
+        Returns:
+            numpy.ndarray: True for each one inside the range.
+
+        Examples:
+            >>> LongitudeLabels.ENDS_AT_180.fits(np.array([-180.0, 180.0]))
+            array([False,  True])
+        """
+        high = self.low + 360.0
+        if self.includes_low:
+            return (longitudes >= self.low) & (longitudes < high)
+        return (longitudes > self.low) & (longitudes <= high)
+
     def relabel(self, longitudes: np.ndarray) -> np.ndarray:
         """Give each longitude the name it has in this choice.
 
-        A longitude that is already in the range is left exactly as it is. One
-        that is not is moved by a whole number of full turns (360 degrees).
+        A longitude that already fits the range is left exactly as it is. One
+        that does not is moved by a whole number of full turns (360 degrees).
+        A longitude that lies just outside either end of the range, by only
+        rounding noise, is put on the end that the range includes.
 
         Args:
             longitudes: Longitudes in degrees. Any whole number of turns away
                 from the range is fine.
 
         Returns:
-            np.ndarray: The same places, named with this choice.
+            numpy.ndarray: The same places, named with this choice.
 
         Examples:
             >>> LongitudeLabels.STARTS_AT_MINUS_180.relabel(np.array([180.0, 90.0]))
             array([-180.,   90.])
+            >>> LongitudeLabels.STARTS_AT_MINUS_180.relabel(np.array([179.9999995]))
+            array([179.9999995])
         """
-        first = 0.0 if self is LongitudeLabels.STARTS_AT_ZERO else -180.0
-        turns = (longitudes - first) / 360.0
-        slack = _LABEL_ROUNDING / 360.0
-        if self is LongitudeLabels.ENDS_AT_180:
-            # The first label itself belongs one turn up, so the range is open
-            # at the start and closed at the end.
-            return longitudes - 360.0 * (np.ceil(turns - slack) - 1.0)
-        return longitudes - 360.0 * np.floor(turns + slack)
+        high = self.low + 360.0
+        included_end = self.low if self.includes_low else high
+        near_an_end = (np.abs(longitudes - self.low) <= _LABEL_ROUNDING) | (
+            np.abs(longitudes - high) <= _LABEL_ROUNDING
+        )
+        settled = np.where(
+            ~self.fits(longitudes) & near_an_end, included_end, longitudes
+        )
+        turns = (settled - self.low) / 360.0
+        turns = np.floor(turns) if self.includes_low else np.ceil(turns) - 1.0
+        return np.where(self.fits(settled), settled, settled - 360.0 * turns)
 
     def apply(self, frame: pd.DataFrame) -> pd.DataFrame:
         """Rename the longitudes of a grid, and put its rows in order.
@@ -362,19 +414,15 @@ class _CellLayout:
         longitudes = _Axis.cover(west, east, options)
         latitudes = _Axis.cover(south, north, options)
         latitudes = _Axis(latitudes.edges[::-1], latitudes.centers[::-1])
-        spans_world = (
-            abs(west + 180.0) <= _EDGE_ROUNDING * 1e3
-            and abs(east - 180.0) <= _EDGE_ROUNDING * 1e3
-        )
+        # A raster that runs once round the globe, from -180 to 180 or from 0
+        # to 360, has the same line at both ends. When a column is centered on
+        # that line, its two halves are at opposite ends of the raster.
+        spans_world = abs((east - west) - 360.0) <= _LABEL_ROUNDING
         wraps = (
             spans_world
             and len(longitudes.centers) > 1
-            and math.isclose(
-                longitudes.centers[0], -180.0, abs_tol=_EDGE_ROUNDING * 1e3
-            )
-            and math.isclose(
-                longitudes.centers[-1], 180.0, abs_tol=_EDGE_ROUNDING * 1e3
-            )
+            and math.isclose(longitudes.centers[0], west, abs_tol=_LABEL_ROUNDING)
+            and math.isclose(longitudes.centers[-1], east, abs_tol=_LABEL_ROUNDING)
         )
         if wraps:
             longitudes = _Axis(longitudes.edges[:-1], longitudes.centers[:-1])

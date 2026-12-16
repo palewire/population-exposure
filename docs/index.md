@@ -847,7 +847,8 @@ Some things matter when you compare the result with another grid:
 - On a world raster, the column of cells on the date line is one column. Half of
   it is past the raster's western edge, so that half is filled from the raster's
   eastern end, because 180 degrees east and 180 degrees west are the same line.
-  How that one column is named is the next section.
+  A raster that runs from 0 to 360 degrees works the same way, with the column
+  on Greenwich. How the columns are named is the next section.
 - Cells next to the poles are cut off at the raster, so they are shorter.
 - A cell with no population data is `NaN`, never zero. Pass `fill_value=0.0` if
   you want zeros. Check `data_fraction` to find cells that are only partly
