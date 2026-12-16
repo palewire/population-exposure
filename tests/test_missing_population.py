@@ -18,6 +18,7 @@ from rasterio.transform import from_origin
 from shapely.geometry import box
 
 import population_exposure as pe
+from population_exposure import _blocks
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -538,7 +539,6 @@ class TestRasterSupport:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """An unsupported footprint should not pay for warping before it fails."""
-        from population_exposure import raster as raster_module
 
         population = write_population(
             tmp_path / "population.tif",
@@ -554,7 +554,7 @@ class TestRasterSupport:
         def fail(*args: object, **kwargs: object) -> float:
             raise AssertionError("population was aligned before the support check")
 
-        monkeypatch.setattr(raster_module, "_aligned_population_total", fail)
+        monkeypatch.setattr(_blocks.AlignedPopulation, "total", fail)
 
         with pytest.raises(pe.MissingPopulationDataError):
             pe.assign_population(footprint, population)

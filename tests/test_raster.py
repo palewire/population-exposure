@@ -15,9 +15,9 @@ from population_exposure import (
     MissingPopulationDataError,
     PartialCoverageError,
     RasterAssignment,
+    _blocks,
     assign_population,
 )
-from population_exposure import raster as raster_module
 from population_exposure.raster import normalize_raster_source
 
 if TYPE_CHECKING:
@@ -521,8 +521,8 @@ def test_conservation_failure_is_reported(
 ) -> None:
     footprint, population = base_rasters(tmp_path)
     monkeypatch.setattr(
-        raster_module,
-        "_aligned_population_total",
+        _blocks.AlignedPopulation,
+        "total",
         lambda *args, **kwargs: 0.0,
     )
 
