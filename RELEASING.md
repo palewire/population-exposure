@@ -26,10 +26,16 @@ of the project) without needing anyone's approval:
    grid, DOI and citation, plus a test. Then download it into a cache folder
    and run `uv run python scripts/update_checksums.py <cache folder>` to add
    its fingerprint to the known list.
-3. Read through `CHANGELOG.md`. Move the right `Unreleased` entries into a new
+3. Check the population totals in real files. Download every source and year
+   into one cache folder (`populations.download(..., cache_dir=...)`), then run
+   `make release-check CACHE=<cache folder>`. It counts the world and the
+   United States in every file through the package's own functions, about 30
+   minutes in all. A new year needs its totals recorded first with
+   `uv run python scripts/update_release_totals.py <cache folder>`.
+4. Read through `CHANGELOG.md`. Move the right `Unreleased` entries into a new
    section with the version number and date.
-4. Set the trial version number in `pyproject.toml`, such as `0.1.0rc2`.
-5. Open a pull request for the trial release, get it reviewed, and merge it.
+5. Set the trial version number in `pyproject.toml`, such as `0.1.0rc2`.
+6. Open a pull request for the trial release, get it reviewed, and merge it.
 
 ## Steps that need a person's clear approval
 

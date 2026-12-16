@@ -1,0 +1,330 @@
+{
+  "ghsl-r2023a-mollweide-1km:1975": {
+    "selection": "ghsl-r2023a-mollweide-1km:1975",
+    "sha256": "a24d25fc14a20d224522c8848101c0dd7fb88e3696eb9152245d27ec2986caa1",
+    "file_total": 4069437258.7354875,
+    "world": 4069437258.7354875,
+    "world_method": "raster footprint",
+    "united_states": 207711544.11114442
+  },
+  "ghsl-r2023a-mollweide-1km:1980": {
+    "selection": "ghsl-r2023a-mollweide-1km:1980",
+    "sha256": "70f72b8652aff3c440e918b83bfb9cc8f05d6800e5f9c87f1508972d9de2d16a",
+    "file_total": 4444007748.409911,
+    "world": 4444007748.409911,
+    "world_method": "raster footprint",
+    "united_states": 219478738.3045852
+  },
+  "ghsl-r2023a-mollweide-1km:1985": {
+    "selection": "ghsl-r2023a-mollweide-1km:1985",
+    "sha256": "7921ad3d8ffd3bd9a7f4d53b45157989f568e6d526dd42330c35b6a14ebce45c",
+    "file_total": 4861730651.5403805,
+    "world": 4861730651.5403805,
+    "world_method": "raster footprint",
+    "united_states": 231265726.03413174
+  },
+  "ghsl-r2023a-mollweide-1km:1990": {
+    "selection": "ghsl-r2023a-mollweide-1km:1990",
+    "sha256": "f98a5b0f2c75eb0d36f35065eef1c0c0662ae8a40eedf80ad82f17ed6a7c0add",
+    "file_total": 5316175909.488426,
+    "world": 5316175909.488426,
+    "world_method": "raster footprint",
+    "united_states": 243975909.2143162
+  },
+  "ghsl-r2023a-mollweide-1km:1995": {
+    "selection": "ghsl-r2023a-mollweide-1km:1995",
+    "sha256": "ae6e1c3d9ee1dc0c9bb5b53e50e49546c4e5388245dd4ff3e4d9e2315cdc2261",
+    "file_total": 5743219510.267784,
+    "world": 5743219510.267784,
+    "world_method": "raster footprint",
+    "united_states": 261317297.50138003
+  },
+  "ghsl-r2023a-mollweide-1km:2000": {
+    "selection": "ghsl-r2023a-mollweide-1km:2000",
+    "sha256": "cecfaa7f9a1d92415e67399114b36e328472a1868cb4e50b1a21d7f59c98d11e",
+    "file_total": 6148899024.013802,
+    "world": 6148899024.013802,
+    "world_method": "raster footprint",
+    "united_states": 277844670.2608821
+  },
+  "ghsl-r2023a-mollweide-1km:2005": {
+    "selection": "ghsl-r2023a-mollweide-1km:2005",
+    "sha256": "39e5c34d7d8291ad097749507549ded171f73975e5aa8eda6f340fc952cc9ad0",
+    "file_total": 6558176174.800253,
+    "world": 6558176174.800253,
+    "world_method": "raster footprint",
+    "united_states": 292097970.9816291
+  },
+  "ghsl-r2023a-mollweide-1km:2010": {
+    "selection": "ghsl-r2023a-mollweide-1km:2010",
+    "sha256": "9b4d2c6e2da01c2105ee8196150ae196d29525524c43cd52093e09ed45ecf734",
+    "file_total": 6985603172.423203,
+    "world": 6985603172.423203,
+    "world_method": "raster footprint",
+    "united_states": 306314310.4815505
+  },
+  "ghsl-r2023a-mollweide-1km:2015": {
+    "selection": "ghsl-r2023a-mollweide-1km:2015",
+    "sha256": "28b36f0a7a91433f67df6ba9ab21ed0ab5cdbcd81ae64418fe083fa19a1675f6",
+    "file_total": 7426597609.301993,
+    "world": 7426597609.301993,
+    "world_method": "raster footprint",
+    "united_states": 319590371.31572574
+  },
+  "ghsl-r2023a-mollweide-1km:2020": {
+    "selection": "ghsl-r2023a-mollweide-1km:2020",
+    "sha256": "db25d12ab0851446af467a56eb1651d383867dc3fbf4aa6348ec8e3372225196",
+    "file_total": 7840952947.01364,
+    "world": 7840952947.01364,
+    "world_method": "raster footprint",
+    "united_states": 330802268.66994596
+  },
+  "gpwv4-r11-count:2000": {
+    "selection": "gpwv4-r11-count:2000",
+    "sha256": "9545860c3df674fbf896704a625528c3f45fdb414b4650bfc41a9f7f128d20ec",
+    "file_total": 6026036934.023598,
+    "world": 6026036934.024548,
+    "world_method": "sum_population_to_grid",
+    "united_states": 276909286.16968757
+  },
+  "gpwv4-r11-count:2005": {
+    "selection": "gpwv4-r11-count:2005",
+    "sha256": "b504dfbb62b8f0f65aee2d8e0556e1d56f90596ae1f0bbedf9f660ef59b09700",
+    "file_total": 6383455604.639691,
+    "world": 6383455604.640687,
+    "world_method": "sum_population_to_grid",
+    "united_states": 289619063.39063895
+  },
+  "gpwv4-r11-count:2010": {
+    "selection": "gpwv4-r11-count:2010",
+    "sha256": "e5cf3252a3121dd863bd102c6fdb3ae5173dc0337fe8c1a5504a77cb961017f3",
+    "file_total": 6813493537.26304,
+    "world": 6813493537.26404,
+    "world_method": "sum_population_to_grid",
+    "united_states": 303915782.3800341
+  },
+  "gpwv4-r11-count:2015": {
+    "selection": "gpwv4-r11-count:2015",
+    "sha256": "38a1426b7e45ef72e41af46ae68490c5e53bd9015cce02a1fe91b944109aaef0",
+    "file_total": 7329886100.545236,
+    "world": 7329886100.546382,
+    "world_method": "sum_population_to_grid",
+    "united_states": 320048158.09942776
+  },
+  "gpwv4-r11-count:2020": {
+    "selection": "gpwv4-r11-count:2020",
+    "sha256": "1a91a8a42320fd269e372d8e420a545c026a6d8b4850245c315bd8caf7c9ca62",
+    "file_total": 7969444351.67413,
+    "world": 7969444351.675358,
+    "world_method": "sum_population_to_grid",
+    "united_states": 338320876.81380415
+  },
+  "landscan-global:2000": {
+    "selection": "landscan-global:2000",
+    "sha256": "430021bb574071717d1c3b1f6ad90554836834b9d15fe6cbef2f2c3853d721ab",
+    "file_total": 6086608327.0,
+    "world": 6086608327.0084,
+    "world_method": "sum_population_to_grid",
+    "united_states": 276629776.51018304
+  },
+  "landscan-global:2001": {
+    "selection": "landscan-global:2001",
+    "sha256": "9022a673512fe38065cf2f1f5f2c8683b29d8796dda28ad9f54b4bcdedb86da1",
+    "file_total": 6160761889.0,
+    "world": 6160761889.008398,
+    "world_method": "sum_population_to_grid",
+    "united_states": 276689038.1084315
+  },
+  "landscan-global:2002": {
+    "selection": "landscan-global:2002",
+    "sha256": "c5472e0f5db22849ef20752ed8a2241245a63a6d0032711608df15b10a59f499",
+    "file_total": 6229008768.0,
+    "world": 6229008768.008367,
+    "world_method": "sum_population_to_grid",
+    "united_states": 283663395.6090508
+  },
+  "landscan-global:2003": {
+    "selection": "landscan-global:2003",
+    "sha256": "96ee2c24ee655565b1908390d202bd28fc3543600a1f13c5572ec8c5c95b3f49",
+    "file_total": 6302947255.0,
+    "world": 6302947255.008549,
+    "world_method": "sum_population_to_grid",
+    "united_states": 286019145.34676486
+  },
+  "landscan-global:2004": {
+    "selection": "landscan-global:2004",
+    "sha256": "528c15ea3c7351567d19ed2d6f9787ee9d813cf97aaca86880cc989afbae5fbc",
+    "file_total": 6366801382.0,
+    "world": 6366801382.008624,
+    "world_method": "sum_population_to_grid",
+    "united_states": 288809495.0939923
+  },
+  "landscan-global:2005": {
+    "selection": "landscan-global:2005",
+    "sha256": "be11e3dbdafa6607dbd8a8620287a598254fb90ba2d95c685d197d0d04084d93",
+    "file_total": 6452485474.0,
+    "world": 6452485474.887817,
+    "world_method": "sum_population_to_grid",
+    "united_states": 290744938.45319104
+  },
+  "landscan-global:2006": {
+    "selection": "landscan-global:2006",
+    "sha256": "d41191f77130cab00c201eb29e44284bc4c55206b004753d4cb5efadb6808a1a",
+    "file_total": 6529001293.0,
+    "world": 6529001293.008887,
+    "world_method": "sum_population_to_grid",
+    "united_states": 293925424.20611596
+  },
+  "landscan-global:2007": {
+    "selection": "landscan-global:2007",
+    "sha256": "9effe364ac5302789d8fb3648bf9d0f04895b5c26bcddefbb1b0de77363c8118",
+    "file_total": 6602402024.0,
+    "world": 6602402024.913012,
+    "world_method": "sum_population_to_grid",
+    "united_states": 296400446.0070745
+  },
+  "landscan-global:2008": {
+    "selection": "landscan-global:2008",
+    "sha256": "dc94659c1c72d28ad62db71136ae976cb7f0afe233cf18267a370f87b08b4fff",
+    "file_total": 6706402581.0,
+    "world": 6706402581.009288,
+    "world_method": "sum_population_to_grid",
+    "united_states": 298786343.1543461
+  },
+  "landscan-global:2009": {
+    "selection": "landscan-global:2009",
+    "sha256": "ae2aa2d781541bf4057cc9d015ed083052c80c831759e093369cddce414cfe9b",
+    "file_total": 6773111122.0,
+    "world": 6773111122.009357,
+    "world_method": "sum_population_to_grid",
+    "united_states": 301141582.52624965
+  },
+  "landscan-global:2010": {
+    "selection": "landscan-global:2010",
+    "sha256": "c35235f3eb7a29c03b17de47bd38a80adcf3ab7472b2dadf37a34a59968851ef",
+    "file_total": 6850975477.0,
+    "world": 6850975477.00926,
+    "world_method": "sum_population_to_grid",
+    "united_states": 303005385.6940123
+  },
+  "landscan-global:2011": {
+    "selection": "landscan-global:2011",
+    "sha256": "4981ce823d98e0cdd8e3fc4a17b511df49c2f9c4c5ece6955425e8e9b74fe8fd",
+    "file_total": 6946315811.0,
+    "world": 6946315811.009396,
+    "world_method": "sum_population_to_grid",
+    "united_states": 306094851.9752699
+  },
+  "landscan-global:2012": {
+    "selection": "landscan-global:2012",
+    "sha256": "cca5bbba91d90675305e85d0c28523b73b13e2d441eb626b84dd63b339477269",
+    "file_total": 7014582498.0,
+    "world": 7014582498.960076,
+    "world_method": "sum_population_to_grid",
+    "united_states": 308356424.07139575
+  },
+  "landscan-global:2013": {
+    "selection": "landscan-global:2013",
+    "sha256": "53d6412b06519b99cb5d7ba5a13dceffa4df2c59d1b2a9c1e968035d087f43e4",
+    "file_total": 7094525520.0,
+    "world": 7094525520.97289,
+    "world_method": "sum_population_to_grid",
+    "united_states": 310550124.2996162
+  },
+  "landscan-global:2014": {
+    "selection": "landscan-global:2014",
+    "sha256": "3dee33ff3cba3492c7b4da452164cbd91f4460c2e70a3c634e2a9e67c79e28bf",
+    "file_total": 7193086290.0,
+    "world": 7193086290.009782,
+    "world_method": "sum_population_to_grid",
+    "united_states": 313262299.56541705
+  },
+  "landscan-global:2015": {
+    "selection": "landscan-global:2015",
+    "sha256": "1201a9ade5c81574ef84ac75becd2edc9c914fdb5d854d6602e912a4fa172599",
+    "file_total": 7284273061.0,
+    "world": 7284273061.00988,
+    "world_method": "sum_population_to_grid",
+    "united_states": 315741070.71207714
+  },
+  "landscan-global:2016": {
+    "selection": "landscan-global:2016",
+    "sha256": "f88cea00ab09c56fe76496a9bf45789a8b8103ffc6837e823e25b2eed343f61e",
+    "file_total": 7321832588.0,
+    "world": 7321832588.009942,
+    "world_method": "sum_population_to_grid",
+    "united_states": 317087179.78058124
+  },
+  "landscan-global:2017": {
+    "selection": "landscan-global:2017",
+    "sha256": "a198fc0fc3e14c53d463d17ad165b14e52a6f8e9e86ac05788569c1f58133434",
+    "file_total": 7406266806.0,
+    "world": 7406266806.01005,
+    "world_method": "sum_population_to_grid",
+    "united_states": 319778484.25963444
+  },
+  "landscan-global:2018": {
+    "selection": "landscan-global:2018",
+    "sha256": "0480bb5915c67b78ce4c506cf657b5687af73e68967a80b32fc242dbb5256b7b",
+    "file_total": 7502304069.0,
+    "world": 7502304069.010158,
+    "world_method": "sum_population_to_grid",
+    "united_states": 321169784.05082583
+  },
+  "landscan-global:2019": {
+    "selection": "landscan-global:2019",
+    "sha256": "a582512b27097df3153ad455b02d8be575ed9699d4c6921925e8345e9cb7f391",
+    "file_total": 7604057696.0,
+    "world": 7604057696.010286,
+    "world_method": "sum_population_to_grid",
+    "united_states": 322228984.70324415
+  },
+  "landscan-global:2020": {
+    "selection": "landscan-global:2020",
+    "sha256": "9f71990ec4ef6208ccdc25b75ba6a395f99dc367261f60c2cbca153023271e33",
+    "file_total": 7677850901.0,
+    "world": 7677850901.010369,
+    "world_method": "sum_population_to_grid",
+    "united_states": 323443219.6762017
+  },
+  "landscan-global:2021": {
+    "selection": "landscan-global:2021",
+    "sha256": "6abbdf8b887d3ebb32deb9f7c3f5d3f23756e8d3607b539bff33a78ec2aa8181",
+    "file_total": 7770867634.0,
+    "world": 7770867634.010501,
+    "world_method": "sum_population_to_grid",
+    "united_states": 325864144.35437953
+  },
+  "landscan-global:2022": {
+    "selection": "landscan-global:2022",
+    "sha256": "a1eeed3f0222234ab191805ab01fc0209bfef1f4a6cbd2fd4ba1bb56ddfb9861",
+    "file_total": 7906382407.0,
+    "world": 7906382407.010668,
+    "world_method": "sum_population_to_grid",
+    "united_states": 331244465.4375932
+  },
+  "landscan-global:2023": {
+    "selection": "landscan-global:2023",
+    "sha256": "f598859f903d430da505e3688d6e89b857deb80696dda5b31bd683efc2091ccc",
+    "file_total": 7981969726.0,
+    "world": 7981969726.057022,
+    "world_method": "sum_population_to_grid",
+    "united_states": 333517220.02857757
+  },
+  "landscan-global:2024": {
+    "selection": "landscan-global:2024",
+    "sha256": "109e37de233249a8f29181215f072b10ea8a527ec718db45502cdecefaf0973c",
+    "file_total": 8057445205.0,
+    "world": 8057445205.055777,
+    "world_method": "sum_population_to_grid",
+    "united_states": 336289562.9483021
+  },
+  "landscan-global:2026": {
+    "selection": "landscan-global:2026",
+    "sha256": "0bebb416cdc1751073f0622781d5e78afa0eccaa78ce9cb8730329630691e0f3",
+    "file_total": 8296929537.0,
+    "world": 8296929537.063505,
+    "world_method": "sum_population_to_grid",
+    "united_states": 343256358.23326457
+  }
+}
