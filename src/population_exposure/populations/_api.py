@@ -45,7 +45,8 @@ class ResolvedPopulation:
     """A population raster, plus facts about where it came from.
 
     Attributes:
-        source: A local file path or an open raster reader.
+        source: A local file path, or the open reader that a ``PopulationGrid``
+            owns. A reader a caller opens is never accepted.
         metadata: Facts about the source, to be saved in the ``attrs`` of the
             result. Empty for a file the user supplied.
         known_total: The population total of a ``PopulationGrid``, which was
@@ -82,15 +83,15 @@ class ResolvedPopulation:
         """Turn a catalog choice into a file, and pass paths and open readers through.
 
         Args:
-            population: A catalog choice, a file path, an open Rasterio reader,
-                or a ``PopulationGrid``.
+            population: A catalog choice, a file path, or a ``PopulationGrid``.
 
         Returns:
             The raster to use, plus any catalog facts found in a trusted
             receipt.
 
         Raises:
-            TypeError: If ``population`` is not a path, text, or open reader.
+            TypeError: If ``population`` is not a path, text, or ``PopulationGrid``
+                (an open Rasterio reader is refused).
             ValueError: If a path does not point to a file. Catalog choices are
                 downloaded with ``download``, which raises it for a bad choice
                 or a failed download.
@@ -104,8 +105,6 @@ class ResolvedPopulation:
 
         if isinstance(population, PopulationGrid):
             return population.resolved
-        if isinstance(population, DatasetReader):
-            return cls(population, MappingProxyType({}))
         if isinstance(population, os.PathLike):
             return cls._from_file(Path(population).expanduser())
         if isinstance(population, str):
@@ -118,8 +117,10 @@ class ResolvedPopulation:
                 f"The population raster path does not exist or is not a file: {path}."
             )
         raise TypeError(
-            "population must be a GeoTIFF path, a catalog choice, or an open "
-            "Rasterio DatasetReader."
+            "population must be a catalog choice such as 'landscan-global:2024', "
+            "the path to a GeoTIFF, or a pe.PopulationGrid. An open Rasterio "
+            "reader is not accepted: pass its path, or make a pe.PopulationGrid, "
+            "so the file is checked once and remembered."
         )
 
     @classmethod

@@ -82,6 +82,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Stop accepting an open Rasterio reader as `population`, for `assign_population`
+  and `sum_population_to_grid`. It now raises a `TypeError` that says to pass the
+  file's path or make a `pe.PopulationGrid`. The package could not tell whether the
+  file behind a reader had been swapped, so it read every cell again on every
+  call (about 6 seconds on a world file). `population` is now a catalog choice,
+  the path to a GeoTIFF, or a `pe.PopulationGrid`. A footprint raster may still be
+  an open reader. Closes #96.
 - Stop with an error when `cell_columns` is used with anything but a table
   footprint, or `conservation_tolerance` with anything but a raster footprint.
   Both used to be ignored without a word, while `footprint_band` already raised

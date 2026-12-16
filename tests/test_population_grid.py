@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import geopandas as gpd
 import numpy as np
@@ -50,14 +50,12 @@ def test_grid_reads_every_cell_once_for_many_calls(
     assert len(scans) == 1
 
 
-def test_open_reader_is_still_read_in_full_every_call(
-    tmp_path: Path, scans: list[int]
-) -> None:
+def test_open_reader_is_refused_and_the_grid_is_the_way(tmp_path: Path) -> None:
     path = write_population(tmp_path / "pop.tif")
     with rasterio.open(path) as reader:
-        assign_population(footprint(), reader)
-        assign_population(footprint(), reader)
-    assert len(scans) == 2
+        with pytest.raises(TypeError, match=r"pe\.PopulationGrid"):
+            assign_population(footprint(), cast("Any", reader))
+        assert not reader.closed
 
 
 def test_grid_results_match_the_plain_path(tmp_path: Path) -> None:

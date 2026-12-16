@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pandas as pd
@@ -385,19 +385,14 @@ def test_density_band_unit_is_rejected(tmp_path: Path) -> None:
         assign_population(footprint, population)
 
 
-def test_reader_inputs_remain_open(tmp_path: Path) -> None:
+def test_a_footprint_reader_remains_open(tmp_path: Path) -> None:
     footprint_path, population_path = base_rasters(tmp_path)
 
-    with (
-        rasterio.open(footprint_path) as footprint,
-        rasterio.open(population_path) as population,
-    ):
-        result = assign_population(footprint, population)
+    with rasterio.open(footprint_path) as footprint:
+        result = assign_population(footprint, population_path)
         assert not footprint.closed
-        assert not population.closed
         result.read()
         assert not footprint.closed
-        assert not population.closed
 
 
 def test_path_inputs_remain_unchanged(tmp_path: Path) -> None:
@@ -474,7 +469,7 @@ def test_raster_rejects_tabular_population_and_vector_option(
 
 
 def test_bad_population_sources_fail(tmp_path: Path) -> None:
-    footprint, _ = base_rasters(tmp_path)
+    footprint, population_path = base_rasters(tmp_path)
     unsupported = tmp_path / "population.csv"
     unsupported.write_text("population\n1\n")
     corrupt = tmp_path / "corrupt.tif"
@@ -484,8 +479,13 @@ def test_bad_population_sources_fail(tmp_path: Path) -> None:
         assign_population(footprint, tmp_path / "missing.tif")
     with pytest.raises(ValueError, match="must be a GeoTIFF"):
         assign_population(footprint, unsupported)
-    with pytest.raises(TypeError, match="catalog choice, or an open Rasterio"):
+    with pytest.raises(TypeError, match="catalog choice"):
         assign_population(footprint, object())  # type: ignore[arg-type]
+    with (
+        rasterio.open(population_path) as reader,
+        pytest.raises(TypeError, match=r"reader is not accepted.*pe\.PopulationGrid"),
+    ):
+        assign_population(footprint, cast("Any", reader))
     with pytest.raises(ValueError, match="could not be opened"):
         assign_population(corrupt, footprint)
 
@@ -505,13 +505,10 @@ def test_closed_readers_fail_without_being_reopened(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="footprint raster reader is closed"):
         assign_population(footprint, population_path)
 
-    with (
-        rasterio.open(footprint_path) as open_footprint,
-        rasterio.open(population_path) as population,
-    ):
-        result = assign_population(open_footprint, population)
-        population.close()
-        with pytest.raises(ValueError, match="population raster reader is closed"):
+    with rasterio.open(footprint_path) as open_footprint:
+        result = assign_population(open_footprint, population_path)
+        open_footprint.close()
+        with pytest.raises(ValueError, match="footprint raster reader is closed"):
             result.read()
 
 

@@ -259,7 +259,7 @@ inputs you give it.
 | Option | Meaning |
 | --- | --- |
 | `footprint` | A pandas table, a GeoPandas frame (a table with a column of map shapes), a map-shape file it can read, a GeoTIFF path, or an open Rasterio reader. |
-| `population` | For a footprint table, a pandas table. For map shapes and rasters, use a one-band GeoTIFF of population counts, an open Rasterio reader, a `pe.PopulationGrid`, or an exact registry selection. |
+| `population` | For a footprint table, a pandas table. For map shapes and rasters, use the path to a one-band GeoTIFF of population counts, a `pe.PopulationGrid`, or an exact registry selection. An open Rasterio reader is not accepted; pass its file path, or make a `pe.PopulationGrid`. |
 | `cell_columns` | The name of one key column, or a list of key columns, used to match table rows. Only for table footprints; any other kind of footprint stops with an error if you set it. The default is `longitude` and `latitude`. |
 | `population_column` | The name of the new column that holds the population. It defaults to `population`. It cannot be the name of a column the footprint already has. |
 | `antimeridian` | What to do with a shape in longitude and latitude that crosses the antimeridian (the line at 180 degrees longitude, where the map wraps around) without being split in two. The safe default, `"error"`, stops with an error. `"split"` takes the short way across the line for the calculation only, and leaves the shapes in your result unchanged. Only used with map-shape footprints. |
@@ -724,9 +724,11 @@ not as zero. Rasters marked as density (people per area) are rejected. The
 package will not quietly treat them as counts.
 
 When you give the package a file path, it opens and closes the file for each
-step. If you give it an open Rasterio reader, you own that reader and the
-package never closes it. Keep your footprint and population readers open for as
-long as you use any `RasterAssignment` that refers to them.
+step. A footprint can also be an open Rasterio reader. If you give it one, you
+own that reader and the package never closes it. Keep your footprint reader open
+for as long as you use any `RasterAssignment` that refers to it. A population
+raster is never accepted as an open reader, only as a path, a catalog choice or
+a `pe.PopulationGrid`, so the package always knows which file it is checking.
 
 ### Calling many times
 
@@ -738,10 +740,11 @@ to put them in one table and make one call.
 
 If your shapes arrive one at a time, make a `pe.PopulationGrid` once and pass
 it as `population` every time. It opens the file and checks every cell one
-time. An open Rasterio reader you pass in is checked in full on every call,
-because the file behind it could have been swapped. The grid removes that
-repeated check, which takes seconds on a world file, and saves a few
-milliseconds more on each call by not reopening the file.
+time. A file path is checked once and remembered. The grid also saves a few
+milliseconds on each call by not reopening the file. An open Rasterio reader is
+not accepted as `population`: the package could not tell whether the file behind
+it had been swapped, and would have to read every cell again on every call,
+which takes seconds on a world file. Pass the reader's path instead.
 
 ```python
 import population_exposure as pe

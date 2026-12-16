@@ -26,7 +26,6 @@ from population_exposure._raster_checks import (
     SAME_CRS_CONSERVATION_TOLERANCE,
 )
 from population_exposure.raster import (
-    RasterSource,
     normalize_raster_source,
     open_raster,
 )
@@ -37,6 +36,8 @@ if TYPE_CHECKING:
     from rasterio.io import DatasetReader
     from shapely.geometry import Polygon
     from shapely.geometry.base import BaseGeometry
+
+    from population_exposure.grid import PopulationSource
 
 # Rounding noise allowed when deciding where a raster edge falls on the grid.
 _EDGE_ROUNDING = 1e-9
@@ -448,7 +449,7 @@ class GridSums:
 
 
 def sum_population_to_grid(
-    population: RasterSource,
+    population: PopulationSource,
     *,
     cell_size: float = 0.25,
     centers_on_multiples: bool = True,
@@ -477,7 +478,7 @@ def sum_population_to_grid(
     ``assign_population`` does, and remembers the answer for next time.
 
     Args:
-        population: A population GeoTIFF path, an open Rasterio reader, or a
+        population: A population GeoTIFF path, a ``PopulationGrid``, or a
             catalog choice such as the ones ``assign_population`` accepts. It
             must have one band and use longitude and latitude in degrees.
         cell_size: Width and height of each grid cell, in degrees.
