@@ -30,6 +30,7 @@ from population_exposure.populations import (
     _cache,
     _deliveries,
     _landscan,
+    _registration,
     _selection,
     _sources,
 )
@@ -1244,9 +1245,9 @@ def test_existing_paths_win_and_missing_pathlike_values_do_not_become_selections
     home.mkdir()
     home_population = write_population(home / "population.tif")
     monkeypatch.setenv("HOME", str(home))
-    expanded = _api.resolve_for_assignment("~/population.tif")
+    expanded = _api.ResolvedPopulation.from_input("~/population.tif")
     assert expanded.source == home_population
-    expanded_pathlike = _api.resolve_for_assignment(Path("~/population.tif"))
+    expanded_pathlike = _api.ResolvedPopulation.from_input(Path("~/population.tif"))
     assert expanded_pathlike.source == home_population
 
 
@@ -1581,7 +1582,7 @@ def test_registration_size_limit_is_enforced(
 ) -> None:
     use_tiny_source(monkeypatch, "landscan-global")
     original = write_population(tmp_path / "landscan-global-2024.tif", year=2024)
-    monkeypatch.setattr(_api, "_MAX_REGISTERED_BYTES", 1)
+    monkeypatch.setattr(_registration, "_MAX_REGISTERED_BYTES", 1)
 
     with pytest.raises(ValueError, match="registration safety limit"):
         populations.register(
@@ -1596,9 +1597,9 @@ def test_string_path_and_memory_reader_remain_custom_sources(
 ) -> None:
     population = write_population(tmp_path / "population.tif")
 
-    resolved = _api.resolve_for_assignment(str(population))
+    resolved = _api.ResolvedPopulation.from_input(str(population))
     with rasterio.open(population) as reader:
-        metadata = _api.metadata_for_reader(resolved, reader, total=10.0)
+        metadata = resolved.metadata_for(reader, total=10.0)
     assert metadata["source_id"] == "custom"
     assert metadata["local_sha256"]
 
@@ -1616,9 +1617,8 @@ def test_string_path_and_memory_reader_remain_custom_sources(
         with memory.open(**profile) as writer:
             writer.write(np.ones((2, 2)), 1)
         with memory.open() as reader:
-            reader_resolved = _api.resolve_for_assignment(reader)
-            reader_metadata = _api.metadata_for_reader(
-                reader_resolved,
+            reader_resolved = _api.ResolvedPopulation.from_input(reader)
+            reader_metadata = reader_resolved.metadata_for(
                 reader,
                 total=4.0,
             )
@@ -1641,7 +1641,7 @@ def test_download_and_register_lock_timeouts_are_actionable(
         def __exit__(self, exc_type, exc_value, traceback):
             return False
 
-    monkeypatch.setattr(_api, "FileLock", FailingLock)
+    monkeypatch.setattr(_cache, "FileLock", FailingLock)
     with pytest.raises(ValueError, match="Timed out waiting"):
         populations.download(
             "worldpop-global-1km:2020",

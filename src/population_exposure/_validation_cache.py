@@ -461,7 +461,7 @@ class PopulationCheck:
         That way a file replaced between the two steps is noticed.
 
         Args:
-            resolved: The result of ``resolve_for_assignment``.
+            resolved: The result of ``ResolvedPopulation.from_input``.
 
         Returns:
             The key of the local file, or None for an open reader or anything
@@ -487,7 +487,7 @@ class PopulationCheck:
 
         Args:
             reader: The open population raster.
-            resolved: The result of ``resolve_for_assignment``. A saved total
+            resolved: The result of ``ResolvedPopulation.from_input``. A saved total
                 from the cache or a receipt is neither used nor recorded when
                 the caller opened the reader, because the file on disk may
                 have been replaced while the reader stayed open. The one
