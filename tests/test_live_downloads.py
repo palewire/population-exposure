@@ -11,9 +11,8 @@ import rasterio
 from population_exposure import populations
 from population_exposure.populations import _deliveries
 from population_exposure.populations._cache import (
-    _json_safe,
-    cache_entry,
-    verified_receipt,
+    Cache,
+    Receipt,
 )
 from population_exposure.populations._http import download_file
 from population_exposure.populations._raster import validate_catalog_raster
@@ -75,8 +74,8 @@ def test_official_provider_download_is_validated_receipted_and_reused_offline(
     except (OSError, ValueError) as error:
         _fail(source_id, selection, "raster validation", error)
 
-    entry = cache_entry(cache_dir, source, selected.year)
-    receipt = verified_receipt(downloaded, entry.receipt, selection=selection)
+    entry = Cache(cache_dir).entry(source, selected.year)
+    receipt = Receipt(downloaded, entry.receipt).verified(selection=selection)
     if receipt is None:
         pytest.fail(f"{source_id} ({selection}) receipt validation failed.")
     assert downloaded == entry.raster, (
@@ -84,7 +83,7 @@ def test_official_provider_download_is_validated_receipted_and_reused_offline(
     )
     assert receipt["official_url"] == selected.official_url
     assert receipt["local_size_bytes"] == downloaded.stat().st_size
-    assert receipt["observed"] == _json_safe(observed)
+    assert receipt["observed"] == Receipt.json_safe(observed)
 
     if source_id == GPW:
         _assert_gpw_parity(downloaded, selection, token, tmp_path)

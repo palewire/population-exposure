@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from population_exposure.populations._cache import write_receipt
+from population_exposure.populations._cache import Receipt
 from population_exposure.populations._deliveries import remove_if_file
 
 if TYPE_CHECKING:
@@ -81,9 +81,7 @@ class Installer:
             for path in (self.final_path, self.receipt_path):
                 self._move_to_backup(path)
             staged_path.replace(self.final_path)
-            receipt = write_receipt(
-                self.final_path,
-                self.receipt_path,
+            receipt = Receipt(self.final_path, self.receipt_path).write(
                 info=info,
                 sha256=sha256,
                 observed=observed,

@@ -299,19 +299,13 @@ def test_receipt_validation_rejects_every_stale_shape(
     raster = write_raster(tmp_path / "population-2020.tif")
     receipt = raster.with_suffix(".tif.json")
     info = tiny_source().selection_info(2020)
-    original = _cache.write_receipt(
-        raster,
-        receipt,
+    original = _cache.Receipt(raster, receipt).write(
         info=info,
         sha256=sha256_file(raster),
         observed={"nodata": float("nan")},
         processing_note="test",
     )
-    assert _cache.verified_receipt(
-        raster,
-        receipt,
-        selection=info.selection,
-    )
+    assert _cache.Receipt(raster, receipt).verified(selection=info.selection)
     assert json.loads(receipt.read_text())["observed"]["nodata"] == "NaN"
     assert original["_verified_ctime_ns"] == raster.stat().st_ctime_ns
     assert original["_verified_device"] == raster.stat().st_dev
@@ -329,22 +323,15 @@ def test_receipt_validation_rejects_every_stale_shape(
     ):
         receipt.write_text(json.dumps(changed))
         assert (
-            _cache.verified_receipt(
-                raster,
-                receipt,
-                selection=info.selection,
-            )
-            is None
+            _cache.Receipt(raster, receipt).verified(selection=info.selection) is None
         )
 
     receipt.write_text("{")
-    assert _cache.verified_receipt(raster, receipt, selection=None) is None
+    assert _cache.Receipt(raster, receipt).verified(selection=None) is None
     receipt.unlink()
-    assert _cache.verified_receipt(raster, receipt, selection=None) is None
+    assert _cache.Receipt(raster, receipt).verified(selection=None) is None
 
-    _cache.write_receipt(
-        raster,
-        receipt,
+    _cache.Receipt(raster, receipt).write(
         info=info,
         sha256=sha256_file(raster),
         observed={},
@@ -355,19 +342,19 @@ def test_receipt_validation_rejects_every_stale_shape(
     tampered[-1] ^= 1
     raster.write_bytes(tampered)
     os.utime(raster, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-    assert _cache.verified_receipt(raster, receipt, selection=None) is None
+    assert _cache.Receipt(raster, receipt).verified(selection=None) is None
 
     monkeypatch.delenv(_cache.CACHE_ENV, raising=False)
     monkeypatch.setattr(_cache, "user_cache_path", lambda *args, **kwargs: tmp_path)
-    assert _cache.cache_root(None) == tmp_path
+    assert _cache.Cache.resolve().root == tmp_path
 
 
 def test_json_safe_handles_non_finite_and_nested_values() -> None:
-    assert _cache._json_safe(float("nan")) == "NaN"
-    assert _cache._json_safe(float("inf")) == "Infinity"
-    assert _cache._json_safe(float("-inf")) == "-Infinity"
-    assert _cache._json_safe({1: (float("nan"),)}) == {"1": ["NaN"]}
-    assert _cache._json_safe("plain") == "plain"
+    assert _cache.Receipt.json_safe(float("nan")) == "NaN"
+    assert _cache.Receipt.json_safe(float("inf")) == "Infinity"
+    assert _cache.Receipt.json_safe(float("-inf")) == "-Infinity"
+    assert _cache.Receipt.json_safe({1: (float("nan"),)}) == {"1": ["NaN"]}
+    assert _cache.Receipt.json_safe("plain") == "plain"
 
 
 def test_archive_member_is_absent_for_direct_sources() -> None:
