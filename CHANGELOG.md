@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Explain in the docs how to handle a shape drawn past 180 degrees, and why
+  `antimeridian="split"` fixes a shape that jumps across the date line but not
+  one whose longitudes keep counting past 180.
 - Explain in the docs how a raster footprint on a world grid behaves at the date
   line, and point to `sum_population_to_grid` for grids centered on multiples of
   their cell size.

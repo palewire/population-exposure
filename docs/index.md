@@ -513,6 +513,39 @@ raster that runs from -180 to 180, a polygon from 170 to 190 degrees is half
 outside the raster. The error says so. The raster has no wrapped edge that would
 hint at a shorter route.
 
+### Shapes drawn past 180 degrees
+
+A shape that crosses the date line can be drawn in two ways, and each needs its
+own fix. Check which one you have before you pick a setting.
+
+- **The shape jumps from one end of the map to the other.** Its edge runs from
+  178 degrees east to -178 degrees, which is the long way around the world. Pass
+  `antimeridian="split"`. The package cuts the shape at the date line and
+  counts both pieces.
+- **The shape keeps counting past 180.** Its coordinates run from 178 to 181
+  degrees, as some mapping tools write them. `antimeridian="split"` does not fix
+  this, because the shape has no jump to split. On a raster that runs from -180
+  to 180, the part past 180 is outside the raster, and the error says how far.
+  Move that part back into range before you call the package: cut the shape at
+  180 and shift the eastern piece west by 360 degrees.
+
+```python
+from shapely.affinity import translate
+from shapely.geometry import box
+
+shape = box(178.4, 0, 181.5, 2)  # runs 1.5 degrees past 180
+
+west = shape.intersection(box(-180, -90, 180, 90))
+east = shape.intersection(box(180, -90, 540, 90))
+fixed = west.union(translate(east, xoff=-360))
+```
+
+`fixed` is now a shape in two pieces, one ending at 180 and one starting at
+-180, and the package counts it as it would any other. A shape that lies
+entirely past 180 has an empty western piece, so `fixed` is just the eastern
+piece moved into range. Apply this to the geometry column of your table before
+you call `pe.assign_population()`.
+
 If the footprint also uses a different coordinate system, you get the
 coordinate-system error first. With `allow_reprojection=True`, coverage is
 measured on the shape after it has been moved correctly.
