@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from pyproj import CRS
 from shapely.geometry import MultiPolygon, box
 
-from population_exposure._crs import _longitude_half_turn
+from population_exposure._crs import LongitudeCircle
 from population_exposure.raster import (
     SAME_CRS_CONSERVATION_TOLERANCE,
     RasterSource,
@@ -234,14 +234,14 @@ class _CellLayout:
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
             ...     _CellLayout.for_raster(raster, GridOptions(cell_size=0.25))
         """
-        half_turn = (
+        circle = (
             None
             if raster.crs is None
-            else _longitude_half_turn(
+            else LongitudeCircle.from_crs(
                 CRS.from_wkt(raster.crs.to_wkt()), parameter="population"
             )
         )
-        if half_turn is None or not math.isclose(half_turn, 180.0, abs_tol=1e-9):
+        if circle is None or not math.isclose(circle.half_turn, 180.0, abs_tol=1e-9):
             raise ValueError(
                 "The population raster must use longitude and latitude in degrees "
                 "to be added up onto a grid."

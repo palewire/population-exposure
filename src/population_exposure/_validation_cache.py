@@ -264,9 +264,9 @@ class ValidationCache:
         if self._folder is not None:
             return self._folder
         # Imported here because the populations package imports raster code.
-        from population_exposure.populations._cache import cache_root
+        from population_exposure.populations._cache import Cache
 
-        return cache_root(None) / _FOLDER_NAME
+        return Cache.resolve().root / _FOLDER_NAME
 
     def forget_memory(self) -> None:
         """Empty the memory, leaving the saved records alone.
