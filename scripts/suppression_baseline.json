@@ -33,7 +33,7 @@
       "tool": "ruff",
       "rule": "S310",
       "reason": "",
-      "count": 3
+      "count": 2
     },
     {
       "path": "tests/test_assignment.py",

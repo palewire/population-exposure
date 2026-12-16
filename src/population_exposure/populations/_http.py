@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 _CHUNK_SIZE = 1024 * 1024
 _CONTENT_RANGE = re.compile(r"bytes (?P<start>[0-9]+)-[0-9]+/(?P<total>[0-9]+)")
 _USER_AGENT = "population-exposure/0.1"
+_SIZE_NOT_ALLOWED = "The server reported a file size outside the allowed verified size."
 
 
 class _Response(Protocol):
@@ -187,6 +188,389 @@ class DownloadResult:
     sha256: str
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Downloader:
+    """Download files with one set of rules, and check each finished file.
+
+    One ``Downloader`` holds the rules that stay the same across a download:
+    the login headers, the size limits and the publisher fingerprint. Its
+    methods then do the steps in order: ask whether the download can resume,
+    fetch the bytes, and check the result.
+
+    Attributes:
+        max_bytes: The largest file size, in bytes, that a download may reach.
+        exact_bytes: The exact file size, in bytes, that a download must have,
+            or None if the size is not known in advance.
+        publisher_checksum: A fingerprint from the publisher, written as
+            ``algorithm:value``, that the file must match. Or None.
+        headers: Extra request headers, such as login details, or None.
+
+    Examples:
+        >>> downloader = Downloader(max_bytes=1_000_000)
+        >>> downloader.max_bytes
+        1000000
+    """
+
+    max_bytes: int
+    exact_bytes: int | None = None
+    publisher_checksum: str | None = None
+    headers: dict[str, str] | None = None
+
+    @property
+    def request_headers(self) -> dict[str, str]:
+        """Return the headers sent with every request, including the User-Agent.
+
+        Returns:
+            The headers, with any login headers added.
+
+        Examples:
+            >>> "User-Agent" in Downloader(max_bytes=1).request_headers
+            True
+        """
+        return {"User-Agent": _USER_AGENT, **(self.headers or {})}
+
+    def download(self, url: str, partial_path: Path) -> DownloadResult:
+        """Download one web address to a temporary file, then check the finished file.
+
+        Args:
+            url: The web address of the file to download.
+            partial_path: Where to save the file while the download is in
+                progress. If a partly downloaded file is already there, the
+                download picks up where it stopped, when the server allows it.
+
+        Returns:
+            The final size and SHA-256 fingerprint of the downloaded file.
+
+        Raises:
+            ValueError: If the network or server fails, or the download stops
+                short (as a ``DownloadError``, whose ``retryable`` says whether
+                trying again may help, and the partial file is kept so a later
+                try can resume). Also raised if the file grows past the size
+                limit, has an unexpected size, or does not match the publisher
+                fingerprint.
+
+        Examples:
+            >>> Downloader(max_bytes=1_000_000).download(
+            ...     "https://example.com/data.tif", Path("data.tif.partial")
+            ... )  # doctest: +SKIP
+        """
+        partial_path.parent.mkdir(parents=True, exist_ok=True)
+        offset = partial_path.stat().st_size if partial_path.is_file() else 0
+        if offset > self.max_bytes:
+            partial_path.unlink()
+            raise ValueError(
+                f"Partial download exceeds the {self.max_bytes}-byte safety limit, "
+                "so the partial file was removed."
+            )
+
+        if offset > 0 and self._server_supports_resume(url):
+            promised = self._resume(url, partial_path, offset)
+        else:
+            promised = self._start_over(url, partial_path)
+
+        self._check_size(url, partial_path, promised)
+        return self._check_fingerprint(partial_path)
+
+    def _server_supports_resume(self, url: str) -> bool:
+        """Return whether the server says it can send part of a file.
+
+        This asks the server for the file headers only, with a HEAD request.
+        A busy server's answer (such as HTTP 429 or 503) raises the
+        ``DownloadError`` kind of ``ValueError``, so the caller waits as asked
+        and keeps the partial file.
+
+        Args:
+            url: The web address of the file.
+
+        Returns:
+            True if the server says it accepts byte ranges, otherwise False.
+
+        Examples:
+            >>> Downloader(max_bytes=1)._server_supports_resume(
+            ...     "https://example.com/a.tif"
+            ... )  # doctest: +SKIP
+            True
+        """
+        request = Request(url, headers=self.request_headers, method="HEAD")  # noqa: S310
+        try:
+            with _open_url(request) as response:
+                return response.headers.get("Accept-Ranges", "").lower() == "bytes"
+        except HTTPError as error:
+            if error.code in RETRYABLE_STATUSES:
+                # A busy server: wait and try again rather than throwing away
+                # the partial file with a fresh download.
+                failure = download_error(url, error)
+                raise failure from error
+            return False
+        except (URLError, HTTPException, OSError):
+            return False
+
+    def _resume(self, url: str, partial_path: Path, offset: int) -> int | None:
+        """Pick up a download where it stopped, only if the server handles it correctly.
+
+        Args:
+            url: Address of the file to download.
+            partial_path: The partly downloaded file. Its bytes are kept and
+                added to.
+            offset: The number of bytes already saved in ``partial_path``.
+
+        Returns:
+            The total file size the server reported. If the server did not
+            allow the resume, the size reported by a fresh download instead.
+
+        Raises:
+            ValueError: If the server reports a size outside the allowed
+                limits. A network or server failure raises the
+                ``DownloadError`` kind.
+
+        Examples:
+            >>> Downloader(max_bytes=1_000_000)._resume(
+            ...     "https://example.com/data.tif", Path("data.tif.partial"), 10
+            ... )  # doctest: +SKIP
+        """
+        headers = {**self.request_headers, "Range": f"bytes={offset}-"}
+        response = self._open(url, headers)
+
+        match = _CONTENT_RANGE.fullmatch(response.headers.get("Content-Range", ""))
+        if (
+            response.status != 206
+            or match is None
+            or int(match.group("start")) != offset
+        ):
+            response.close()
+            return self._start_over(url, partial_path)
+
+        total = int(match.group("total"))
+        if not self._size_is_allowed(total):
+            response.close()
+            partial_path.unlink()
+            raise ValueError(_SIZE_NOT_ALLOWED)
+        with response:
+            self._save(response, partial_path, mode="ab", starting_size=offset)
+        return total
+
+    def _start_over(self, url: str, partial_path: Path) -> int | None:
+        """Start a new download. Old partial data is replaced only after the server connects.
+
+        Args:
+            url: Address of the file to download.
+            partial_path: Where to save the downloaded bytes.
+
+        Returns:
+            The size the server gave in its Content-Length header, or None if
+            it gave none.
+
+        Raises:
+            ValueError: If the network or server fails (as a
+                ``DownloadError``), the server answers with an unexpected
+                status, or the size the server gave is outside the limits. A
+                helper also raises it for an invalid Content-Length.
+
+        Examples:
+            >>> Downloader(max_bytes=1_000_000)._start_over(
+            ...     "https://example.com/data.tif", Path("data.tif.partial")
+            ... )  # doctest: +SKIP
+        """
+        response = self._open(url, self.request_headers)
+        if response.status != 200:
+            response.close()
+            raise ValueError(
+                "The official download returned unexpected HTTP status "
+                f"{response.status}."
+            )
+
+        try:
+            promised = _content_length(response.headers)
+            if promised is not None and not self._size_is_allowed(promised):
+                raise ValueError(_SIZE_NOT_ALLOWED)
+        except ValueError:
+            response.close()
+            partial_path.unlink(missing_ok=True)
+            raise
+        with response:
+            self._save(response, partial_path, mode="wb", starting_size=0)
+        return promised
+
+    def _open(self, url: str, headers: dict[str, str]) -> _Response:
+        """Send a GET request and turn network failures into ``DownloadError``.
+
+        A network or server failure raises the ``DownloadError`` kind of
+        ``ValueError``.
+
+        Args:
+            url: Address to request.
+            headers: Headers to send with the request.
+
+        Returns:
+            The open response.
+
+        Examples:
+            >>> Downloader(max_bytes=1)._open(
+            ...     "https://example.com", {}
+            ... )  # doctest: +SKIP
+        """
+        request = Request(url, headers=headers, method="GET")  # noqa: S310
+        try:
+            return _open_url(request)
+        except (HTTPError, URLError, HTTPException, OSError) as error:
+            failure = download_error(url, error)
+            raise failure from error
+
+    def _size_is_allowed(self, size: int) -> bool:
+        """Say whether a size the server reported fits the limits.
+
+        Args:
+            size: The file size the server reported, in bytes.
+
+        Returns:
+            True if the size is within ``max_bytes`` and matches
+            ``exact_bytes`` when that is set.
+
+        Examples:
+            >>> Downloader(max_bytes=10)._size_is_allowed(5)
+            True
+            >>> Downloader(max_bytes=10, exact_bytes=7)._size_is_allowed(5)
+            False
+        """
+        if size > self.max_bytes:
+            return False
+        return self.exact_bytes is None or size == self.exact_bytes
+
+    def _save(
+        self,
+        response: _Response,
+        path: Path,
+        *,
+        mode: str,
+        starting_size: int,
+    ) -> None:
+        """Save the response to a file in small chunks, and keep the file if interrupted.
+
+        A local file that cannot be written, such as on a full disk, raises its
+        own ``OSError``. That is not a network problem, so it is not retried.
+
+        Args:
+            response: The open response to read from.
+            path: File to write the bytes to.
+            mode: How to open the file: ``"wb"`` to start over or ``"ab"`` to
+                add to it.
+            starting_size: The number of bytes already in the file.
+
+        Raises:
+            DownloadError: If reading from the server is interrupted. The file
+                is kept so the download can resume.
+            ValueError: If the file grows past the size limit.
+
+        Examples:
+            >>> Downloader(max_bytes=1_000_000)._save(
+            ...     response, Path("data.tif.partial"), mode="wb", starting_size=0
+            ... )  # doctest: +SKIP
+        """
+        size = starting_size
+        with path.open(mode) as output:
+            while True:
+                try:
+                    chunk = response.read(_CHUNK_SIZE)
+                except (HTTPException, OSError) as error:
+                    # Only failures reading from the server are network
+                    # problems. Errors writing the local file, such as a full
+                    # disk, are not retried and pass through unchanged.
+                    raise DownloadError(
+                        response_url(response),
+                        "the download was interrupted; the partial file was kept "
+                        "so the download can resume",
+                    ) from error
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > self.max_bytes:
+                    output.close()
+                    path.unlink()
+                    raise ValueError(
+                        f"Download exceeds the {self.max_bytes}-byte safety limit, "
+                        "so the partial file was removed."
+                    )
+                output.write(chunk)
+            output.flush()
+            os.fsync(output.fileno())
+
+    def _check_size(self, url: str, partial_path: Path, promised: int | None) -> None:
+        """Check the finished file against the sizes that were expected.
+
+        Args:
+            url: Address the file came from, for error messages.
+            partial_path: The downloaded file.
+            promised: The size the server said the file would be, or None.
+
+        Raises:
+            DownloadError: If the download stopped short. The partial file is
+                kept so a later try can resume.
+            ValueError: If the file is larger than the exact size expected.
+                The file is removed.
+
+        Examples:
+            >>> Downloader(max_bytes=1)._check_size(
+            ...     "https://example.com/a.tif", Path("a.tif.partial"), None
+            ... )  # doctest: +SKIP
+        """
+        size = partial_path.stat().st_size
+        if self.exact_bytes is not None and size != self.exact_bytes:
+            if size > self.exact_bytes:
+                partial_path.unlink()
+                raise ValueError(
+                    f"The download is {size} bytes, but expected exactly "
+                    f"{self.exact_bytes} bytes."
+                )
+            raise DownloadError(
+                url,
+                f"the download is {size} bytes, but expected exactly "
+                f"{self.exact_bytes} bytes; the partial file was kept so the "
+                "download can resume",
+            )
+        if promised is not None and size != promised:
+            raise DownloadError(
+                url,
+                f"the download stopped at {size} bytes, but the server said the "
+                f"file is {promised} bytes; the partial file was kept so the "
+                "download can resume",
+            )
+
+    def _check_fingerprint(self, partial_path: Path) -> DownloadResult:
+        """Work out the file's fingerprints and compare them with the publisher's.
+
+        Args:
+            partial_path: The downloaded file.
+
+        Returns:
+            The size and SHA-256 fingerprint of the file.
+
+        Raises:
+            ValueError: If the file does not match the publisher fingerprint.
+                The file is removed.
+
+        Examples:
+            >>> Downloader(max_bytes=1)._check_fingerprint(
+            ...     Path("a.tif.partial")
+            ... )  # doctest: +SKIP
+        """
+        digests = _file_digests(
+            partial_path,
+            include_md5=self.publisher_checksum is not None,
+        )
+        if self.publisher_checksum is not None:
+            algorithm, expected = self.publisher_checksum.split(":", maxsplit=1)
+            if digests.get(algorithm) != expected:
+                partial_path.unlink()
+                raise ValueError(
+                    f"The publisher {algorithm} checksum verification failed, "
+                    "so the partial file was removed."
+                )
+        return DownloadResult(
+            size=partial_path.stat().st_size,
+            sha256=digests["sha256"],
+        )
+
+
 def download_file(
     url: str,
     partial_path: Path,
@@ -198,11 +582,13 @@ def download_file(
 ) -> DownloadResult:
     """Download one web address to a temporary file, then check the finished file.
 
+    This is a short way to build a ``Downloader`` and run it once.
+
     Args:
         url: The web address of the file to download.
         partial_path: Where to save the file while the download is in
-            progress. If a partly downloaded file is already there, the
-            download picks up where it stopped, when the server allows it.
+            progress. A partly downloaded file there is resumed when the
+            server allows it.
         headers: Extra request headers, such as login details, or None.
         max_bytes: The largest file size, in bytes, that the download may
             reach.
@@ -214,13 +600,6 @@ def download_file(
     Returns:
         The final size and SHA-256 fingerprint of the downloaded file.
 
-    Raises:
-        DownloadError: If the network or server fails, or the download stops
-            short. ``retryable`` says whether trying again may help. The
-            partial file is kept so a later try can resume.
-        ValueError: If the file grows past the size limit, has an unexpected size,
-            or does not match the publisher fingerprint.
-
     Examples:
         >>> download_file(
         ...     "https://example.com/data.tif",
@@ -231,68 +610,12 @@ def download_file(
         ...     publisher_checksum=None,
         ... )  # doctest: +SKIP
     """
-    partial_path.parent.mkdir(parents=True, exist_ok=True)
-    request_headers = {"User-Agent": _USER_AGENT, **(headers or {})}
-    offset = partial_path.stat().st_size if partial_path.is_file() else 0
-    if offset > max_bytes:
-        partial_path.unlink()
-        raise ValueError(
-            f"Partial download exceeds the {max_bytes}-byte safety limit, "
-            "so the partial file was removed."
-        )
-
-    can_resume = offset > 0 and _server_supports_resume(url, request_headers)
-    if can_resume:
-        completed = _resume_download(
-            url,
-            partial_path,
-            request_headers=request_headers,
-            offset=offset,
-            max_bytes=max_bytes,
-            exact_bytes=exact_bytes,
-        )
-    else:
-        completed = _fresh_download(
-            url,
-            partial_path,
-            request_headers=request_headers,
-            max_bytes=max_bytes,
-            exact_bytes=exact_bytes,
-        )
-
-    size = partial_path.stat().st_size
-    if exact_bytes is not None and size != exact_bytes:
-        if size > exact_bytes:
-            partial_path.unlink()
-            raise ValueError(
-                f"The download is {size} bytes, but expected exactly {exact_bytes} bytes."
-            )
-        raise DownloadError(
-            url,
-            f"the download is {size} bytes, but expected exactly {exact_bytes} bytes; "
-            "the partial file was kept so the download can resume",
-        )
-    if completed is not None and size != completed:
-        raise DownloadError(
-            url,
-            f"the download stopped at {size} bytes, but the server said the file is "
-            f"{completed} bytes; the partial file was kept so the download can resume",
-        )
-
-    digests = _file_digests(
-        partial_path,
-        include_md5=publisher_checksum is not None,
-    )
-    if publisher_checksum is not None:
-        algorithm, expected = publisher_checksum.split(":", maxsplit=1)
-        observed = digests.get(algorithm)
-        if observed != expected:
-            partial_path.unlink()
-            raise ValueError(
-                f"The publisher {algorithm} checksum verification failed, "
-                "so the partial file was removed."
-            )
-    return DownloadResult(size=size, sha256=digests["sha256"])
+    return Downloader(
+        max_bytes=max_bytes,
+        exact_bytes=exact_bytes,
+        publisher_checksum=publisher_checksum,
+        headers=headers,
+    ).download(url, partial_path)
 
 
 def sha256_file(path: Path) -> str:
@@ -305,254 +628,6 @@ def sha256_file(path: Path) -> str:
         The fingerprint, as text.
     """
     return _file_digests(path, include_md5=False)["sha256"]
-
-
-def _server_supports_resume(url: str, headers: dict[str, str]) -> bool:
-    """Return whether the server says it can send part of a file.
-
-    This asks the server for the file headers only, with a HEAD request.
-
-    Args:
-        url: The web address of the file.
-        headers: Headers to send with the request.
-
-    A busy server's answer (such as HTTP 429 or 503) raises the
-    ``DownloadError`` kind of ``ValueError``, so the caller waits as asked and
-    keeps the partial file.
-
-    Returns:
-        True if the server says it accepts byte ranges, otherwise False.
-    """
-    request = Request(url, headers=headers, method="HEAD")  # noqa: S310
-    try:
-        with _open_url(request) as response:
-            return response.headers.get("Accept-Ranges", "").lower() == "bytes"
-    except HTTPError as error:
-        if error.code in RETRYABLE_STATUSES:
-            # A busy server: wait and try again rather than throwing away the
-            # partial file with a fresh download.
-            failure = download_error(url, error)
-            raise failure from error
-        return False
-    except (URLError, HTTPException, OSError):
-        return False
-
-
-def _resume_download(
-    url: str,
-    partial_path: Path,
-    *,
-    request_headers: dict[str, str],
-    offset: int,
-    max_bytes: int,
-    exact_bytes: int | None,
-) -> int | None:
-    """Pick up a download where it stopped, only if the server handles it correctly.
-
-    Args:
-        url: Address of the file to download.
-        partial_path: The partly downloaded file. Its bytes are kept and added to.
-        request_headers: Headers to send with the request.
-        offset: The number of bytes already saved in ``partial_path``.
-        max_bytes: The largest file size, in bytes, that the download may
-            reach.
-        exact_bytes: The exact file size, in bytes, that the download must
-            have, or None.
-
-    Returns:
-        The total file size the server reported. If the server did not allow
-        the resume, the size reported by a fresh download instead.
-
-    Raises:
-        ValueError: If the server reports a size outside the allowed limits.
-            A network or server failure raises the ``DownloadError`` kind.
-
-    Examples:
-        >>> _resume_download(
-        ...     "https://example.com/data.tif",
-        ...     Path("data.tif.partial"),
-        ...     request_headers={},
-        ...     offset=10,
-        ...     max_bytes=1_000_000,
-        ...     exact_bytes=None,
-        ... )  # doctest: +SKIP
-    """
-    headers = {**request_headers, "Range": f"bytes={offset}-"}
-    request = Request(url, headers=headers, method="GET")  # noqa: S310
-    try:
-        response = _open_url(request)
-    except (HTTPError, URLError, HTTPException, OSError) as error:
-        failure = download_error(url, error)
-        raise failure from error
-
-    content_range = response.headers.get("Content-Range", "")
-    match = _CONTENT_RANGE.fullmatch(content_range)
-    if response.status != 206 or match is None or int(match.group("start")) != offset:
-        response.close()
-        return _fresh_download(
-            url,
-            partial_path,
-            request_headers=request_headers,
-            max_bytes=max_bytes,
-            exact_bytes=exact_bytes,
-        )
-
-    total = int(match.group("total"))
-    if total > max_bytes or (exact_bytes is not None and total != exact_bytes):
-        response.close()
-        partial_path.unlink()
-        raise ValueError(
-            "The server reported a file size outside the allowed verified size."
-        )
-    with response:
-        _write_response(
-            response,
-            partial_path,
-            mode="ab",
-            starting_size=offset,
-            max_bytes=max_bytes,
-        )
-    return total
-
-
-def _fresh_download(
-    url: str,
-    partial_path: Path,
-    *,
-    request_headers: dict[str, str],
-    max_bytes: int,
-    exact_bytes: int | None,
-) -> int | None:
-    """Start a new download. Old partial data is replaced only after the server connects.
-
-    Args:
-        url: Address of the file to download.
-        partial_path: Where to save the downloaded bytes.
-        request_headers: Headers to send with the request.
-        max_bytes: Largest file size, in bytes, the download may reach.
-        exact_bytes: Exact file size, in bytes, the download must have, or None.
-
-    Returns:
-        The size the server gave in its Content-Length header, or None if it
-        gave none.
-
-    Raises:
-        ValueError: If the network or server fails (as a ``DownloadError``),
-            the server answers with an unexpected status, or the
-            size the server gave is outside the limits. A helper also raises it
-            for an invalid Content-Length.
-
-    Examples:
-        >>> _fresh_download(
-        ...     "https://example.com/data.tif",
-        ...     Path("data.tif.partial"),
-        ...     request_headers={},
-        ...     max_bytes=1_000_000,
-        ...     exact_bytes=None,
-        ... )  # doctest: +SKIP
-    """
-    request = Request(url, headers=request_headers, method="GET")  # noqa: S310
-    try:
-        response = _open_url(request)
-    except (HTTPError, URLError, HTTPException, OSError) as error:
-        failure = download_error(url, error)
-        raise failure from error
-    if response.status != 200:
-        response.close()
-        raise ValueError(
-            f"The official download returned unexpected HTTP status {response.status}."
-        )
-
-    try:
-        content_length = _content_length(response.headers)
-    except ValueError:
-        response.close()
-        if partial_path.exists():
-            partial_path.unlink()
-        raise
-    if content_length is not None and (
-        content_length > max_bytes
-        or (exact_bytes is not None and content_length != exact_bytes)
-    ):
-        response.close()
-        if partial_path.exists():
-            partial_path.unlink()
-        raise ValueError(
-            "The server reported a file size outside the allowed verified size."
-        )
-    with response:
-        _write_response(
-            response,
-            partial_path,
-            mode="wb",
-            starting_size=0,
-            max_bytes=max_bytes,
-        )
-    return content_length
-
-
-def _write_response(
-    response: _Response,
-    path: Path,
-    *,
-    mode: str,
-    starting_size: int,
-    max_bytes: int,
-) -> None:
-    """Save the response to a file in small chunks, and keep the file if the download is interrupted.
-
-    A local file that cannot be written, such as on a full disk, raises its
-    own ``OSError``. That is not a network problem, so it is not retried.
-
-    Args:
-        response: The open response to read from.
-        path: File to write the bytes to.
-        mode: How to open the file: ``"wb"`` to start over or ``"ab"`` to add to
-            it.
-        starting_size: The number of bytes already in the file.
-        max_bytes: The largest file size, in bytes, that the file may reach.
-
-    Raises:
-        DownloadError: If reading from the server is interrupted. The file is
-            kept so the download can resume.
-        ValueError: If the file grows past the size limit.
-
-    Examples:
-        >>> _write_response(
-        ...     response,
-        ...     Path("data.tif.partial"),
-        ...     mode="wb",
-        ...     starting_size=0,
-        ...     max_bytes=1_000_000,
-        ... )  # doctest: +SKIP
-    """
-    size = starting_size
-    with path.open(mode) as output:
-        while True:
-            try:
-                chunk = response.read(_CHUNK_SIZE)
-            except (HTTPException, OSError) as error:
-                # Only failures reading from the server are network problems.
-                # Errors writing the local file, such as a full disk, are not
-                # retried and pass through unchanged.
-                raise DownloadError(
-                    response_url(response),
-                    "the download was interrupted; the partial file was kept so "
-                    "the download can resume",
-                ) from error
-            if not chunk:
-                break
-            size += len(chunk)
-            if size > max_bytes:
-                output.close()
-                path.unlink()
-                raise ValueError(
-                    f"Download exceeds the {max_bytes}-byte safety limit, "
-                    "so the partial file was removed."
-                )
-            output.write(chunk)
-        output.flush()
-        os.fsync(output.fileno())
 
 
 def _content_length(headers: Message) -> int | None:
