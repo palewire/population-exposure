@@ -27,7 +27,7 @@ from population_exposure.populations._landscan import LandScanForm
 from population_exposure.populations._raster import validate_catalog_raster
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
 
     from population_exposure.populations._models import SelectionInfo
     from population_exposure.populations._sources import SourceSpec
@@ -40,6 +40,10 @@ _LONGEST_WAIT_SECONDS = 60.0
 # A server that asks for a longer wait than this is treated as unavailable.
 _LONGEST_RETRY_AFTER_SECONDS = 300.0
 _sleep = time.sleep
+RETRY_ADVICE = (
+    "- Run the same command again later. Anything already downloaded was kept, "
+    "so the download picks up where it stopped. Pass retries= to try more times."
+)
 _T = TypeVar("_T")
 
 
@@ -72,12 +76,17 @@ class RetryPolicy:
 
     retries: int = 0
 
-    def run(self, attempt: Callable[[], _T], selected: SelectionInfo) -> _T:
+    def run(
+        self,
+        attempt: Callable[[], _T],
+        describe: Callable[[DownloadError, int], str],
+    ) -> _T:
         """Run one network step, trying again after failures that may clear up.
 
         Args:
             attempt: The step to run, such as one call to ``download_file``.
-            selected: Facts about the chosen source and year, for the message.
+            describe: Builds the error message from the last failure and the
+                number of tries. A delivery's ``explain_failure`` does this.
 
         Returns:
             What the step returned.
@@ -88,8 +97,7 @@ class RetryPolicy:
                 do next.
 
         Examples:
-            >>> from population_exposure.populations import info
-            >>> RetryPolicy().run(lambda: 1, info("gpwv4-r11-count:2020"))
+            >>> RetryPolicy().run(lambda: 1, lambda error, tries: "failed")
             1
         """
         tries = 0
@@ -100,7 +108,7 @@ class RetryPolicy:
             except DownloadError as error:
                 wait = self.wait_before_retry(error, tries)
                 if not error.retryable or tries > self.retries or wait is None:
-                    message = self.explain(selected, error, tries)
+                    message = describe(error, tries)
                     raise ValueError(message) from error
                 _sleep(wait)
 
@@ -133,13 +141,21 @@ class RetryPolicy:
         selected: SelectionInfo,
         error: DownloadError,
         tries: int,
+        *,
+        hints: Sequence[str] = (),
+        retry_advice: str = RETRY_ADVICE,
     ) -> str:
         """Explain a failed download and what to try next.
+
+        This knows nothing about any one publisher. A delivery passes in the
+        tips that only apply to its own source.
 
         Args:
             selected: Facts about the chosen source and year.
             error: The last failure.
             tries: How many tries ran.
+            hints: Extra tips from the source's delivery, shown first.
+            retry_advice: What to say when a later try may work.
 
         Returns:
             The error message.
@@ -162,11 +178,7 @@ class RetryPolicy:
             f"{attempts}: {error.reason}.",
             "What to try:",
         ]
-        if error.status in {401, 403} and selected.source_id == "gpwv4-r11-count":
-            lines.append(
-                "- Check your Earthdata token. Tokens expire after about 60 days; "
-                "make a new one at https://urs.earthdata.nasa.gov."
-            )
+        lines.extend(hints)
         if (
             error.retry_after is not None
             and error.retry_after > _LONGEST_RETRY_AFTER_SECONDS
@@ -175,19 +187,8 @@ class RetryPolicy:
             lines.append(
                 f"- The server asked to wait about {minutes} minutes. Try again then."
             )
-        elif error.retryable and selected.source_id == "landscan-global":
-            # ORNL's links expire, so a new run asks for a new link and starts over.
-            lines.append(
-                "- Run the same command again later. LandScan's download links "
-                "expire, so a new run starts the file over. Pass retries= to try "
-                "more times within one run."
-            )
         elif error.retryable:
-            lines.append(
-                "- Run the same command again later. Anything already downloaded "
-                "was kept, so the download picks up where it stopped. Pass "
-                "retries= to try more times."
-            )
+            lines.append(retry_advice)
         lines.append(
             f"- On a work or school network, a firewall or proxy may be blocking "
             f"{host}. Check that the address opens in a web browser, or ask your "
@@ -227,16 +228,12 @@ class Delivery:
         selected: Facts about the chosen source and year.
         partial_path: A temporary place used while downloading.
         retry: How to retry network failures.
-        earthdata_token: Earthdata token, or None.
-        landscan_form: The answers to send to ORNL's form, or None.
     """
 
     source: SourceSpec
     selected: SelectionInfo
     partial_path: Path
     retry: RetryPolicy
-    earthdata_token: str | None = None
-    landscan_form: LandScanForm | None = None
 
     @classmethod
     def for_source(
@@ -265,15 +262,11 @@ class Delivery:
         Examples:
             >>> Delivery.for_source  # doctest: +SKIP
         """
-        if source.delivery == "geotiff":
-            kind: type[Delivery] = Delivery
-        elif source.delivery == "landscan":
-            kind = LandScanDelivery
-        elif source.acquisition == "earthdata":
-            kind = EarthdataDelivery
-        else:
-            kind = ArchiveDelivery
-        return kind(
+        key = (
+            source.acquisition if source.acquisition == "earthdata" else source.delivery
+        )
+        kind = _DELIVERIES[key]
+        return kind._create(
             source=source,
             selected=selected,
             partial_path=partial_path,
@@ -282,46 +275,95 @@ class Delivery:
             landscan_form=landscan_form,
         )
 
-    @staticmethod
-    def authentication_headers(
+    @classmethod
+    def _create(
+        cls,
+        *,
         source: SourceSpec,
+        selected: SelectionInfo,
+        partial_path: Path,
+        retry: RetryPolicy,
         earthdata_token: str | None,
-    ) -> dict[str, str] | None:
-        """Return a sign-in header for the Earthdata source, and None for others.
+        landscan_form: LandScanForm | None,
+    ) -> Delivery:
+        """Build this kind of delivery, keeping only the options it uses.
 
-        The header is used for one request only.
+        Subclasses that need an option override this to pick it up.
 
         Args:
-            source: Catalog source being downloaded.
-            earthdata_token: The token passed by the caller, or None to read
-                the ``EARTHDATA_TOKEN`` environment variable.
+            source: The catalog source being downloaded.
+            selected: Facts about the chosen source and year.
+            partial_path: A temporary place used while downloading.
+            retry: How to retry network failures.
+            earthdata_token: Earthdata token, or None. Ignored here.
+            landscan_form: The answers to ORNL's form, or None. Ignored here.
 
         Returns:
-            A header dictionary for Earthdata sources, otherwise None.
-
-        Raises:
-            ValueError: If the source needs a token and none was supplied.
+            A delivery ready to run.
 
         Examples:
-            >>> Delivery.authentication_headers(source, "abc")  # doctest: +SKIP
-            {'Authorization': 'Bearer abc'}
+            >>> Delivery._create  # doctest: +SKIP
         """
-        if source.acquisition != "earthdata":
-            return None
-        token = (
-            earthdata_token
-            if earthdata_token is not None
-            else os.environ.get(_EARTHDATA_TOKEN_ENV)
+        del earthdata_token, landscan_form
+        return cls(
+            source=source, selected=selected, partial_path=partial_path, retry=retry
         )
-        if token is None or not token.strip():
-            raise ValueError(
-                "GPWv4 requires your Earthdata token. Pass earthdata_token=... or "
-                "set EARTHDATA_TOKEN. Or download the official 30 arc-second "
-                "population count GeoTIFF and call populations.register(). The "
-                "token is used only for the download request. It is never saved "
-                "or logged."
-            )
-        return {"Authorization": "Bearer " + token.strip()}
+
+    def headers(self) -> dict[str, str] | None:
+        """Return extra request headers, such as login details.
+
+        Returns:
+            None, because a plain download needs no sign-in.
+
+        Examples:
+            >>> delivery.headers()  # doctest: +SKIP
+        """
+        return None
+
+    @property
+    def retry_advice(self) -> str:
+        """Return what to say when trying again later may work.
+
+        Returns:
+            One line that starts with ``"- "``.
+        """
+        return RETRY_ADVICE
+
+    def explain_failure(self, error: DownloadError, tries: int) -> str:
+        """Explain a failed download, with tips that fit this source.
+
+        Args:
+            error: The last failure.
+            tries: How many tries ran.
+
+        Returns:
+            The error message.
+
+        Examples:
+            >>> delivery.explain_failure(error, 3)  # doctest: +SKIP
+        """
+        return self.retry.explain(
+            self.selected,
+            error,
+            tries,
+            hints=self.failure_hints(error),
+            retry_advice=self.retry_advice,
+        )
+
+    def failure_hints(self, error: DownloadError) -> tuple[str, ...]:
+        """Return tips that depend on what went wrong.
+
+        Args:
+            error: The last failure.
+
+        Returns:
+            Lines that start with ``"- "``.
+
+        Examples:
+            >>> delivery.failure_hints(error)  # doctest: +SKIP
+        """
+        del error
+        return ()
 
     @property
     def processing_note(self) -> str:
@@ -350,7 +392,7 @@ class Delivery:
         Examples:
             >>> delivery.fetch()  # doctest: +SKIP
         """
-        headers = self.authentication_headers(self.source, self.earthdata_token)
+        headers = self.headers()
         result = self._download(self._url(), self.partial_path, headers)
         try:
             observed = self._validate()
@@ -396,7 +438,7 @@ class Delivery:
                 exact_bytes=self.source.exact_download_bytes,
                 publisher_checksum=self.source.publisher_checksum,
             ),
-            self.selected,
+            self.explain_failure,
         )
 
     def _validate(self) -> Mapping[str, object]:
@@ -461,7 +503,7 @@ class ArchiveDelivery(Delivery):
         Examples:
             >>> delivery.fetch()  # doctest: +SKIP
         """
-        headers = self.authentication_headers(self.source, self.earthdata_token)
+        headers = self.headers()
         url = self._prepare_link()
         self._download(url, self.archive_path, headers)
         member = self.source.archive_member(self.selected.year)
@@ -533,7 +575,115 @@ class ArchiveDelivery(Delivery):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class EarthdataDelivery(ArchiveDelivery):
-    """A ZIP file from NASA Earthdata, downloaded with the caller's token."""
+    """A ZIP file from NASA Earthdata, downloaded with the caller's token.
+
+    Attributes:
+        earthdata_token: The caller's token, or None to read the
+            ``EARTHDATA_TOKEN`` environment variable.
+    """
+
+    earthdata_token: str | None = None
+
+    @classmethod
+    def _create(
+        cls,
+        *,
+        source: SourceSpec,
+        selected: SelectionInfo,
+        partial_path: Path,
+        retry: RetryPolicy,
+        earthdata_token: str | None,
+        landscan_form: LandScanForm | None,
+    ) -> Delivery:
+        """Build an Earthdata delivery that carries the caller's token.
+
+        Args:
+            source: The catalog source being downloaded.
+            selected: Facts about the chosen source and year.
+            partial_path: A temporary place used while downloading.
+            retry: How to retry network failures.
+            earthdata_token: Earthdata token, or None.
+            landscan_form: The answers to ORNL's form. Ignored here.
+
+        Returns:
+            A delivery ready to run.
+
+        Examples:
+            >>> EarthdataDelivery._create  # doctest: +SKIP
+        """
+        del landscan_form
+        return cls(
+            source=source,
+            selected=selected,
+            partial_path=partial_path,
+            retry=retry,
+            earthdata_token=earthdata_token,
+        )
+
+    @staticmethod
+    def authentication_headers(earthdata_token: str | None) -> dict[str, str]:
+        """Return the sign-in header for an Earthdata download.
+
+        The header is used for one request only.
+
+        Args:
+            earthdata_token: The token passed by the caller, or None to read
+                the ``EARTHDATA_TOKEN`` environment variable.
+
+        Returns:
+            A header dictionary.
+
+        Raises:
+            ValueError: If no token was supplied.
+
+        Examples:
+            >>> EarthdataDelivery.authentication_headers("abc")
+            {'Authorization': 'Bearer abc'}
+        """
+        token = (
+            earthdata_token
+            if earthdata_token is not None
+            else os.environ.get(_EARTHDATA_TOKEN_ENV)
+        )
+        if token is None or not token.strip():
+            raise ValueError(
+                "GPWv4 requires your Earthdata token. Pass earthdata_token=... or "
+                "set EARTHDATA_TOKEN. Or download the official 30 arc-second "
+                "population count GeoTIFF and call populations.register(). The "
+                "token is used only for the download request. It is never saved "
+                "or logged."
+            )
+        return {"Authorization": "Bearer " + token.strip()}
+
+    def headers(self) -> dict[str, str]:
+        """Return the sign-in header built from the caller's token.
+
+        Returns:
+            A header dictionary.
+
+        Examples:
+            >>> delivery.headers()  # doctest: +SKIP
+        """
+        return self.authentication_headers(self.earthdata_token)
+
+    def failure_hints(self, error: DownloadError) -> tuple[str, ...]:
+        """Suggest checking the token when Earthdata refuses the request.
+
+        Args:
+            error: The last failure.
+
+        Returns:
+            A tip about the token for HTTP 401 and 403, otherwise nothing.
+
+        Examples:
+            >>> delivery.failure_hints(error)  # doctest: +SKIP
+        """
+        if error.status in {401, 403}:
+            return (
+                "- Check your Earthdata token. Tokens expire after about 60 days; "
+                "make a new one at https://urs.earthdata.nasa.gov.",
+            )
+        return ()
 
     @property
     def processing_note(self) -> str:
@@ -551,7 +701,63 @@ class EarthdataDelivery(ArchiveDelivery):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class LandScanDelivery(ArchiveDelivery):
-    """A ZIP file from ORNL, reached by filling in its download form first."""
+    """A ZIP file from ORNL, reached by filling in its download form first.
+
+    Attributes:
+        landscan_form: The answers to send to ORNL's form, or None to use the
+            defaults.
+    """
+
+    landscan_form: LandScanForm | None = None
+
+    @classmethod
+    def _create(
+        cls,
+        *,
+        source: SourceSpec,
+        selected: SelectionInfo,
+        partial_path: Path,
+        retry: RetryPolicy,
+        earthdata_token: str | None,
+        landscan_form: LandScanForm | None,
+    ) -> Delivery:
+        """Build a LandScan delivery that carries the form answers.
+
+        Args:
+            source: The catalog source being downloaded.
+            selected: Facts about the chosen source and year.
+            partial_path: A temporary place used while downloading.
+            retry: How to retry network failures.
+            earthdata_token: Earthdata token. Ignored here.
+            landscan_form: The answers to send to ORNL's form, or None.
+
+        Returns:
+            A delivery ready to run.
+
+        Examples:
+            >>> LandScanDelivery._create  # doctest: +SKIP
+        """
+        del earthdata_token
+        return cls(
+            source=source,
+            selected=selected,
+            partial_path=partial_path,
+            retry=retry,
+            landscan_form=landscan_form,
+        )
+
+    @property
+    def retry_advice(self) -> str:
+        """Say that a new run starts the file over, because ORNL's links expire.
+
+        Returns:
+            One line that starts with ``"- "``.
+        """
+        return (
+            "- Run the same command again later. LandScan's download links "
+            "expire, so a new run starts the file over. Pass retries= to try "
+            "more times within one run."
+        )
 
     @property
     def processing_note(self) -> str:
@@ -579,5 +785,13 @@ class LandScanDelivery(ArchiveDelivery):
         form = self.landscan_form or LandScanForm()
         return self.retry.run(
             lambda: form.request_link(self.selected.year),
-            self.selected,
+            self.explain_failure,
         )
+
+
+_DELIVERIES: dict[str, type[Delivery]] = {
+    "geotiff": Delivery,
+    "zip": ArchiveDelivery,
+    "earthdata": EarthdataDelivery,
+    "landscan": LandScanDelivery,
+}

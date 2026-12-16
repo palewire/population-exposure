@@ -121,8 +121,8 @@ def _assert_gpw_parity(
         download_file(
             oracle.official_url,
             archive_path,
-            headers=_deliveries.Delivery.authentication_headers(
-                SOURCES[GPW], earthdata_token
+            headers=_deliveries.EarthdataDelivery.authentication_headers(
+                earthdata_token
             ),
             max_bytes=10_000_000,
             exact_bytes=None,

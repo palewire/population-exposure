@@ -588,9 +588,14 @@ def test_a_connection_closed_before_the_status_line_is_retried(
 def test_landscan_failures_say_a_new_run_starts_over() -> None:
     error = DownloadError("https://bucket.example/f.zip", "the connection was reset")
 
-    message = _deliveries.RetryPolicy().explain(
-        populations.info("landscan-global:2024"), error, 4
+    delivery = _deliveries.LandScanDelivery(
+        source=_sources.SOURCES["landscan-global"],
+        selected=populations.info("landscan-global:2024"),
+        partial_path=Path("unused.partial"),
+        retry=_deliveries.RetryPolicy(),
     )
+
+    message = delivery.explain_failure(error, 4)
 
     assert "links expire, so a new run starts the file over" in message
     assert "picks up where it stopped" not in message
