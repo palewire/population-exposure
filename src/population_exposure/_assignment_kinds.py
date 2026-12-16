@@ -335,6 +335,8 @@ class AssignmentOptions:
             True
             >>> AssignmentOptions().turned_on("allow_overlaps")
             False
+            >>> AssignmentOptions(cell_columns=["a", "b"]).turned_on("cell_columns")
+            True
         """
         value = getattr(self, name)
         default = _DEFAULTS[name]
@@ -342,7 +344,9 @@ class AssignmentOptions:
             # An identity check, so an odd value that claims to equal None
             # still counts as set.
             return value is not None
-        return bool(value != default)
+        # A value of another type, such as a NumPy array of column names, is set
+        # without being compared, since comparing it could give an array back.
+        return not (type(value) is type(default) and bool(value == default))
 
 
 _DEFAULTS = {item.name: item.default for item in fields(AssignmentOptions)}

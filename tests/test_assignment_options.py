@@ -41,7 +41,7 @@ TURNED_ON = {
     "allow_reprojection": True,
     "footprint_band": 1,
     "cell_columns": "cell",
-    "conservation_tolerance": 0.5,
+    "conservation_tolerance": 0.0,
 }
 VECTOR_ONLY = ("antimeridian", "allow_overlaps", "keep_polygon_parts")
 SPATIAL_ONLY = ("allow_partial_coverage", "allow_missing_population_data")
@@ -176,6 +176,18 @@ def test_every_option_is_enforced_for_every_kind(kind_name: str, option: str) ->
             ValueError, match=f"^{option} applies only to .* footprints.$"
         ):
             kind.check_options(options)
+
+
+@pytest.mark.parametrize("kind_name", ["vector", "raster"])
+def test_an_array_of_column_names_is_rejected_by_the_kinds_that_do_not_use_it(
+    kind_name: str,
+) -> None:
+    options = AssignmentOptions(cell_columns=np.array(["x", "y"]))
+
+    with pytest.raises(
+        ValueError, match=r"^cell_columns applies only to table footprints\.$"
+    ):
+        KINDS[kind_name](None).check_options(options)
 
 
 def test_a_scope_is_described_in_plain_words() -> None:
