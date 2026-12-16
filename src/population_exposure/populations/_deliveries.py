@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import time
+import warnings
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -783,6 +784,15 @@ class LandScanDelivery(ArchiveDelivery):
         """
         remove_if_file(self.archive_path)
         form = self.landscan_form or LandScanForm()
+        if form.uses_default_email:
+            warnings.warn(
+                "Filling in ORNL's LandScan download form with the default email "
+                "address. ORNL uses the answers to count who downloads LandScan, "
+                "so please pass your own with landscan_email=..., "
+                "landscan_primary_use=... and landscan_sector=....",
+                UserWarning,
+                stacklevel=2,
+            )
         return self.retry.run(
             lambda: form.request_link(self.selected.year),
             self.explain_failure,

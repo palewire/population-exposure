@@ -6,6 +6,7 @@ import inspect
 import json
 import re
 import time
+import warnings
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from http.client import IncompleteRead
@@ -745,7 +746,10 @@ def test_landscan_download_fills_in_the_form_with_default_answers(
         fake_downloader_from(landscan_archive(tmp_path), calls),
     )
 
-    result = populations.download("landscan-global:2024", cache_dir=tmp_path / "cache")
+    with pytest.warns(UserWarning, match="default email address"):
+        result = populations.download(
+            "landscan-global:2024", cache_dir=tmp_path / "cache"
+        )
 
     assert requests == [
         {
@@ -783,13 +787,15 @@ def test_landscan_download_sends_the_answers_you_choose(
         fake_downloader_from(landscan_archive(tmp_path), []),
     )
 
-    result = populations.download(
-        "landscan-global:2024",
-        cache_dir=tmp_path / "cache",
-        landscan_email=" reader@example.org ",
-        landscan_primary_use=populations.LandScanPrimaryUse.ANALYST,
-        landscan_sector=populations.LandScanSector.NONPROFIT,
-    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = populations.download(
+            "landscan-global:2024",
+            cache_dir=tmp_path / "cache",
+            landscan_email=" reader@example.org ",
+            landscan_primary_use=populations.LandScanPrimaryUse.ANALYST,
+            landscan_sector=populations.LandScanSector.NONPROFIT,
+        )
 
     body = requests[0]["body"]
     assert body["email"] == "reader@example.org"
