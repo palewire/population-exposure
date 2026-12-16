@@ -215,3 +215,54 @@ def test_fractional_windows_read_the_same_cells_as_the_footprint(
         people.filled(0),
         whole[row : row + cells.shape[0], column : column + cells.shape[1]].filled(0),
     )
+
+
+def write_strips(path: Path, values: np.ndarray, resolution: float) -> Path:
+    """Write a world-anchored GeoTIFF stored one row at a time, like GPW."""
+    height, width = values.shape
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=height,
+        width=width,
+        count=1,
+        dtype="float32",
+        crs="EPSG:4326",
+        transform=from_origin(-180, 90, resolution, resolution),
+        tiled=False,
+        blockysize=1,
+        nodata=-1,
+    ) as dataset:
+        dataset.write(values.astype("float32"), 1)
+    return path
+
+
+def test_a_file_stored_one_row_at_a_time_is_not_read_one_row_at_a_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tiny source blocks must not mean tiny reads, or the world takes 24 minutes."""
+    import population_exposure as pe
+    from population_exposure import raster
+
+    rng = np.random.default_rng(124)
+    values = rng.integers(1, 1000, size=(600, 1200))
+    strips = write_strips(tmp_path / "strips.tif", values, 0.3)
+    tiles = write_tiled(tmp_path / "tiles.tif", values, 0.3, 256, "float32")
+
+    reads: list[int] = []
+    original = raster._aligned_population_reader
+
+    def counting_reader(*args, **kwargs):
+        reads.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(raster, "_aligned_population_reader", counting_reader)
+    strip_total = pe.assign_population(strips, strips).attrs["population_aligned_total"]
+    strip_reads = len(reads)
+    reads.clear()
+    tile_total = pe.assign_population(tiles, tiles).attrs["population_aligned_total"]
+
+    assert strip_total == pytest.approx(float(values.sum()))
+    assert strip_total == pytest.approx(tile_total)
+    assert strip_reads <= 4 * len(reads)
