@@ -225,12 +225,9 @@ def test_invalid_content_length_closes_response_and_removes_stale_partial(
     response_sequence(monkeypatch, [response], [])
 
     with pytest.raises(ValueError, match="invalid Content-Length"):
-        _http._fresh_download(
+        _http.Downloader(max_bytes=100)._start_over(
             "https://example.test/file",
             partial,
-            request_headers={},
-            max_bytes=100,
-            exact_bytes=None,
         )
 
     assert response.closed
@@ -417,13 +414,10 @@ def test_resume_rejects_wrong_total_and_download_connection_errors(
 
     partial.write_bytes(b"abc")
     with pytest.raises(ValueError, match="Could not download"):
-        _http._resume_download(
+        _http.Downloader(max_bytes=10)._resume(
             "https://example.test/file",
             partial,
-            request_headers={},
-            offset=3,
-            max_bytes=10,
-            exact_bytes=None,
+            3,
         )
 
 
