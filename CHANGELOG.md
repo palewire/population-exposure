@@ -79,6 +79,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Stop with an error when `cell_columns` is used with anything but a table
+  footprint, or `conservation_tolerance` with anything but a raster footprint.
+  Both used to be ignored without a word, while `footprint_band` already raised
+  an error. Every option that does not apply to the kind of footprint now
+  raises the same kind of error.
 - Rename the input from "hazard" to "footprint" everywhere. The first argument
   of `assign_population` is now `footprint` (it was `hazard`), and the band
   option is now `footprint_band` (it was `hazard_band`). The error and warning
