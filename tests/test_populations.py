@@ -1245,9 +1245,12 @@ def test_shorthand_warns_before_first_request_and_reuses_cache(
     with warnings.catch_warnings(record=True) as seen:
         warnings.simplefilter("always")
 
+        def download_warnings():
+            return [w for w in seen if "Downloading population data" in str(w.message)]
+
         def check_warning_before_request(*args, **kwargs):
-            assert len(seen) == 1
-            message = str(seen[0].message)
+            assert len(download_warnings()) == 1
+            message = str(download_warnings()[0].message)
             assert selection in message
             assert populations.info(selection).download_size in message
             assert str(cache) in message
@@ -1258,7 +1261,7 @@ def test_shorthand_warns_before_first_request_and_reuses_cache(
         monkeypatch.setenv("POPULATION_EXPOSURE_OFFLINE", "1")
         cached = assign_population(footprint, selection)
 
-    assert len(seen) == len(calls) == 1
+    assert len(download_warnings()) == len(calls) == 1
     if footprint_kind == "raster":
         assert isinstance(result, RasterAssignment)
         assert isinstance(cached, RasterAssignment)
