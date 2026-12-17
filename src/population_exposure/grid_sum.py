@@ -169,11 +169,18 @@ class LongitudeRange(StrEnum):
         turns = np.floor(turns) if self.includes_low else np.ceil(turns) - 1.0
         return np.where(self.fits(settled), settled, settled - 360.0 * turns)
 
-    def apply(self, frame: pd.DataFrame) -> pd.DataFrame:
+    def apply(self, frame: pd.DataFrame, cell_size: float) -> pd.DataFrame:
         """Renumber the longitudes of a grid, and put its rows in order.
+
+        Every column is named as a whole number of cells times ``cell_size``,
+        such as ``2859 * 0.1``. That is how a grid of climate data is usually
+        built, and it matters for sizes like 0.1 that a computer cannot store
+        exactly: moving -74.1 by 360 degrees gives 285.9, but ``2859 * 0.1`` is
+        285.90000000000003, and an exact join needs the same number.
 
         Args:
             frame: A grid with ``longitude`` and ``latitude`` columns.
+            cell_size: Width of each grid cell, in degrees.
 
         Returns:
             pd.DataFrame: A new table with this choice's longitudes. Rows run
@@ -184,15 +191,19 @@ class LongitudeRange(StrEnum):
             >>> grid = pd.DataFrame(
             ...     {"longitude": [-180.0, 0.0], "latitude": [0.0, 0.0]}
             ... )
-            >>> LongitudeRange.STARTS_AT_ZERO.apply(grid)["longitude"].tolist()
+            >>> LongitudeRange.STARTS_AT_ZERO.apply(grid, 0.25)["longitude"].tolist()
             [0.0, 180.0]
         """
-        renumbered = frame.assign(
-            longitude=self.renumber(frame["longitude"].to_numpy(dtype="float64"))
+        moved = self.renumber(frame["longitude"].to_numpy(dtype="float64"))
+        whole_cells = np.rint(moved / cell_size) * cell_size
+        longitudes = np.where(self.fits(whole_cells), whole_cells, moved)
+        return (
+            frame.assign(longitude=longitudes)
+            .sort_values(
+                ["latitude", "longitude"], ascending=[False, True], kind="stable"
+            )
+            .reset_index(drop=True)
         )
-        return renumbered.sort_values(
-            ["latitude", "longitude"], ascending=[False, True], kind="stable"
-        ).reset_index(drop=True)
 
 
 class GridOptions(BaseModel):
@@ -483,6 +494,7 @@ class GridSums:
         fill_value: What to put in cells without data, or None for NaN.
         rows_per_chunk: How many rows of cells to handle at one time.
         longitude_range: Which range of numbers the longitudes run through.
+        cell_size: Width of each grid cell, in degrees.
 
     Examples:
         >>> GridSums.__name__
@@ -496,6 +508,7 @@ class GridSums:
         fill_value: float | None,
         rows_per_chunk: int,
         longitude_range: LongitudeRange,
+        cell_size: float,
     ) -> None:
         """Remember the raster and the grid.
 
@@ -505,6 +518,7 @@ class GridSums:
             fill_value: What to put in cells without data, or None for NaN.
             rows_per_chunk: How many rows of cells to handle at one time.
             longitude_range: Which range of numbers the longitudes run through.
+            cell_size: Width of each grid cell, in degrees.
 
         Examples:
             >>> GridSums.__init__.__name__
@@ -515,6 +529,7 @@ class GridSums:
         self.fill_value = fill_value
         self.rows_per_chunk = rows_per_chunk
         self.longitude_range = longitude_range
+        self.cell_size = cell_size
 
     def frame(self) -> pd.DataFrame:
         """Add up every row of cells and join the answers.
@@ -529,7 +544,9 @@ class GridSums:
             'frame'
         """
         parts = [self._chunk(rows) for rows in self.layout.chunks(self.rows_per_chunk)]
-        return self.longitude_range.apply(pd.concat(parts, ignore_index=True))
+        return self.longitude_range.apply(
+            pd.concat(parts, ignore_index=True), self.cell_size
+        )
 
     def _chunk(self, rows: range) -> pd.DataFrame:
         """Add up one run of rows of cells.
@@ -692,6 +709,7 @@ def sum_population_to_grid(
             options.fill_value,
             options.rows_per_chunk,
             options.longitude_range,
+            options.cell_size,
         )
         frame = cells.frame()
     problem = _problem_with_cells(frame, layout, source_total)

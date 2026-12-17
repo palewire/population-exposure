@@ -559,3 +559,73 @@ def test_every_renumbered_number_fits_the_range_even_many_turns_away(
     far = np.array([-7200.1, -540.0, -360.0, 360.0, 540.0, 720.25, 1e6 + 0.3, 3.6e9])
 
     assert longitude_range.fits(longitude_range.renumber(far)).all()
+
+
+@pytest.mark.parametrize("longitude_range", list(LongitudeRange))
+def test_a_cell_size_that_is_not_exact_still_joins_to_a_table_of_the_same_range(
+    tmp_path: Path, longitude_range: LongitudeRange
+) -> None:
+    """With 0.1 degree cells, every column is a whole number of cells times 0.1."""
+    path = tmp_path / "small.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=2,
+        width=2,
+        count=1,
+        dtype="int32",
+        crs="EPSG:4326",
+        transform=from_origin(-75, 41, 1, 1),
+        nodata=NODATA,
+    ) as dataset:
+        dataset.write(np.array([[10, 20], [30, 40]], dtype="int32"), 1)
+
+    people = sum_population_to_grid(
+        path, cell_size=0.1, longitude_range=longitude_range
+    )
+
+    # A table of climate squares, built the usual way: whole cells times 0.1.
+    # The raster covers 75 to 73 degrees west and 39 to 41 north.
+    first = 2850 if longitude_range is LongitudeRange.STARTS_AT_ZERO else -750
+    squares = pd.DataFrame(
+        [
+            (lat * 0.1, lon * 0.1)
+            for lat in range(390, 411)
+            for lon in range(first, first + 21)
+        ],
+        columns=["latitude", "longitude"],
+    )
+
+    joined = assign_population(squares, people, cell_columns=["longitude", "latitude"])
+
+    assert len(joined) == len(squares) == 21 * 21
+    assert joined.population.sum() == pytest.approx(10 + 20 + 30 + 40)
+
+
+def test_every_column_is_a_whole_number_of_cells_times_the_cell_size(
+    tmp_path: Path,
+) -> None:
+    """The exact numbers, not just close ones, so exact joins always match."""
+    path = tmp_path / "small.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=2,
+        width=2,
+        count=1,
+        dtype="int32",
+        crs="EPSG:4326",
+        transform=from_origin(-75, 41, 1, 1),
+        nodata=NODATA,
+    ) as dataset:
+        dataset.write(np.array([[10, 20], [30, 40]], dtype="int32"), 1)
+
+    frame = sum_population_to_grid(
+        path, cell_size=0.1, longitude_range=LongitudeRange.STARTS_AT_ZERO
+    )
+
+    cells = np.rint(frame.longitude / 0.1)
+    assert (frame.longitude == cells * 0.1).all()
+    assert 2859 * 0.1 in frame.longitude.to_numpy()
