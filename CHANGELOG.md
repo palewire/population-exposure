@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Add tests built from real National Weather Service zones, and explain in the
+  docs how to merge a GeometryCollection into one polygon shape before the
+  call. The package refuses every GeometryCollection, and the error says how
+  to fix it.
 - Say in the docs that a conservation difference around `1e-10` is ordinary
   rounding, with the measured size on the LandScan 2024 file.
 - Explain in the docs how to handle a shape drawn past 180 degrees, and why
@@ -74,13 +78,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   whose units are not degrees, and a raster whose band has a scale or offset,
   because the totals would not mean what they seem to. Each cell's share of
   the raster is worked out in degrees on the flat map, not on the ground.
-- Add the `keep_polygon_parts` option for map-shape footprints. Some boundary
-  files hold GeometryCollections, which mix polygons with lines or points.
-  With the option on, only the polygon parts are counted and the lines and
-  points are dropped. The default is still to refuse them, and the error now
-  points to the option. A collection with no polygons still raises an error.
-  The returned shapes are not changed, and the rows that lost parts are listed
-  under `rows_with_dropped_parts` in the result's `attrs`.
 
 ### Changed
 
