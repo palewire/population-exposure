@@ -179,3 +179,27 @@ human approval.
   `Examples` section. Ruff cannot require `Examples`, but pytest runs them as
   doctests (it searches `src/`), so write them to pass. Mark ones that need
   data files or a network connection with `# doctest: +SKIP`.
+
+## Notebooks
+
+The example notebooks live in `notebooks/`. Each one is paired with a `.py` twin
+by Jupytext (`notebooks/jupytext.toml`), so reviewers read the twin. They show
+the package on a real event and end in a chart that can go in the docs or on
+social media.
+
+- **Run locally, not in CI.** The notebooks read footprint files and population
+  rasters from the local cache, which are too big to commit. CI never runs
+  them. Run one top to bottom (restart the kernel first) before you commit.
+- **Do not commit footprint data or population rasters.** Commit the notebook,
+  its `.py` twin and the finished charts in `notebooks/charts/`.
+- **One shared chart style.** Call `style.apply()` first and save charts with
+  `style.save(chart, name)`, which writes an interactive `.html` page and a
+  `.png`. Keep it plain: grey text, light grid lines, one orange accent.
+- **Install through the lock file.** Packages come from the `notebooks`
+  dependency group and `uv.lock`. Never `%pip install` in a cell.
+- **Never print credentials.** Read paths and keys from the environment.
+
+Start JupyterLab with `make notebooks`. It prints a token; never commit it.
+Open a notebook in JupyterLab before an assistant edits it, and edit it through
+the Jupyter tools, not by writing the `.ipynb` file directly. After editing a
+twin, run `uv run --group notebooks jupytext --sync <notebook>.ipynb`.

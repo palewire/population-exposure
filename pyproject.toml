@@ -65,6 +65,14 @@ test = [
     "pytest-timeout",
     "pyogrio>=0.13.0",
 ]
+notebooks = [
+    "altair>=5.5",
+    "ipywidgets",
+    "jupyter-collaboration",
+    "jupyterlab",
+    "jupytext",
+    "vl-convert-python>=1.9.0.post1",
+]
 docs = [
     "sphinx",
     "sphinx-autobuild",
@@ -148,6 +156,12 @@ banned-aliases = { geopandas = [] }
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
+"notebooks/*" = [
+    "B018",    # The last line of a cell can be a bare name that shows its output
+    "D",       # Docstrings
+    "DOC",     # Docstring sections
+    "ANN",     # Annotations
+]
 "tests/*" = [
     "D",       # Docstrings
     "DOC",     # Docstring sections
@@ -199,6 +213,8 @@ omit = ["*/__pycache__/*"]
 
 [tool.deptry]
 known_first_party = ["population_exposure"]
+# The notebooks use tools from the notebooks dependency group, not the package.
+extend_exclude = ["notebooks"]
 
 [tool.deptry.per_rule_ignores]
 # The scripts/ helpers run only in development, so a dev dependency is enough.
