@@ -46,22 +46,22 @@ _EDGE_ROUNDING = 1e-9
 # Most of the map cells exactextract may hold in memory at one time.
 _MAX_CELLS_IN_MEMORY = 1_000_000
 
-# How close to the end of a label range a longitude may be, in degrees, and
+# How close to the end of a longitude range a longitude may be, in degrees, and
 # still count as sitting on it.
-_LABEL_ROUNDING = _EDGE_ROUNDING * 1e3
+_RANGE_ROUNDING = _EDGE_ROUNDING * 1e3
 
 
-class LongitudeLabels(StrEnum):
-    """Which numbers name the columns of the grid.
+class LongitudeRange(StrEnum):
+    """Which range of numbers the longitudes of the grid run through.
 
-    The same column of cells can be named with different longitudes. The date
+    The same column of cells can have different longitudes. The date
     line (where the map wraps around, at 180 degrees east and 180 degrees west)
     is the awkward spot: it can be called -180 or 180. And some data counts
     east from 0 all the way round to 360. Pick the one your other table uses,
     so the two tables can be joined with an exact match on longitude and
     latitude.
 
-    With 0.25 degree cells, the columns are named like this:
+    With 0.25 degree cells, the longitudes run like this:
 
     =======================  ==============================  =====================
     Choice                   Longitudes run from ... to ...  Date line column is
@@ -74,16 +74,16 @@ class LongitudeLabels(StrEnum):
     Greenwich is 0.0 in every choice. New York, at 74 degrees west, is -74.0 in
     the first two and 286.0 in the third. Each choice uses every number in its
     range once, so the grid has the same cells whichever you pick, and the
-    people in each cell do not change. Only the names change, and the rows are
+    people in each cell do not change. Only the numbers change, and the rows are
     ordered from north to south and, within a row, from the smallest longitude
     to the largest.
 
     Examples:
-        >>> LongitudeLabels.STARTS_AT_ZERO.relabel(np.array([-74.0, 0.0, 179.75]))
+        >>> LongitudeRange.STARTS_AT_ZERO.renumber(np.array([-74.0, 0.0, 179.75]))
         array([286.  ,   0.  , 179.75])
-        >>> LongitudeLabels.ENDS_AT_180.relabel(np.array([-180.0, -179.75, 179.75]))
+        >>> LongitudeRange.ENDS_AT_180.renumber(np.array([-180.0, -179.75, 179.75]))
         array([ 180.  , -179.75,  179.75])
-        >>> LongitudeLabels("ends_at_180") is LongitudeLabels.ENDS_AT_180
+        >>> LongitudeRange("ends_at_180") is LongitudeRange.ENDS_AT_180
         True
     """
 
@@ -99,10 +99,10 @@ class LongitudeLabels(StrEnum):
             float: 0.0 for ``STARTS_AT_ZERO``, otherwise -180.0.
 
         Examples:
-            >>> LongitudeLabels.ENDS_AT_180.low
+            >>> LongitudeRange.ENDS_AT_180.low
             -180.0
         """
-        return 0.0 if self is LongitudeLabels.STARTS_AT_ZERO else -180.0
+        return 0.0 if self is LongitudeRange.STARTS_AT_ZERO else -180.0
 
     @property
     def includes_low(self) -> bool:
@@ -113,13 +113,13 @@ class LongitudeLabels(StrEnum):
             180. True for the other two, which start at their lowest number.
 
         Examples:
-            >>> LongitudeLabels.ENDS_AT_180.includes_low
+            >>> LongitudeRange.ENDS_AT_180.includes_low
             False
         """
-        return self is not LongitudeLabels.ENDS_AT_180
+        return self is not LongitudeRange.ENDS_AT_180
 
     def fits(self, longitudes: np.ndarray) -> np.ndarray:
-        """Say which longitudes are already named in this choice's range.
+        """Say which longitudes are already inside this choice's range.
 
         Args:
             longitudes: Longitudes in degrees.
@@ -128,7 +128,7 @@ class LongitudeLabels(StrEnum):
             numpy.ndarray: True for each one inside the range.
 
         Examples:
-            >>> LongitudeLabels.ENDS_AT_180.fits(np.array([-180.0, 180.0]))
+            >>> LongitudeRange.ENDS_AT_180.fits(np.array([-180.0, 180.0]))
             array([False,  True])
         """
         high = self.low + 360.0
@@ -136,7 +136,7 @@ class LongitudeLabels(StrEnum):
             return (longitudes >= self.low) & (longitudes < high)
         return (longitudes > self.low) & (longitudes <= high)
 
-    def relabel(self, longitudes: np.ndarray) -> np.ndarray:
+    def renumber(self, longitudes: np.ndarray) -> np.ndarray:
         """Give each longitude the name it has in this choice.
 
         A longitude that already fits the range is left exactly as it is. One
@@ -149,18 +149,18 @@ class LongitudeLabels(StrEnum):
                 from the range is fine.
 
         Returns:
-            numpy.ndarray: The same places, named with this choice.
+            numpy.ndarray: The same places, with longitudes in this choice's range.
 
         Examples:
-            >>> LongitudeLabels.STARTS_AT_MINUS_180.relabel(np.array([180.0, 90.0]))
+            >>> LongitudeRange.STARTS_AT_MINUS_180.renumber(np.array([180.0, 90.0]))
             array([-180.,   90.])
-            >>> LongitudeLabels.STARTS_AT_MINUS_180.relabel(np.array([179.9999995]))
+            >>> LongitudeRange.STARTS_AT_MINUS_180.renumber(np.array([179.9999995]))
             array([179.9999995])
         """
         high = self.low + 360.0
         included_end = self.low if self.includes_low else high
-        near_an_end = (np.abs(longitudes - self.low) <= _LABEL_ROUNDING) | (
-            np.abs(longitudes - high) <= _LABEL_ROUNDING
+        near_an_end = (np.abs(longitudes - self.low) <= _RANGE_ROUNDING) | (
+            np.abs(longitudes - high) <= _RANGE_ROUNDING
         )
         settled = np.where(
             ~self.fits(longitudes) & near_an_end, included_end, longitudes
@@ -170,7 +170,7 @@ class LongitudeLabels(StrEnum):
         return np.where(self.fits(settled), settled, settled - 360.0 * turns)
 
     def apply(self, frame: pd.DataFrame) -> pd.DataFrame:
-        """Rename the longitudes of a grid, and put its rows in order.
+        """Renumber the longitudes of a grid, and put its rows in order.
 
         Args:
             frame: A grid with ``longitude`` and ``latitude`` columns.
@@ -184,13 +184,13 @@ class LongitudeLabels(StrEnum):
             >>> grid = pd.DataFrame(
             ...     {"longitude": [-180.0, 0.0], "latitude": [0.0, 0.0]}
             ... )
-            >>> LongitudeLabels.STARTS_AT_ZERO.apply(grid)["longitude"].tolist()
+            >>> LongitudeRange.STARTS_AT_ZERO.apply(grid)["longitude"].tolist()
             [0.0, 180.0]
         """
-        renamed = frame.assign(
-            longitude=self.relabel(frame["longitude"].to_numpy(dtype="float64"))
+        renumbered = frame.assign(
+            longitude=self.renumber(frame["longitude"].to_numpy(dtype="float64"))
         )
-        return renamed.sort_values(
+        return renumbered.sort_values(
             ["latitude", "longitude"], ascending=[False, True], kind="stable"
         ).reset_index(drop=True)
 
@@ -200,8 +200,8 @@ class GridOptions(BaseModel):
 
     Args:
         cell_size: Width and height of each grid cell, in degrees.
-        longitude_labels: Which numbers name the columns, as a
-            ``LongitudeLabels`` choice or its text value.
+        longitude_range: Which range of numbers the longitudes run through, as a
+            ``LongitudeRange`` choice or its text value.
         fill_value: What to put in cells with no population data, or None to
             leave them as NaN.
         rows_per_chunk: How many rows of grid cells to add up at one time.
@@ -225,7 +225,7 @@ class GridOptions(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     cell_size: float
-    longitude_labels: LongitudeLabels = LongitudeLabels.STARTS_AT_MINUS_180
+    longitude_range: LongitudeRange = LongitudeRange.STARTS_AT_MINUS_180
     fill_value: float | None = None
     rows_per_chunk: int = 4
 
@@ -421,7 +421,7 @@ class _CellLayout:
         wraps = len(longitudes.centers) > 1 and math.isclose(
             longitudes.centers[-1] - longitudes.centers[0],
             360.0,
-            abs_tol=_LABEL_ROUNDING,
+            abs_tol=_RANGE_ROUNDING,
         )
         if wraps:
             longitudes = _Axis(longitudes.edges[:-1], longitudes.centers[:-1])
@@ -482,7 +482,7 @@ class GridSums:
         layout: Where the grid cells sit.
         fill_value: What to put in cells without data, or None for NaN.
         rows_per_chunk: How many rows of cells to handle at one time.
-        labels: Which numbers name the columns.
+        longitude_range: Which range of numbers the longitudes run through.
 
     Examples:
         >>> GridSums.__name__
@@ -495,7 +495,7 @@ class GridSums:
         layout: _CellLayout,
         fill_value: float | None,
         rows_per_chunk: int,
-        labels: LongitudeLabels,
+        longitude_range: LongitudeRange,
     ) -> None:
         """Remember the raster and the grid.
 
@@ -504,7 +504,7 @@ class GridSums:
             layout: Where the grid cells sit.
             fill_value: What to put in cells without data, or None for NaN.
             rows_per_chunk: How many rows of cells to handle at one time.
-            labels: Which numbers name the columns.
+            longitude_range: Which range of numbers the longitudes run through.
 
         Examples:
             >>> GridSums.__init__.__name__
@@ -514,7 +514,7 @@ class GridSums:
         self.layout = layout
         self.fill_value = fill_value
         self.rows_per_chunk = rows_per_chunk
-        self.labels = labels
+        self.longitude_range = longitude_range
 
     def frame(self) -> pd.DataFrame:
         """Add up every row of cells and join the answers.
@@ -529,7 +529,7 @@ class GridSums:
             'frame'
         """
         parts = [self._chunk(rows) for rows in self.layout.chunks(self.rows_per_chunk)]
-        return self.labels.apply(pd.concat(parts, ignore_index=True))
+        return self.longitude_range.apply(pd.concat(parts, ignore_index=True))
 
     def _chunk(self, rows: range) -> pd.DataFrame:
         """Add up one run of rows of cells.
@@ -597,7 +597,7 @@ def sum_population_to_grid(
     population: PopulationSource,
     *,
     cell_size: float = 0.25,
-    longitude_labels: LongitudeLabels | str = LongitudeLabels.STARTS_AT_MINUS_180,
+    longitude_range: LongitudeRange | str = LongitudeRange.STARTS_AT_MINUS_180,
     fill_value: float | None = None,
     rows_per_chunk: int = 4,
 ) -> pd.DataFrame:
@@ -618,13 +618,13 @@ def sum_population_to_grid(
     so the matching sliver at the eastern end of the raster is added to it, and
     the date line is one column, never two.
 
-    ``longitude_labels`` picks the numbers that name the columns, so the table
+    ``longitude_range`` picks the range of numbers the longitudes run through, so the table
     can be joined to another one with an exact match. With 0.25 degree cells:
 
-    * ``STARTS_AT_MINUS_180`` names them -180.0, -179.75 ... 179.75. This is
+    * ``STARTS_AT_MINUS_180`` runs from -180.0, -179.75 ... 179.75. This is
       the default.
-    * ``ENDS_AT_180`` names them -179.75, -179.5 ... 180.0.
-    * ``STARTS_AT_ZERO`` names them 0.0, 0.25 ... 359.75.
+    * ``ENDS_AT_180`` runs from -179.75, -179.5 ... 180.0.
+    * ``STARTS_AT_ZERO`` runs from 0.0, 0.25 ... 359.75.
 
     The first run on a file also checks every population cell, the same way
     ``assign_population`` does, and remembers the answer for next time.
@@ -634,8 +634,8 @@ def sum_population_to_grid(
             catalog choice such as the ones ``assign_population`` accepts. It
             must have one band and use longitude and latitude in degrees.
         cell_size: Width and height of each grid cell, in degrees.
-        longitude_labels: Which numbers name the columns, as a
-            ``LongitudeLabels`` choice or its text value, such as
+        longitude_range: Which range of numbers the longitudes run through, as a
+            ``LongitudeRange`` choice or its text value, such as
             ``"starts_at_zero"``. The people in each cell do not change.
         fill_value: What to put in cells that have no population data. The
             default, None, leaves them as NaN so missing data is never
@@ -648,7 +648,7 @@ def sum_population_to_grid(
         from the smallest longitude to the largest, with these columns:
 
         * ``longitude`` and ``latitude``: the cell's center, in degrees.
-          ``longitude`` is named as ``longitude_labels`` says.
+          ``longitude`` runs through the range ``longitude_range`` picks.
         * ``population``: the people in the cell. NaN when no part of the cell
           has population data, unless ``fill_value`` is set.
         * ``data_fraction``: the share, from 0 to 1, of the part of the cell
@@ -675,7 +675,7 @@ def sum_population_to_grid(
 
     options = GridOptions(
         cell_size=cell_size,
-        longitude_labels=longitude_labels,
+        longitude_range=longitude_range,
         fill_value=fill_value,
         rows_per_chunk=rows_per_chunk,
     )
@@ -691,7 +691,7 @@ def sum_population_to_grid(
             layout,
             options.fill_value,
             options.rows_per_chunk,
-            options.longitude_labels,
+            options.longitude_range,
         )
         frame = cells.frame()
     problem = _problem_with_cells(frame, layout, source_total)

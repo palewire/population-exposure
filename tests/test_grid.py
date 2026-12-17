@@ -15,7 +15,7 @@ from rasterio.transform import from_origin
 
 import population_exposure
 from population_exposure import assign_population, grid_sum, sum_population_to_grid
-from population_exposure.grid_sum import GridOptions, LongitudeLabels
+from population_exposure.grid_sum import GridOptions, LongitudeRange
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -59,7 +59,7 @@ def cell(frame, lon: float, lat: float):
 def test_is_public() -> None:
     """The function and its label choices are exported from the package."""
     assert "sum_population_to_grid" in population_exposure.__all__
-    assert "LongitudeLabels" in population_exposure.__all__
+    assert "LongitudeRange" in population_exposure.__all__
 
 
 def test_seam_cell_gets_both_ends(one_degree) -> None:
@@ -143,7 +143,7 @@ def test_projected_raster_is_refused(tmp_path: Path) -> None:
 def test_options_have_defaults() -> None:
     """The options model fills in the defaults."""
     options = GridOptions(cell_size=0.25)
-    assert options.longitude_labels is LongitudeLabels.STARTS_AT_MINUS_180
+    assert options.longitude_range is LongitudeRange.STARTS_AT_MINUS_180
     assert options.fill_value is None
 
 
@@ -152,12 +152,12 @@ def test_options_have_defaults() -> None:
     seed=st.integers(0, 1000),
     resolution=st.sampled_from([10.0, 15.0, 30.0]),
     cell_size=st.sampled_from([5.0, 7.5, 12.0, 20.0, 45.0]),
-    labels=st.sampled_from(list(LongitudeLabels)),
+    longitude_range=st.sampled_from(list(LongitudeRange)),
     gaps=st.booleans(),
     rows=st.integers(1, 5),
 )
 def test_grid_keeps_every_person(
-    tmp_path_factory, seed, resolution, cell_size, labels, gaps, rows
+    tmp_path_factory, seed, resolution, cell_size, longitude_range, gaps, rows
 ) -> None:
     """Totals match, nothing is negative, and the cell count is right."""
     rng = np.random.default_rng(seed)
@@ -170,7 +170,7 @@ def test_grid_keeps_every_person(
     frame = sum_population_to_grid(
         path,
         cell_size=cell_size,
-        longitude_labels=labels,
+        longitude_range=longitude_range,
         rows_per_chunk=rows,
     )
     assert frame.population.sum() == pytest.approx(values[values != NODATA].sum())
@@ -284,21 +284,21 @@ def test_the_seam_cell_is_extracted_as_two_narrow_pieces(
 
 
 STYLES = {
-    LongitudeLabels.STARTS_AT_MINUS_180: np.arange(-180.0, 180.0, 2.0),
-    LongitudeLabels.ENDS_AT_180: np.arange(-178.0, 182.0, 2.0),
-    LongitudeLabels.STARTS_AT_ZERO: np.arange(0.0, 360.0, 2.0),
+    LongitudeRange.STARTS_AT_MINUS_180: np.arange(-180.0, 180.0, 2.0),
+    LongitudeRange.ENDS_AT_180: np.arange(-178.0, 182.0, 2.0),
+    LongitudeRange.STARTS_AT_ZERO: np.arange(0.0, 360.0, 2.0),
 }
 
 
-@pytest.mark.parametrize("labels", list(STYLES))
+@pytest.mark.parametrize("longitude_range", list(STYLES))
 def test_each_choice_names_the_columns_with_its_own_numbers(
-    one_degree, labels: LongitudeLabels
+    one_degree, longitude_range: LongitudeRange
 ) -> None:
     """The same 180 columns get different numbers, and no person moves."""
     path, values = one_degree
-    frame = sum_population_to_grid(path, cell_size=2.0, longitude_labels=labels)
+    frame = sum_population_to_grid(path, cell_size=2.0, longitude_range=longitude_range)
 
-    assert sorted(frame.longitude.unique()) == STYLES[labels].tolist()
+    assert sorted(frame.longitude.unique()) == STYLES[longitude_range].tolist()
     assert len(frame) == 180 * 91
     assert frame.population.sum() == values.sum()
     # Rows run north to south, and within a row from the smallest longitude.
@@ -315,12 +315,14 @@ def test_the_date_line_column_is_named_minus_180_or_180(one_degree) -> None:
     path, values = one_degree
     both_edges = values[89:91, 0].sum() + values[89:91, 359].sum()
     called = {
-        LongitudeLabels.STARTS_AT_MINUS_180: -180.0,
-        LongitudeLabels.ENDS_AT_180: 180.0,
-        LongitudeLabels.STARTS_AT_ZERO: 180.0,
+        LongitudeRange.STARTS_AT_MINUS_180: -180.0,
+        LongitudeRange.ENDS_AT_180: 180.0,
+        LongitudeRange.STARTS_AT_ZERO: 180.0,
     }
-    for labels, name in called.items():
-        frame = sum_population_to_grid(path, cell_size=2.0, longitude_labels=labels)
+    for longitude_range, name in called.items():
+        frame = sum_population_to_grid(
+            path, cell_size=2.0, longitude_range=longitude_range
+        )
         assert cell(frame, name, 0.0).population == both_edges
         assert (frame.longitude == name).sum() == 91
 
@@ -330,11 +332,9 @@ def test_new_york_is_minus_74_or_286(one_degree) -> None:
     path, _ = one_degree
     first = sum_population_to_grid(path, cell_size=2.0)
     ends = sum_population_to_grid(
-        path, cell_size=2.0, longitude_labels=LongitudeLabels.ENDS_AT_180
+        path, cell_size=2.0, longitude_range=LongitudeRange.ENDS_AT_180
     )
-    zero = sum_population_to_grid(
-        path, cell_size=2.0, longitude_labels="starts_at_zero"
-    )
+    zero = sum_population_to_grid(path, cell_size=2.0, longitude_range="starts_at_zero")
 
     people = cell(first, -74.0, 40.0).population
     assert cell(ends, -74.0, 40.0).population == people
@@ -342,15 +342,21 @@ def test_new_york_is_minus_74_or_286(one_degree) -> None:
     assert cell(first, 0.0, 0.0).population == cell(zero, 0.0, 0.0).population
 
 
-@pytest.mark.parametrize("labels", list(STYLES))
+@pytest.mark.parametrize("longitude_range", list(STYLES))
 def test_each_choice_joins_to_a_table_in_the_same_style(
-    one_degree, labels: LongitudeLabels
+    one_degree, longitude_range: LongitudeRange
 ) -> None:
     """Every square of a climate-style table finds its people, and none are lost."""
     path, values = one_degree
-    people = sum_population_to_grid(path, cell_size=2.0, longitude_labels=labels)
+    people = sum_population_to_grid(
+        path, cell_size=2.0, longitude_range=longitude_range
+    )
     squares = pd.DataFrame(
-        [(lat, lon) for lat in np.arange(-90.0, 91.0, 2.0) for lon in STYLES[labels]],
+        [
+            (lat, lon)
+            for lat in np.arange(-90.0, 91.0, 2.0)
+            for lon in STYLES[longitude_range]
+        ],
         columns=["latitude", "longitude"],
     )
     squares["temperature"] = 20.0
@@ -369,7 +375,7 @@ def test_a_table_in_another_style_is_refused_loudly(one_degree) -> None:
         [
             (lat, lon)
             for lat in np.arange(-90.0, 91.0, 2.0)
-            for lon in STYLES[LongitudeLabels.STARTS_AT_ZERO]
+            for lon in STYLES[LongitudeRange.STARTS_AT_ZERO]
         ],
         columns=["latitude", "longitude"],
     )
@@ -379,7 +385,7 @@ def test_a_table_in_another_style_is_refused_loudly(one_degree) -> None:
 
 
 def test_a_region_is_named_the_same_way_as_the_world(tmp_path: Path) -> None:
-    """A raster that is only part of the world gets the same relabeling."""
+    """A raster that is only part of the world gets the same renumbering."""
     path = tmp_path / "east_coast.tif"
     with rasterio.open(
         path,
@@ -396,9 +402,7 @@ def test_a_region_is_named_the_same_way_as_the_world(tmp_path: Path) -> None:
         dataset.write(np.arange(100, dtype="int32").reshape(10, 10), 1)
 
     plain = sum_population_to_grid(path, cell_size=2.0)
-    zero = sum_population_to_grid(
-        path, cell_size=2.0, longitude_labels="starts_at_zero"
-    )
+    zero = sum_population_to_grid(path, cell_size=2.0, longitude_range="starts_at_zero")
 
     assert plain.longitude.min() == -80.0
     assert zero.longitude.min() == 280.0
@@ -411,11 +415,11 @@ def test_numbers_right_next_to_the_ends_are_not_moved_if_they_fit() -> None:
     near_top = np.array([179.9999995])
     near_bottom = np.array([-179.9999995])
 
-    assert LongitudeLabels.STARTS_AT_MINUS_180.relabel(near_top).tolist() == [
+    assert LongitudeRange.STARTS_AT_MINUS_180.renumber(near_top).tolist() == [
         179.9999995
     ]
-    assert LongitudeLabels.ENDS_AT_180.relabel(near_bottom).tolist() == [-179.9999995]
-    assert LongitudeLabels.STARTS_AT_ZERO.relabel(np.array([359.9999995])).tolist() == [
+    assert LongitudeRange.ENDS_AT_180.renumber(near_bottom).tolist() == [-179.9999995]
+    assert LongitudeRange.STARTS_AT_ZERO.renumber(np.array([359.9999995])).tolist() == [
         359.9999995
     ]
 
@@ -424,12 +428,12 @@ def test_rounding_noise_past_an_end_goes_to_the_end_the_range_includes() -> None
     """A date line column off by a hair is still named for the date line."""
     noisy = np.array([-180.00000000000003, 180.00000000000003])
 
-    assert LongitudeLabels.STARTS_AT_MINUS_180.relabel(noisy).tolist() == [
+    assert LongitudeRange.STARTS_AT_MINUS_180.renumber(noisy).tolist() == [
         -180.0,
         -180.0,
     ]
-    assert LongitudeLabels.ENDS_AT_180.relabel(noisy).tolist() == [180.0, 180.0]
-    assert LongitudeLabels.STARTS_AT_ZERO.relabel(
+    assert LongitudeRange.ENDS_AT_180.renumber(noisy).tolist() == [180.0, 180.0]
+    assert LongitudeRange.STARTS_AT_ZERO.renumber(
         np.array([-2e-14, 360.0])
     ).tolist() == [
         0.0,
@@ -437,31 +441,31 @@ def test_rounding_noise_past_an_end_goes_to_the_end_the_range_includes() -> None
     ]
 
 
-def test_relabeling_leaves_numbers_already_in_range_exactly_alone() -> None:
+def test_renumbering_leaves_numbers_already_in_range_exactly_alone() -> None:
     """A longitude that already fits is not nudged by rounding."""
     inside = np.array([-74.1, 0.0, 33.3])
 
     assert (
-        LongitudeLabels.STARTS_AT_MINUS_180.relabel(inside).tolist() == inside.tolist()
+        LongitudeRange.STARTS_AT_MINUS_180.renumber(inside).tolist() == inside.tolist()
     )
-    assert LongitudeLabels.ENDS_AT_180.relabel(inside).tolist() == inside.tolist()
-    assert LongitudeLabels.STARTS_AT_ZERO.relabel(np.array([0.0, 33.3])).tolist() == [
+    assert LongitudeRange.ENDS_AT_180.renumber(inside).tolist() == inside.tolist()
+    assert LongitudeRange.STARTS_AT_ZERO.renumber(np.array([0.0, 33.3])).tolist() == [
         0.0,
         33.3,
     ]
 
 
-def test_bad_label_choices_are_refused(one_degree) -> None:
+def test_bad_range_choices_are_refused(one_degree) -> None:
     """A choice that does not exist stops with a message that lists the real ones."""
     path, _ = one_degree
     with pytest.raises(ValueError, match="starts_at_zero"):
-        sum_population_to_grid(path, longitude_labels="0 to 360")
+        sum_population_to_grid(path, longitude_range="0 to 360")
 
 
-@pytest.mark.parametrize("labels", list(LongitudeLabels))
+@pytest.mark.parametrize("longitude_range", list(LongitudeRange))
 @pytest.mark.parametrize("west", [-180.0, -179.5, 0.0, 0.5, 90.25])
 def test_a_raster_that_runs_once_round_from_anywhere_has_no_repeated_names(
-    tmp_path: Path, labels: LongitudeLabels, west: float
+    tmp_path: Path, longitude_range: LongitudeRange, west: float
 ) -> None:
     """The first and last columns are one column, so no two cells share a name."""
     values = np.random.default_rng(360).integers(0, 100, size=(180, 360))
@@ -480,7 +484,7 @@ def test_a_raster_that_runs_once_round_from_anywhere_has_no_repeated_names(
     ) as dataset:
         dataset.write(values.astype("int32"), 1)
 
-    frame = sum_population_to_grid(path, cell_size=2.0, longitude_labels=labels)
+    frame = sum_population_to_grid(path, cell_size=2.0, longitude_range=longitude_range)
 
     assert not frame.duplicated(["longitude", "latitude"]).any()
     assert frame.longitude.nunique() == 180
@@ -514,9 +518,9 @@ def test_the_greenwich_column_of_a_0_to_360_raster_holds_both_edges(
     assert cell(frame, 0.0, 0.0).population == greenwich
 
 
-@pytest.mark.parametrize("labels", list(LongitudeLabels))
+@pytest.mark.parametrize("longitude_range", list(LongitudeRange))
 def test_a_raster_a_little_short_of_a_full_turn_still_has_no_repeated_names(
-    tmp_path: Path, labels: LongitudeLabels
+    tmp_path: Path, longitude_range: LongitudeRange
 ) -> None:
     """Half a degree short, the two end columns are still one column of cells."""
     values = np.random.default_rng(362).integers(0, 100, size=(360, 719))
@@ -535,7 +539,7 @@ def test_a_raster_a_little_short_of_a_full_turn_still_has_no_repeated_names(
     ) as dataset:
         dataset.write(values.astype("int32"), 1)
 
-    frame = sum_population_to_grid(path, cell_size=2.0, longitude_labels=labels)
+    frame = sum_population_to_grid(path, cell_size=2.0, longitude_range=longitude_range)
 
     assert not frame.duplicated(["longitude", "latitude"]).any()
     assert len(frame) == 180 * 91
@@ -543,15 +547,15 @@ def test_a_raster_a_little_short_of_a_full_turn_still_has_no_repeated_names(
     # The date line column holds the two pieces the raster has of it.
     # West: one 0.5 degree column (-179.5 to -179). East: two (179 to 180).
     pieces = values[178:182, 0:1].sum() + values[178:182, 717:719].sum()
-    name = -180.0 if labels is LongitudeLabels.STARTS_AT_MINUS_180 else 180.0
+    name = -180.0 if longitude_range is LongitudeRange.STARTS_AT_MINUS_180 else 180.0
     assert cell(frame, name, 0.0).population == pieces
 
 
-@pytest.mark.parametrize("labels", list(LongitudeLabels))
-def test_every_relabeled_number_fits_the_range_even_many_turns_away(
-    labels: LongitudeLabels,
+@pytest.mark.parametrize("longitude_range", list(LongitudeRange))
+def test_every_renumbered_number_fits_the_range_even_many_turns_away(
+    longitude_range: LongitudeRange,
 ) -> None:
     """However far from the range a longitude starts, it ends up inside it."""
     far = np.array([-7200.1, -540.0, -360.0, 360.0, 540.0, 720.25, 1e6 + 0.3, 3.6e9])
 
-    assert labels.fits(labels.relabel(far)).all()
+    assert longitude_range.fits(longitude_range.renumber(far)).all()

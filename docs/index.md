@@ -848,13 +848,13 @@ Some things matter when you compare the result with another grid:
   it is past the raster's western edge, so that half is filled from the raster's
   eastern end, because 180 degrees east and 180 degrees west are the same line.
   A raster that runs once round the globe from some other starting longitude,
-  such as 0 to 360 degrees, works the same way, with the column on Greenwich. How the columns are named is the next section.
+  such as 0 to 360 degrees, works the same way, with the column on Greenwich. Which numbers the columns get is the next section.
 - Cells next to the poles are cut off at the raster, so they are shorter.
 - A cell with no population data is `NaN`, never zero. Pass `fill_value=0.0` if
   you want zeros. Check `data_fraction` to find cells that are only partly
   covered by data.
 
-### Naming the longitudes
+### Choosing the longitude range
 
 To join the grid to another table, the longitudes in both tables must be the
 same numbers. Data providers do not agree on them, and the disagreement is
@@ -862,8 +862,8 @@ about the date line. The line at 180 degrees east is the same line as 180 degree
 west, so the column of cells on it can be called -180 or 180. Some data skips
 negative numbers and counts east from 0 all the way round to 360.
 
-`longitude_labels` picks the numbers. These are the three choices, with 0.25
-degree cells:
+`longitude_range` picks the range of numbers the longitudes run through. These
+are the three choices, with 0.25 degree cells:
 
 | Choice | First column | Last column | Date line column | New York (74 degrees west) |
 | --- | --- | --- | --- | --- |
@@ -875,7 +875,7 @@ Greenwich is 0.0 in all three, and a place east of Greenwich, such as Tokyo at
 139.75, has the same number in all three. The choices differ only for places
 west of Greenwich and for the date line column. Each choice uses every number in
 its range once, so the grid has the same cells whichever you pick, and no
-people move. Only the names change.
+people move. Only the numbers change.
 
 To pick one, look at the smallest and largest longitude in the table you want to
 join to:
@@ -899,15 +899,15 @@ import population_exposure as pe
 cells = pe.sum_population_to_grid(
     "landscan-global-2024.tif",
     cell_size=0.25,
-    longitude_labels=pe.LongitudeLabels.STARTS_AT_ZERO,
+    longitude_range=pe.LongitudeRange.STARTS_AT_ZERO,
 )
 ```
 
-You can also pass the choice as text, such as `longitude_labels="starts_at_zero"`.
+You can also pass the choice as text, such as `longitude_range="starts_at_zero"`.
 
 If the numbers do not match, the join stops with an error, and it says how many
 rows found no match. A table that runs from -180 to 179.75 joined to a grid
-named from 0 to 359.75, for example, fails on every row west of Greenwich, which
+that runs from 0 to 359.75, for example, fails on every row west of Greenwich, which
 is half of them.
 
 The raster is read a few rows of cells at a time (`rows_per_chunk`), so a world
@@ -921,8 +921,8 @@ of 0.25-degree cells keyed by their center points. A population table keyed by
 the same longitude and latitude points, such as one made with
 `pe.sum_population_to_grid()`, can be joined to it with an exact match on cell
 coordinates. `pe.assign_population()` does that match. It does not overlay
-shapes on a map. The longitudes in both tables must be named the same way. See
-"Naming the longitudes" above. The values below are small, made-up numbers.
+shapes on a map. The longitudes in both tables must run through the same range. See
+"Choosing the longitude range" above. The values below are small, made-up numbers.
 
 ```python
 import pandas as pd
@@ -985,7 +985,7 @@ The public API is kept small on purpose.
 
 .. autofunction:: population_exposure.sum_population_to_grid
 
-.. autoclass:: population_exposure.LongitudeLabels
+.. autoclass:: population_exposure.LongitudeRange
 
 .. autoclass:: population_exposure.RasterAssignment
    :members: read, iter_blocks

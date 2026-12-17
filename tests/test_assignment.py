@@ -46,7 +46,7 @@ def test_the_old_hazard_keyword_is_rejected() -> None:
 def test_public_api_is_limited_to_documented_symbols() -> None:
     assert population_exposure.__all__ == [
         "CrsMismatchError",
-        "LongitudeLabels",
+        "LongitudeRange",
         "MissingPopulationDataError",
         "PartialCoverageError",
         "PopulationGrid",
