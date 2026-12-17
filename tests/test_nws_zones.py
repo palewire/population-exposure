@@ -185,3 +185,29 @@ def test_an_invalid_shape_raises(population: Path) -> None:
 
     with pytest.raises(ValueError, match="invalid geometry"):
         assign_population(footprint, population)
+
+
+def test_docs_recipe_totals_under_overlapping_zones(
+    zones: gpd.GeoDataFrame, population: Path
+) -> None:
+    """The docs recipe: flatten, count each zone, merge once for a true total."""
+    zones = zones.reset_index().rename(columns={"id": "zone_id"})
+    zones = zones.explode(index_parts=False).explode(index_parts=False)
+    zones = zones.dissolve(by="zone_id", sort=False)
+    exposed = assign_population(
+        zones,
+        population,
+        allow_overlaps=True,
+        allow_missing_population_data=True,
+    )
+    exposed["population"] = exposed["population"].round().fillna(0)
+
+    overlapping = exposed.loc[["FLZ050", "FLC103"], "population"]
+    one_shape = gpd.GeoDataFrame(
+        geometry=[zones.loc[["FLZ050", "FLC103"]].union_all()], crs=zones.crs
+    )
+    total = assign_population(one_shape, population)["population"].iloc[0]
+
+    assert exposed["population"]["ASZ004"] == 0
+    assert overlapping.sum() > total * 1.9
+    assert total == pytest.approx(100 * one_shape.area.iloc[0])
