@@ -1,0 +1,498 @@
+# Rasters and grids
+
+## Raster footprint exposure
+
+The [M 7.1 Ridgecrest earthquake](https://earthquake.usgs.gov/earthquakes/eventpage/ci38457511)
+struck near Searles Valley, California, on July 6, 2019. The official USGS
+ShakeMap archive for it includes a 10 MB Modified Mercalli Intensity (MMI) grid.
+MMI rates how strong the shaking felt. The archive stores the grid in an ESRI
+float raster format. So this example saves the MMI values as a GeoTIFF on the
+WGS 84 grid (the standard latitude-longitude system used by GPS) before it adds
+population. To match the 2019 quake year, it uses the **LandScan 2019 ambient
+population**. "Ambient" means the average number of people present over a day,
+not where they sleep. The result is the population that source and year assign
+to the shaken cells. It is not a count of who was there at the moment of the
+quake.
+
+```python
+from pathlib import Path
+from urllib.request import urlretrieve
+from zipfile import ZipFile
+
+import rasterio
+
+import population_exposure as pe
+
+# Obtain the LandScan file first.
+landscan_population = "landscan-2019.tif"
+
+archive_url = (
+    "https://earthquake.usgs.gov/product/shakemap/ci38457511/"
+    "atlas/1594160054783/download/raster.zip"
+)
+archive_path = Path("ridgecrest-shakemap-raster.zip")
+footprint_directory = Path("ridgecrest-shakemap")
+urlretrieve(archive_url, archive_path)
+with ZipFile(archive_path) as archive:
+    archive.extract("mmi_mean.flt", footprint_directory)
+    archive.extract("mmi_mean.hdr", footprint_directory)
+
+with rasterio.open(footprint_directory / "mmi_mean.flt") as source:
+    profile = source.profile | {"driver": "GTiff", "crs": "EPSG:4326"}
+    with rasterio.open("ridgecrest-mmi.tif", "w", **profile) as destination:
+        destination.write(source.read(1), 1)
+
+assignment = pe.assign_population("ridgecrest-mmi.tif", landscan_population)
+mmi, people = assignment.read()
+pager_vi_or_greater_population = people[mmi >= 5.5].sum()
+print(
+    "LandScan 2019 ambient population represented at MMI VI or greater: "
+    f"{pager_vi_or_greater_population:,.1f}"
+)
+```
+
+This is raster-to-raster work. The population counts are moved onto the same
+grid as the MMI cells. The final sum counts only cells at MMI VI or stronger,
+which is a value of 5.5 or higher. That cutoff follows the one used by PAGER,
+the USGS system that estimates earthquake impact. This works differently from
+the [map-shape method](index.md) (where each
+polygon gets the population of the cells it covers) and from an exact table
+match.
+
+## Raster results
+
+`pe.RasterAssignment` records the footprint grid in `shape`, `crs`, `transform`,
+`bounds`, and `footprint_band`. Its `attrs` dictionary records the method used, the
+population totals, the tolerance, and registry facts when they apply.
+
+- `read(window=None)` returns `(footprint, population)`. These are two masked NumPy
+  arrays (arrays that can mark some cells as missing) covering the same cells.
+  You can limit them to part of the raster with a Rasterio window.
+- `iter_blocks()` returns `(window, footprint, population)` one block at a time. A
+  large raster does not need to be loaded all at once.
+
+The package lines the population up with the footprint's coordinate system and grid
+using coverage-weighted sum resampling. This adds up counts. It does not
+estimate in-between values. The package then compares the total after lining up
+with the population covered by the footprint. The footprint is the whole
+outer edge of the footprint grid. It includes cells that are no-data, and it
+includes cells a footprint threshold would leave out. It is not just the cells you
+selected. The package raises an error when the difference is bigger than:
+
+```text
+conservation_tolerance * max(1, covered_population)
+```
+
+This check is about arithmetic. It asks whether moving the counts onto the new
+grid created or lost people. It uses only the population that the two rasters
+could provide in the first place. It cannot tell you whether the population
+raster reached over the whole footprint, or whether it had values there. For that,
+read `population_coverage_complete` and `population_data_complete`. This
+difference is not a margin of error.
+
+When two rasters already share a coordinate system, the package only has to move
+counts to a new grid. That is simple arithmetic, so the allowed difference is
+`1e-6`. Warping from one coordinate system to another is not exact. GDAL, the
+mapping software the package relies on, assigns source cells to destination
+cells only approximately. In our testing, the difference ran between about
+`6e-5` and `4e-4`. So the allowed difference with `allow_reprojection=True` is
+`1e-3`. That is still tight enough to catch the much bigger errors that come
+from using the wrong footprint. Very coarse population grids, only a few hundred
+cells across, can go over the limit. For those, raise `conservation_tolerance`
+yourself. The error message tells you this.
+
+`attrs` reports what really happened, so nothing is hidden:
+
+| Key | Meaning |
+| --- | --- |
+| `population_source_total` | The total of the valid population counts in the source raster. |
+| `population_covered_total` | The source population counted inside the footprint, using coverage-weighted allocation. |
+| `population_aligned_total` | The population total after it was lined up with the footprint grid. |
+| `population_conservation_relative_difference` | The difference between the two totals caused by moving the counts to the new grid, as a share of the covered total. It is a check on the math. It does not measure completeness or margin of error. A value around `1e-10` is ordinary rounding from adding billions of numbers: on the LandScan 2024 world file moved onto a 0.25 degree world grid, the totals differ by about 1.5 people out of 8.06 billion. |
+| `population_conservation_tolerance` | The difference that was allowed. |
+| `population_coverage_fraction` | The share of the footprint grid that sits inside the population raster's outer edge, from 0 to 1. It is measured on the flat coordinate grid the population raster uses. |
+| `population_coverage_complete` | `True` when the whole footprint grid sits inside that edge. |
+| `population_data_fraction` | The share of the footprint's area that has real population values, from 0 to 1. It is measured by adding up the area of the valid source cells on the flat coordinate grid the population raster uses. It is not physical surface area on Earth, and it is not a share of the population. No-data cells and area past the raster's edge both count against it. Map-shape features report the same measure. It counts as complete unless the gap is larger than about a billionth (`1e-9`) of one population cell. The test is against one cell, not against the whole footprint. |
+| `population_data_complete` | `True` when the population raster has values under the whole footprint. |
+| `population_reprojected` | `True` when the population was reshaped from a different coordinate system. |
+| `population_partial_coverage_allowed` | `True` when you chose to allow a footprint that reaches past the population raster. |
+| `population_missing_data_allowed` | `True` when you chose to allow missing population data. |
+
+The same two rules apply as for map-shape footprints. By default, the footprint raster
+must sit entirely inside the population raster. Cells past its edge come back
+masked, which hides them instead of reporting them as unknown:
+
+```text
+footprint raster reaches outside the population raster: 50.0% of its grid sits
+inside. Complete coverage is required by default because cells beyond the
+population raster are returned masked, which hides them rather than reporting
+them as unknown.
+```
+
+Use `allow_partial_coverage=True` to accept this and read the two coverage keys.
+A footprint raster that is entirely outside the population raster is an error by
+default, and the error lists the bounds of both. With
+`allow_partial_coverage=True` it is not an error. The coverage fraction is `0.0`,
+the data fraction is `0.0`, both "complete" keys are `False`, and every cell
+comes back without a population value. If the population raster has no
+values anywhere under the footprint grid, you get a `MissingPopulationDataError`,
+unless you pass `allow_missing_population_data=True`.
+
+Population outside the footprint is not part of the covered total, and
+neither are population no-data cells. Cells that really record zero people come
+back as `0`. Cells with no population data under them at all come back masked.
+So a truly empty place and a place with no data stay apart.
+
+Data support is measured on the population raster's own cells, not on the lined-up
+output. Sum resampling adds up whatever values a footprint cell overlaps, and it
+treats the rest as nothing. So an output cell that was only half covered by real
+data can still look like an ordinary number. `population_data_fraction` tells
+you when that happened. The usual cause is a footprint grid that is coarser than
+the population grid.
+
+Every valid population value must be a finite, non-negative **count per cell**.
+Finite means not infinite and not `NaN`. Cells you have marked as no-data,
+including with a `NaN` marker, are allowed. The package treats them as missing,
+not as zero. Rasters marked as density (people per area) are rejected. The
+package will not quietly treat them as counts.
+
+When you give the package a file path, it opens and closes the file for each
+step. A footprint can also be an open Rasterio reader. If you give it one, you
+own that reader and the package never closes it. Keep your footprint reader open
+for as long as you use any `RasterAssignment` that refers to it. A population
+raster is never accepted as an open reader, only as a path, a catalog choice or
+a `pe.PopulationGrid`, so the package always knows which file it is checking.
+
+### Calling many times
+
+Each call has a small fixed cost: about 12 milliseconds for one shape on the
+LandScan world file, most of it spent on table handling, not on counting
+people. One call with many shapes costs far less per shape (about 0.6
+milliseconds each for 1,000 shapes). So the best way to process many shapes is
+to put them in one table and make one call.
+
+If your shapes arrive one at a time, make a `pe.PopulationGrid` once and pass
+it as `population` every time. It opens the file and checks every cell one
+time. A file path is checked once and remembered. The grid also saves a few
+milliseconds on each call by not reopening the file. An open Rasterio reader is
+not accepted as `population`: the package could not tell whether the file behind
+it had been swapped, and would have to read every cell again on every call,
+which takes seconds on a world file. Pass the reader's path instead.
+
+```python
+import population_exposure as pe
+
+with pe.PopulationGrid("landscan-global-2024.tif") as grid:
+    for footprint in footprints:
+        exposed = pe.assign_population(footprint, grid)
+```
+
+Close the grid when you finish (the `with` block does it). Do not replace the
+file while the grid is open. A raster footprint gives back a `RasterAssignment`
+that keeps using the grid's open reader. Keep the grid open until you have
+finished calling `read()` or `iter_blocks()` on every raster result, not just
+until the `assign_population` calls return. After the grid closes, those calls
+raise a "population raster reader is closed" error, unlike a result made from
+a file path. A grid takes a file path or a catalog choice, not
+an open reader.
+
+### World grids and the date line
+
+The date line (180 degrees, where -180 and 180 are the same place) matters when
+the footprint grid covers the whole world.
+
+- **A grid whose outer edge matches the world's edge works as normal.** A world
+  grid of 0.5 degree cells from -180 to 180 degrees gives exact totals, and
+  nothing is split.
+- **A grid whose cells are centered on multiples of the cell size sticks out
+  past the edge.** Climate grids such as ERA5 are like this: the first column
+  is centered on -180 degrees, so half of it lies west of the world. By
+  default, the package stops with a `PartialCoverageError` that says how far
+  the grid reaches past the edge.
+- **With `allow_partial_coverage=True`, it runs, and it says what it left out.**
+  The first column holds only the people on the raster's side of the edge. A
+  grid that stops short of 180 degrees leaves out the people in the sliver
+  after its last column. `population_coverage_fraction` in `attrs` records the
+  share of the grid that sits inside the raster. The package does not fold the
+  two ends of the date line into one column.
+
+To add people to a grid that is centered on multiples of its cell size, use
+`pe.sum_population_to_grid()` (see below). By default it folds the date line
+into one cell, and the total does not change.
+
+## Bring your own population raster
+
+If you already have a good local dataset, use a one-band GeoTIFF of finite,
+non-negative population counts. Write down its source or release, its reference
+year, and whether it counts residents or ambient (daily average) population. For
+map-shape footprints, pass the file path directly:
+
+```python
+import geopandas as gpd
+
+import population_exposure as pe
+
+footprint = gpd.read_file("flood-zones.geojson")
+exposed = pe.assign_population(footprint, "population-counts.tif")
+```
+
+The result keeps your original shapes and coordinate system. When a population
+cell crosses a polygon's boundary, the package counts only the share of the
+cell that the polygon covers. So totals can include fractions of a person. Your
+raster must use the same coordinate system as the footprint, and it must reach past
+every polygon. If it does not, you get an error that explains how to fix it by
+hand and which option to turn on instead. The raster's no-data marker matters
+too. The package treats no-data as a missing answer, never as zero people.
+
+## Sum population onto a grid
+
+A population raster often has much smaller cells than you want to map. For
+example, the LandScan file has cells about one kilometer wide, and a map or a
+model may want quarter-degree cells instead. `sum_population_to_grid()` adds up
+the people in each larger cell. A small cell that straddles two larger cells is
+split between them in proportion to how much of it each one covers, so the
+grand total does not change. The shares are measured on the flat grid of
+longitude and latitude degrees, not on the ground. Degree-wide cells are
+smaller on the ground near the poles, so this is a share of the grid, not of
+the physical surface area. Weighting by true ground area is not supported:
+the raster must be in longitude and latitude degrees, and a raster in an
+equal-area or other projected system is refused.
+
+```python
+import population_exposure as pe
+
+cells = pe.sum_population_to_grid("landscan-global-2024.tif", cell_size=0.25)
+cells.head()
+```
+
+The result has one row per cell, from north to south. Within a row, the cells
+run from the smallest longitude to the largest:
+
+- `longitude` and `latitude` are the center of the cell.
+- `population` is the number of people in the cell.
+- `data_fraction` is the share of the cell's area that has population data. It is measured over the part of the cell that lies inside the raster, so a cell at the edge, such as one centered on a pole, is not marked down for the part that sticks out past the edge.
+
+Some things matter when you compare the result with another grid:
+
+- The cells are centered on multiples of the cell size, so the 0.25 degree cell
+  at longitude 0.0 and latitude 0.0 covers -0.125 to 0.125.
+- On a world raster, the column of cells on the date line is one column. Half of
+  it is past the raster's western edge, so that half is filled from the raster's
+  eastern end, because 180 degrees east and 180 degrees west are the same line.
+  A raster that runs once round the globe from some other starting longitude,
+  such as 0 to 360 degrees, works the same way, with the column on Greenwich. Which numbers the columns get is the next section.
+- Cells next to the poles are cut off at the raster, so they are shorter.
+- A cell with no population data is `NaN`, never zero. Pass `fill_value=0.0` if
+  you want zeros. Check `data_fraction` to find cells that are only partly
+  covered by data.
+
+### Choosing the longitude range
+
+To join the grid to another table, the longitudes in both tables must be the
+same numbers. Data providers do not agree on them, and the disagreement is
+about the date line. The line at 180 degrees east is the same line as 180 degrees
+west, so the column of cells on it can be called -180 or 180. Some data skips
+negative numbers and counts east from 0 all the way round to 360.
+
+`longitude_range` picks the range of numbers the longitudes run through. These
+are the three choices, with 0.25 degree cells:
+
+| Choice | First column | Last column | Date line column | New York (74 degrees west) |
+| --- | --- | --- | --- | --- |
+| `STARTS_AT_MINUS_180` (the default) | -180.0 | 179.75 | -180.0 | -74.0 |
+| `ENDS_AT_180` | -179.75 | 180.0 | 180.0 | -74.0 |
+| `STARTS_AT_ZERO` | 0.0 | 359.75 | 180.0 | 286.0 |
+
+Greenwich is 0.0 in all three, and a place east of Greenwich, such as Tokyo at
+139.75, has the same number in all three. The choices differ only for places
+west of Greenwich and for the date line column. Each choice uses every number in
+its range once, so the grid has the same cells whichever you pick, and no
+people move. Only the numbers change.
+
+To pick one, look at the smallest and largest longitude in the table you want to
+join to:
+
+```python
+climate["longitude"].agg(["min", "max"])
+```
+
+| Smallest | Largest | Choice | Where you see it |
+| --- | --- | --- | --- |
+| -180.0 | 179.75 | `STARTS_AT_MINUS_180` | ECMWF open forecast data |
+| -179.75 | 180.0 | `ENDS_AT_180` | ERA5 after its longitudes above 180 are lowered by 360, as ECMWF's own instructions describe |
+| 0.0 | 359.75 | `STARTS_AT_ZERO` | ERA5 as downloaded from the Copernicus Climate Data Store |
+
+With 1 degree cells the numbers are whole degrees instead: -180 to 179, then
+-179 to 180, then 0 to 359.
+
+### A note on decimal cell sizes
+
+The join matches longitudes and latitudes exactly, so both tables need the very
+same numbers. For a cell size of 0.25, they always are: 0.25 can be stored
+exactly, and a longitude such as 285.75 is the same however it was written. For
+a size like 0.1, a computer cannot store the numbers exactly, and the same place
+can be written several ways. Take 285.9 degrees, the cell at 2,859 cells east of
+0:
+
+| How it was written | The number you get |
+| --- | --- |
+| 2859 cells times 0.1, or `np.arange(0, 360, 0.1)` | 285.90000000000003 |
+| `np.linspace(0, 359.9, 3600)`, or typed in as 285.9 | 285.9 |
+| Saved in a file as 32-bit numbers | 285.8999938964844 |
+
+`sum_population_to_grid()` names every column as a whole number of cells times
+the cell size, the first row of this table, which is what `np.arange` gives. If
+your table was built another way, the join stops with an error that says how many
+rows found no match. Rebuild the longitudes in your table the same way, for
+example with `np.rint(longitude / 0.1) * 0.1`, before you join.
+
+```python
+import population_exposure as pe
+
+cells = pe.sum_population_to_grid(
+    "landscan-global-2024.tif",
+    cell_size=0.25,
+    longitude_range=pe.LongitudeRange.STARTS_AT_ZERO,
+)
+```
+
+You can also pass the choice as text, such as `longitude_range="starts_at_zero"`.
+
+If the numbers do not match, the join stops with an error, and it says how many
+rows found no match. A table that runs from -180 to 179.75 joined to a grid
+that runs from 0 to 359.75, for example, fails on every row west of Greenwich, which
+is half of them.
+
+The raster is read a few rows of cells at a time (`rows_per_chunk`), so a world
+file never has to be loaded whole. The function raises an error if the people
+in the grid do not match the people in the raster.
+
+## Recipe: people in each square, and inside one outline
+
+A common job is to start with a table of grid squares, add the people who live
+in each square, and then add the people who live in each square *and* inside
+one country's outline. The numbers below are made up so you can check every
+step. The world has 1 degree cells with 10 people in each, so it holds
+360 × 180 × 10 = 648,000 people. The squares are 2 degrees wide, and the
+outline is a box from 76.5 to 70.5 degrees west and from 37.5 to 43.5 degrees
+north, which holds 6 × 6 cells, or 360 people.
+
+```python
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import rasterio
+import shapely
+from rasterio.transform import from_origin
+
+import population_exposure as pe
+
+# A made-up world of 1 degree cells with 10 people in every cell.
+with rasterio.open(
+    "toy-world.tif",
+    "w",
+    driver="GTiff",
+    height=180,
+    width=360,
+    count=1,
+    dtype="int32",
+    crs="EPSG:4326",
+    transform=from_origin(-180, 90, 1, 1),
+    nodata=-1,
+) as out:
+    out.write(np.full((180, 360), 10, dtype="int32"), 1)
+
+# Step 1. A table of 2 degree squares, like a climate table.
+people = pe.sum_population_to_grid("toy-world.tif", cell_size=2.0)
+squares = people[["longitude", "latitude"]].copy()
+squares["heat_days"] = 12.0
+
+# Step 2. Add the people in each square.
+squares = pe.assign_population(squares, people)
+print(f"{len(squares):,} squares, {squares['population'].sum():,.0f} people")
+
+# Step 3. Add the people inside one outline.
+outline = shapely.box(-76.5, 37.5, -70.5, 43.5)
+half = 1.0
+shapes = gpd.GeoDataFrame(
+    squares[["longitude", "latitude"]],
+    geometry=[
+        shapely.box(lon - half, lat - half, lon + half, lat + half)
+        for lon, lat in zip(squares["longitude"], squares["latitude"])
+    ],
+    crs="EPSG:4326",
+)
+pieces = shapes[shapes.intersects(outline)].clip(outline).explode(index_parts=False)
+pieces = pieces[pieces.geom_type == "Polygon"]
+pieces = pe.assign_population(pieces, "toy-world.tif")
+inside = (
+    pieces.groupby(["longitude", "latitude"])["population"]
+    .sum()
+    .rename("people_inside")
+    .reset_index()
+)
+squares = squares.merge(
+    inside, on=["longitude", "latitude"], how="left", validate="1:1"
+)
+squares["people_inside"] = squares["people_inside"].fillna(0.0)
+
+# Step 4. Check the numbers.
+print(f"People inside the outline: {squares['people_inside'].sum():,.0f}")
+whole = squares[squares["people_inside"] == squares["population"]]
+print(whole[whole["people_inside"] > 0].shape[0], "squares are wholly inside")
+cut = squares[
+    (squares["people_inside"] > 0) & (squares["people_inside"] < squares["population"])
+]
+print(len(cut), "squares are cut by the border")
+```
+
+It prints:
+
+```text
+16,380 squares, 648,000 people
+People inside the outline: 360
+4 squares are wholly inside
+12 squares are cut by the border
+```
+
+What each step does, and what to check:
+
+1. **The squares.** `sum_population_to_grid()` makes one row for each square
+   in the world: 91 rows of latitude by 180 columns of longitude, or 16,380
+   squares. Use its `longitude` and `latitude` as the table, or join the people
+   to a table you already have.
+2. **People in each square.** `assign_population()` matches squares by their
+   center. The people in all squares add up to the raster's total, 648,000. If
+   they do not, a square found the wrong match or none.
+3. **People inside the outline.** A border square holds people on both sides
+   of the line, so the square's total cannot tell you how many are inside. Cut
+   each square at the outline, count the people in each piece, and add the
+   pieces back up by square. Clipping can leave a line or a point where a square only touches the
+   outline, even inside a shape that also has a polygon. The library only
+   accepts shapes with area, so the recipe splits each result into its parts
+   and keeps the polygons.
+4. **Checks.** The people inside add up to 360, which is the 6 × 6 cells of the
+   outline. A square wholly inside has the same number in both columns. A square
+   the border cuts has fewer in `people_inside`. For example, the square centered
+   at 76 degrees west and 44 degrees north has 40 people, and the part of it
+   inside the outline has 7.5: 1.5 cells wide by 0.5 cells tall is 0.75 of a
+   cell, or 7.5 people.
+
+Three things to watch with a real world grid:
+
+- **Squares near the date line.** The recipe is for outlines more than one
+  square away from the date line. By default, the column of squares on the line
+  is centered on -180, but the raster holds that column in two halves, one at
+  each end. A box drawn around -180 reaches only the half at the western end, so
+  an outline near 180 degrees east would find no people. Count such an outline
+  as two pieces, one on each side of the line.
+- **The longitude range.** The squares' shapes must use the same numbers as the
+  raster and your outline, which run from -180 to 180. If you choose
+  `longitude_range="starts_at_zero"`, the square at 76 degrees west is labeled
+  284, and a box built from 284 reaches nowhere near the outline. Build the
+  shapes from the default numbers, and keep your table's own `longitude` for
+  the final merge. Pick the range that matches your table, as in "Choosing the
+  longitude range" above.
+- **The square's shape.** A square is its center plus or minus half its width.
+  If your table gives only centers, build the shapes the way the recipe does, so
+  the pieces line up with the squares.

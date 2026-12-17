@@ -1,5 +1,7 @@
 # population-exposure
 
+Estimate how many people are in any given area
+
 [![CI](https://github.com/palewire/population-exposure/actions/workflows/ci.yml/badge.svg)](https://github.com/palewire/population-exposure/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/population-exposure.svg)](https://pypi.org/project/population-exposure/)
 [![Python](https://img.shields.io/pypi/pyversions/population-exposure.svg)](https://pypi.org/project/population-exposure/)
@@ -43,8 +45,8 @@ which population source and year you used when you report a result.
 ## Documentation
 
 Read the [full documentation](https://palewi.re/docs/population-exposure/) for
-step-by-step examples with map shapes and rasters, the list of population
-sources, and a reference for every function.
+examples with map shapes and rasters, guidance on population sources and
+missing data, and a reference for every function.
 
 ## Project
 
