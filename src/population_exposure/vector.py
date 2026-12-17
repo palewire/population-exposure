@@ -12,7 +12,6 @@ import geopandas as gpd
 import numpy as np
 import shapely
 from exactextract import exact_extract
-from pyogrio.errors import DataSourceError
 
 from population_exposure._crs import (
     as_crs,
@@ -38,8 +37,6 @@ from population_exposure.raster import (
 )
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import pandas as pd
     from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
@@ -58,7 +55,7 @@ _JUST_BELOW_ONE = float(np.nextafter(1.0, 0.0))
 
 
 def assign_vector_population(
-    footprint: gpd.GeoDataFrame | Path,
+    footprint: gpd.GeoDataFrame,
     population: PopulationSource,
     *,
     population_column: str,
@@ -94,7 +91,7 @@ def assign_vector_population(
     when a feature has no population values at all.
 
     Args:
-        footprint: A GeoDataFrame of polygons, or a path to a vector file.
+        footprint: A GeoDataFrame of polygons.
         population: A population-count raster path, an open Rasterio reader, or
             a catalog choice.
         population_column: Name of the population column to add.
@@ -136,7 +133,7 @@ def assign_vector_population(
         ...     allow_missing_population_data=False,
         ... )
     """
-    source = _load_vector(footprint)
+    source = cast("gpd.GeoDataFrame", footprint.copy(deep=True))
     _validate_vector(
         source,
         population_column=population_column,
@@ -245,36 +242,6 @@ def assign_vector_population(
         "population_source": population_metadata,
     }
     return result
-
-
-def _load_vector(footprint: gpd.GeoDataFrame | Path) -> gpd.GeoDataFrame:
-    """Read a vector file, or make a copy of a table passed in by the caller.
-
-    Args:
-        footprint: A GeoDataFrame to copy, or a path to a vector file.
-
-    Returns:
-        geopandas.GeoDataFrame: A copy of the table, or the features read from
-        the file.
-
-    Raises:
-        ValueError: If the file cannot be read as a vector file.
-
-    Examples:
-        >>> import geopandas as gpd
-        >>> from shapely.geometry import box
-        >>> frame = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:3857")
-        >>> _load_vector(frame).equals(frame)
-        True
-    """
-    if isinstance(footprint, gpd.GeoDataFrame):
-        return cast("gpd.GeoDataFrame", footprint.copy(deep=True))
-    try:
-        return cast("gpd.GeoDataFrame", gpd.read_file(footprint, engine="pyogrio"))
-    except DataSourceError as error:
-        raise ValueError(
-            f"The footprint vector could not be read: {footprint}."
-        ) from error
 
 
 def _validate_vector(

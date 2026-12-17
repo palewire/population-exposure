@@ -411,7 +411,7 @@ class _Kind(ABC):
                 other way around.
 
         Examples:
-            >>> _VectorKind(Path("shapes.gpkg")).check_population(pd.DataFrame())
+            >>> _VectorKind(gpd.GeoDataFrame()).check_population(pd.DataFrame())
             Traceback (most recent call last):
             ...
             TypeError: Vector footprints require a population raster, not a table.
@@ -518,18 +518,14 @@ class _TableKind(_Kind):
 
 @dataclass(frozen=True)
 class _VectorKind(_Kind):
-    """Map shapes, given as a GeoDataFrame or the path of a vector file.
+    """Map shapes, given as a GeoDataFrame.
 
     Attributes:
-        footprint: The GeoDataFrame, or the path of the vector file.
-        suffixes: File endings that mean a path is a vector file.
+        footprint: The GeoDataFrame.
     """
 
-    footprint: gpd.GeoDataFrame | Path
+    footprint: gpd.GeoDataFrame
     scope = Scope.VECTOR
-    suffixes: ClassVar[frozenset[str]] = frozenset(
-        {".geojson", ".gpkg", ".json", ".shp"}
-    )
     population_message = "Vector footprints require a population raster, not a table."
 
     def assign(
@@ -547,8 +543,9 @@ class _VectorKind(_Kind):
             A GeoDataFrame with the population column added.
 
         Examples:
-            >>> ".gpkg" in _VectorKind.suffixes
-            True
+            >>> shapes = gpd.GeoDataFrame(geometry=[])
+            >>> _VectorKind(shapes).scope.name
+            'VECTOR'
         """
         return assign_vector_population(
             self.footprint,
@@ -615,12 +612,13 @@ def _pick_kind(footprint: object) -> _Kind:
     sent to the map-shape kind because that type is the more specific one.
 
     Args:
-        footprint: A pandas table, a GeoDataFrame, a path to a vector file or a
-            GeoTIFF, or an open Rasterio reader.
+        footprint: A pandas table, a GeoDataFrame, a path to a GeoTIFF, or an
+            open Rasterio reader.
 
     Returns:
         The kind that will handle this footprint. A path that does not point to
-        a file, or that has an unsupported ending, raises a ``ValueError``.
+        a file, or that does not end in ``.tif`` or ``.tiff``, raises a
+        ``ValueError``.
 
     Raises:
         TypeError: If the footprint is not one of the supported types.
@@ -631,15 +629,15 @@ def _pick_kind(footprint: object) -> _Kind:
         >>> _pick_kind(42)
         Traceback (most recent call last):
         ...
-        TypeError: footprint must be a pandas DataFrame, a GeoDataFrame, a path to a vector file, a path to a GeoTIFF, or an open Rasterio DatasetReader.
+        TypeError: footprint must be a pandas DataFrame, a GeoDataFrame, a path to a GeoTIFF, or an open Rasterio DatasetReader.
     """
     # Dispatch goes by ``footprint.__class__``, which a path wrapper may point
     # at some other type. Anything that still acts as a path is read as a path.
     if isinstance(footprint, (str, PathLike)):
         return _pick_path(footprint)
     raise TypeError(
-        "footprint must be a pandas DataFrame, a GeoDataFrame, a path to a vector "
-        "file, a path to a GeoTIFF, or an open Rasterio DatasetReader."
+        "footprint must be a pandas DataFrame, a GeoDataFrame, a path to a GeoTIFF, "
+        "or an open Rasterio DatasetReader."
     )
 
 
@@ -698,25 +696,27 @@ def _pick_raster_reader(footprint: DatasetReader) -> _Kind:
 @_pick_kind.register(str)
 @_pick_kind.register(PathLike)
 def _pick_path(footprint: str | PathLike[str]) -> _Kind:
-    """Pick the map-shape or raster kind from the ending of a file name.
+    """Pick the raster kind for the path of a GeoTIFF.
 
-    Each file kind is asked, in turn, whether it owns the ending.
+    Only GeoTIFF paths are accepted. The library does not guess how to open any
+    other file. Shapes must be loaded first, for example with
+    ``geopandas.read_file``, and the result passed in.
 
     Args:
-        footprint: A path to a vector file or a GeoTIFF.
+        footprint: A path to a GeoTIFF.
 
     Returns:
-        A map-shape or raster kind holding the path.
+        A raster kind holding the path.
 
     Raises:
-        ValueError: If the path does not point to a file, or the ending is not
-            supported.
+        ValueError: If the path does not point to a file, or does not end in
+            ``.tif`` or ``.tiff``.
 
     Examples:
         >>> _pick_path(__file__)
         Traceback (most recent call last):
         ...
-        ValueError: The footprint file must end in one of these: .geojson, .gpkg, .json, .shp, .tif, .tiff. Got '.py'.
+        ValueError: A footprint path must be a GeoTIFF ending in .tif or .tiff. Got '.py'. To use map shapes, load the file with geopandas.read_file and pass the GeoDataFrame.
     """
     # A map-shape table or an open reader that is also a path (an unusual mix)
     # is still a table or a reader, the same order the checks always had.
@@ -726,14 +726,13 @@ def _pick_path(footprint: str | PathLike[str]) -> _Kind:
         return _RasterKind(footprint)
     path = _existing_path(footprint, parameter="footprint")
     suffix = path.suffix.lower()
-    file_kinds = (_VectorKind, _RasterKind)
-    for kind in file_kinds:
-        if suffix in kind.suffixes:
-            return kind(path)
-    supported = ", ".join(sorted(set().union(*(kind.suffixes for kind in file_kinds))))
-    raise ValueError(
-        f"The footprint file must end in one of these: {supported}. Got {suffix!r}."
-    )
+    if suffix not in _RasterKind.suffixes:
+        raise ValueError(
+            "A footprint path must be a GeoTIFF ending in .tif or .tiff. "
+            f"Got {suffix!r}. To use map shapes, load the file with "
+            "geopandas.read_file and pass the GeoDataFrame."
+        )
+    return _RasterKind(path)
 
 
 def _assign_tabular_population(

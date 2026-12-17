@@ -435,7 +435,9 @@ def test_missing_and_unsupported_paths_fail(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="does not exist"):
         assign_population(tmp_path / "missing.tif", population)
-    with pytest.raises(ValueError, match="must end in one of these"):
+    with pytest.raises(
+        ValueError, match=r"must be a GeoTIFF ending in \.tif or \.tiff"
+    ):
         assign_population(unsupported, population)
 
 
