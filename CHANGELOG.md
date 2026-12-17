@@ -11,6 +11,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Add a recipe to the docs for a table of grid squares: add the people in each
   square, then the people inside one outline, with made-up numbers a reader can
   check.
+- Add a docs recipe for counting people under overlapping weather zones. It
+  explains each option, how to round and treat unknown as zero, and why zone
+  totals cannot be added up.
 - Add tests built from real National Weather Service zones, and explain in the
   docs how to merge a GeometryCollection into one polygon shape before the
   call. The package refuses every GeometryCollection, and the error says how

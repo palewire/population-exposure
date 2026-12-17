@@ -323,6 +323,51 @@ rather than receiving a guessed or missing population value.
 Vector inputs must have a coordinate system and valid, non-empty `Polygon` or
 `MultiPolygon` geometry.
 
+### Totals under overlapping weather zones
+
+This is the recipe for counting people under National Weather Service alert or
+forecast zones. Each choice has a reason:
+
+1. **Flatten bundles first.** Use the `explode` and `dissolve` steps in the
+   section above. The package refuses a GeometryCollection.
+2. **Pass `allow_overlaps=True`.** Neighboring zones, and a forecast zone and a
+   county, overlap each other. The package counts each zone on its own.
+3. **Pass `allow_missing_population_data=True`.** Zones in places the
+   population raster does not cover, such as American Samoa, would otherwise
+   stop the call. They come back as `NaN`, meaning unknown.
+4. **Round, and decide what unknown means.** The package never rounds and never
+   turns unknown into `0`. Do both yourself if your output needs them.
+
+You do not need `allow_partial_coverage` or `allow_reprojection` when the zones
+and the population raster are both in longitude and latitude and the raster
+covers the zones. You need `antimeridian="split"` only if a zone crosses the
+180 degree line. The 21,209 published zones did not need any of these.
+
+```python
+zones = zones.explode(index_parts=False).explode(index_parts=False)
+zones = zones.dissolve(by="zone_id")  # flatten bundles, one row per zone
+exposed = pe.assign_population(
+    zones,
+    population,
+    allow_overlaps=True,
+    allow_missing_population_data=True,
+)
+exposed["population"] = exposed["population"].round().fillna(0)  # your choice
+```
+
+**Do not add up the zone totals.** Two zones that overlap both count the people
+in the shared area, so their sum is too high. To total people under several
+zones, merge the zones into one shape and count that shape. Everyone is
+counted once:
+
+```python
+one_shape = gpd.GeoDataFrame(geometry=[zones.union_all()], crs=zones.crs)
+total = pe.assign_population(one_shape, population)["population"].iloc[0]
+```
+
+Counting a merged shape can differ from the sum of the zone totals by a person
+or two after rounding. That is the rounding the package leaves to you.
+
 ## Coordinate systems
 
 The footprint and the population must use the same coordinate system. If they do
