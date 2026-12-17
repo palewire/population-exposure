@@ -67,11 +67,16 @@ test = [
 ]
 notebooks = [
     "altair>=5.5",
+    "earthkit-meteo",
+    "gcsfs",
     "ipywidgets",
     "jupyter-collaboration",
     "jupyterlab",
     "jupytext",
+    "thermofeel>=2.3.0",
     "vl-convert-python>=1.9.0.post1",
+    "xarray",
+    "zarr",
 ]
 docs = [
     "sphinx",
