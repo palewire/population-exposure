@@ -58,12 +58,25 @@ POPULATION = "landscan-global:2017"
 # %% [markdown]
 # ## Add the people
 #
-# `assign_population()` lines up the population grid with the shaking grid. The
-# first time you use a source, the package downloads it and keeps a checked
-# copy, which later runs reuse.
+# `assign_population()` lines up the population grid with the shaking grid.
+#
+# This notebook only reads LandScan from your saved copies and never downloads
+# it for you. ORNL's download form asks who is downloading, so the answers
+# should be yours. If the next cell stops with a missing-file error, download
+# the file once with your own details and run the notebook again:
+#
+# ```python
+# pe.populations.download(
+#     "landscan-global:2017",
+#     landscan_email="you@example.com",
+#     landscan_primary_use="Analyst",
+#     landscan_sector="Other",
+# )
+# ```
 
 # %%
-assignment = pe.assign_population(FOOTPRINT, POPULATION)
+population_path = pe.populations.download(POPULATION, offline=True)
+assignment = pe.assign_population(FOOTPRINT, population_path)
 mmi, people = assignment.read()
 print(f"People in the whole shaking map: {np.ma.filled(people, 0).sum():,.0f}")
 
