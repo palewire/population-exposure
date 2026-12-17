@@ -23,7 +23,7 @@ from filelock import Timeout
 from rasterio.transform import from_origin
 from shapely.geometry import box
 
-from population_exposure import assign_population, populations
+from population_exposure import RasterAssignment, assign_population, populations
 from population_exposure.populations import (
     _api,
     _cache,
@@ -587,6 +587,7 @@ def test_gpw_forwards_explicit_earthdata_token_without_exposing_it(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    caplog.set_level("INFO", logger="population_exposure.populations")
     source = use_tiny_source(monkeypatch, "gpwv4-r11-count", delivery="zip")
     fixture = write_population(tmp_path / "fixture-2020.tif")
     archive = tmp_path / "gpw.zip"
@@ -660,9 +661,11 @@ def test_gpw_forwards_explicit_earthdata_token_without_exposing_it(
     assert token_is_not_disclosed
 
 
+@pytest.mark.parametrize("shorthand", [False, True])
 def test_gpw_requires_a_user_token_before_network(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    shorthand: bool,
 ) -> None:
     use_tiny_source(monkeypatch, "gpwv4-r11-count", delivery="zip")
     monkeypatch.delenv("EARTHDATA_TOKEN", raising=False)
@@ -672,11 +675,14 @@ def test_gpw_requires_a_user_token_before_network(
         lambda *args, **kwargs: pytest.fail("network called"),
     )
 
-    with pytest.raises(ValueError, match="requires your Earthdata token"):
-        populations.download(
-            "gpwv4-r11-count:2020",
-            cache_dir=tmp_path / "cache",
-        )
+    monkeypatch.setenv("POPULATION_EXPOSURE_CACHE_DIR", str(tmp_path / "cache"))
+    selection = "gpwv4-r11-count:2020"
+    load = _api.ResolvedPopulation.from_input if shorthand else populations.download
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match=r"EARTHDATA_TOKEN.*populations\.download"):
+            load(selection)
+    assert not seen
 
 
 class FakeFormReply:
@@ -731,11 +737,15 @@ def landscan_archive(tmp_path: Path, year: int = 2024) -> Path:
     return archive
 
 
+@pytest.mark.parametrize("shorthand", [False, True])
 def test_landscan_download_fills_in_the_form_with_default_answers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    shorthand: bool,
 ) -> None:
     use_tiny_source(monkeypatch, "landscan-global")
+    caplog.set_level("INFO", logger="population_exposure.populations")
     requests: list[dict[str, object]] = []
     fake_landscan_form(monkeypatch, requests)
     calls: list[dict[str, object]] = []
@@ -745,10 +755,20 @@ def test_landscan_download_fills_in_the_form_with_default_answers(
         fake_downloader_from(landscan_archive(tmp_path), calls),
     )
 
-    with pytest.warns(UserWarning, match="default email address"):
-        result = populations.download(
-            "landscan-global:2024", cache_dir=tmp_path / "cache"
-        )
+    monkeypatch.setenv("POPULATION_EXPOSURE_CACHE_DIR", str(tmp_path / "cache"))
+    selection = "landscan-global:2024"
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        if shorthand:
+            result = _api.ResolvedPopulation.from_input(selection).source
+        else:
+            result = populations.download(selection)
+
+    assert isinstance(result, Path)
+    messages = [str(item.message) for item in seen]
+    assert len(messages) == (2 if shorthand else 1)
+    assert "default email address" in messages[-1]
+    assert "populations.download()" in messages[-1]
 
     assert requests == [
         {
@@ -771,6 +791,10 @@ def test_landscan_download_fills_in_the_form_with_default_answers(
     assert "ORNL's LandScan download form" in receipt
     assert "b@palewi.re" not in receipt
     assert "signature" not in receipt
+    for text in [*messages, caplog.text]:
+        assert "b@palewi.re" not in text
+        assert "signature" not in text
+        assert "Other" not in text
 
 
 def test_landscan_download_sends_the_answers_you_choose(
@@ -1198,24 +1222,90 @@ def test_catalog_selection_and_custom_path_assignment_attrs(
     assert len(custom_result.attrs["population_source"]["local_sha256"]) == 64
 
 
-def test_catalog_selection_attrs_are_attached_to_vector_results(
+@pytest.mark.parametrize("footprint_kind", ["raster", "map-shape"])
+def test_shorthand_warns_before_first_request_and_reuses_cache(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    footprint_kind: str,
 ) -> None:
     use_tiny_source(monkeypatch, "worldpop-global-1km")
-    monkeypatch.setenv("POPULATION_EXPOSURE_CACHE_DIR", str(tmp_path / "cache"))
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("POPULATION_EXPOSURE_CACHE_DIR", str(cache))
+    caplog.set_level("INFO", logger="population_exposure.populations")
+    selection = "worldpop-global-1km:2020"
     population = write_population(tmp_path / "worldpop-global-1km-2020.tif")
-    populations.register("worldpop-global-1km:2020", population)
-    footprint = gpd.GeoDataFrame(
-        geometry=[box(0, 0, 2, 2)],
-        crs="EPSG:4326",
+    footprint = (
+        write_population(tmp_path / "footprint.tif")
+        if footprint_kind == "raster"
+        else gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:4326")
     )
+    calls: list[dict[str, object]] = []
+    download = fake_downloader_from(population, calls)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
 
-    result = assign_population(footprint, "worldpop-global-1km:2020")
+        def check_warning_before_request(*args, **kwargs):
+            assert len(seen) == 1
+            message = str(seen[0].message)
+            assert selection in message
+            assert populations.info(selection).download_size in message
+            assert str(cache) in message
+            return download(*args, **kwargs)
 
-    assert result["population"].item() == 10.0
+        monkeypatch.setattr(_deliveries, "download_file", check_warning_before_request)
+        result = assign_population(footprint, selection)
+        monkeypatch.setenv("POPULATION_EXPOSURE_OFFLINE", "1")
+        cached = assign_population(footprint, selection)
+
+    assert len(seen) == len(calls) == 1
+    if footprint_kind == "raster":
+        assert isinstance(result, RasterAssignment)
+        assert isinstance(cached, RasterAssignment)
+        np.testing.assert_array_equal(result.read()[1], [[1, 2], [3, 4]])
+        np.testing.assert_array_equal(cached.read()[1], result.read()[1])
+    else:
+        assert isinstance(result, gpd.GeoDataFrame)
+        assert isinstance(cached, gpd.GeoDataFrame)
+        assert cached.equals(result)
+        assert result["population"].item() == 10.0
     assert result.attrs["population_source"]["year"] == 2020
     assert result.attrs["population_source"]["local_sha256"]
+    assert caplog.messages == [
+        f"Starting population download for {selection}.",
+        f"Finished caching population data for {selection}.",
+        f"Reusing cached population data for {selection}.",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("selection", "message"),
+    [
+        ("worldpop-global-1km:20", "must look exactly like"),
+        ("worldpop-global-1km:1999", "Supported years"),
+        ("not-a-source:2020", "Available sources"),
+        ("landscan-global:2024", r"Offline mode.*populations\.register"),
+    ],
+)
+def test_invalid_or_offline_shorthand_does_not_warn_or_use_network(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    selection: str,
+    message: str,
+) -> None:
+    monkeypatch.setenv("POPULATION_EXPOSURE_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("POPULATION_EXPOSURE_OFFLINE", "1")
+    monkeypatch.setattr(
+        _landscan, "_open_url", lambda *args: pytest.fail("form requested")
+    )
+    monkeypatch.setattr(
+        _deliveries, "download_file", lambda *args, **kwargs: pytest.fail("downloaded")
+    )
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match=message):
+            _api.ResolvedPopulation.from_input(selection)
+    assert not seen
 
 
 def test_existing_paths_win_and_missing_pathlike_values_do_not_become_selections(

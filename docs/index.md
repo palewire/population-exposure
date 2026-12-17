@@ -10,6 +10,40 @@ pip install population-exposure
 
 Python 3.11 or newer is required.
 
+## Quick start with a registry source
+
+Pass a `source-id:YYYY` choice directly to `assign_population()`. If there is
+no checked copy, Python warns before downloading. The warning shows the source,
+year, estimated download size, and where the file will be cached. Later calls
+reuse the checked copy without another download warning.
+
+This example uses the observed wind swath (the area the storm's winds actually
+crossed) for 2024 Hurricane Helene, published by the
+[National Hurricane Center](https://www.nhc.noaa.gov/gis/). It is a map made
+after the storm from measured data, not a forecast cone. A wind speed of
+64 knots is hurricane force. The result uses a **2020 WorldPop residential
+baseline**, not a count of the people who were there during the 2024 storm.
+Check `pe.populations.info()` for the source's limitations, and report the
+source and year with your result.
+
+```python
+import geopandas as gpd
+
+import population_exposure as pe
+
+population_selection = "worldpop-global-1km:2020"
+url = "zip+https://www.nhc.noaa.gov/gis/best_track/al092024_best_track.zip"
+winds = gpd.read_file(url, layer="AL092024_windswath")
+hurricane_force = winds[winds["RADII"] == 64].dissolve()
+exposed = pe.assign_population(hurricane_force, population_selection)
+print(
+    f"{population_selection} residential baseline: {exposed['population'].sum():,.1f}"
+)
+```
+
+NWS information is public domain unless specifically noted otherwise; see the
+[NOAA/NWS use terms](https://www.weather.gov/disclaimer).
+
 ## Population registry
 
 The built-in registry is a short, hand-picked list of population-count sources.
@@ -38,10 +72,11 @@ offers one every five years. Each is an estimate of residents for that single
 year. It is not an observed count, and it is not an average over five years. It
 does not count the people who were physically there during an event.
 
-GPW needs an Earthdata token (a login key from NASA's Earthdata service).
-LandScan comes through a short form on ORNL's website, which the package fills
-in for you (see below). WorldPop and GHSL download straight from
-their publishers, but the files can still be big.
+GPW needs an Earthdata token (a login key from NASA's Earthdata service). Set
+`EARTHDATA_TOKEN` for shorthand, or pass `earthdata_token=` to
+`pe.populations.download()`. LandScan comes through a short form on ORNL's
+website (see below). WorldPop and GHSL download straight from their publishers,
+but the files can still be big.
 
 Download a population raster once, then reuse the local file path it gives you
 in later map-shape or raster work. Always record the source and year with your
@@ -60,6 +95,10 @@ print(f"Population source and year: {population_selection}")
 project you run can share the same checked files. If you call it again with the
 same selection, it reuses the saved file unless you pass `refresh=True`. To save
 somewhere else, use `cache_dir=` or set `POPULATION_EXPOSURE_CACHE_DIR`.
+Set `POPULATION_EXPOSURE_OFFLINE=1` to prevent the package from contacting
+population publishers; an uncached choice then tells you how to obtain or
+register a copy. To see cache reuse, transfers and retries in your application
+logs, enable `INFO` output for the `population_exposure.populations` logger.
 
 Every assignment checks that the population values are real, not negative, and
 not all missing. Reading every cell of a world-sized grid takes several seconds,
@@ -76,7 +115,9 @@ a form that asks for an email address, what you will use the data for (primary
 use) and the kind of place you work (sector). ORNL uses the answers to count
 who downloads LandScan. The package fills in the form for you. By default it
 sends the package maintainer's email address and answers `"Other"` to both
-questions. Please send your own answers instead, so ORNL counts you:
+questions. Shorthand warns before it submits the form with those defaults.
+To send your own answers instead, download explicitly first, so ORNL counts
+you:
 
 ```python
 from population_exposure.populations import LandScanPrimaryUse, LandScanSector
@@ -161,36 +202,6 @@ If a download keeps failing:
 3. Download the file by hand from the publisher's page, then add it with
    `pe.populations.register()`. Registered files get the same checks,
    including the fingerprint check when one is known.
-
-## Quick start with a registry source
-
-This example uses the observed wind swath (the area the storm's winds actually
-crossed) for 2024 Hurricane Helene, published by the
-[National Hurricane Center](https://www.nhc.noaa.gov/gis/). It is a map made
-after the storm from measured data. It is not a forecast cone. A wind speed of
-64 knots is hurricane force. The result is the number of people who live in
-that area according to a **2020 WorldPop residential baseline**. It is not a
-count of people who were there during the 2024 storm. The code prints the
-source and year next to the result.
-
-```python
-import geopandas as gpd
-
-import population_exposure as pe
-
-population_selection = "worldpop-global-1km:2020"
-population = pe.populations.download(population_selection)
-url = "zip+https://www.nhc.noaa.gov/gis/best_track/al092024_best_track.zip"
-winds = gpd.read_file(url, layer="AL092024_windswath")
-hurricane_force = winds[winds["RADII"] == 64].dissolve()
-exposed = pe.assign_population(hurricane_force, population)
-print(
-    f"{population_selection} residential baseline: {exposed['population'].sum():,.1f}"
-)
-```
-
-NWS information is public domain unless specifically noted otherwise; see the
-[NOAA/NWS use terms](https://www.weather.gov/disclaimer).
 
 ## Raster footprint exposure
 

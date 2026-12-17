@@ -8,6 +8,7 @@ long to wait when the network fails.
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 import warnings
@@ -46,6 +47,7 @@ RETRY_ADVICE = (
     "so the download picks up where it stopped. Pass retries= to try more times."
 )
 _T = TypeVar("_T")
+_logger = logging.getLogger("population_exposure.populations")
 
 
 def remove_if_file(path: Path) -> None:
@@ -81,6 +83,8 @@ class RetryPolicy:
         self,
         attempt: Callable[[], _T],
         describe: Callable[[DownloadError, int], str],
+        *,
+        selection: str,
     ) -> _T:
         """Run one network step, trying again after failures that may clear up.
 
@@ -88,6 +92,7 @@ class RetryPolicy:
             attempt: The step to run, such as one call to ``download_file``.
             describe: Builds the error message from the last failure and the
                 number of tries. A delivery's ``explain_failure`` does this.
+            selection: The catalog choice to name in retry logs.
 
         Returns:
             What the step returned.
@@ -98,7 +103,9 @@ class RetryPolicy:
                 do next.
 
         Examples:
-            >>> RetryPolicy().run(lambda: 1, lambda error, tries: "failed")
+            >>> RetryPolicy().run(
+            ...     lambda: 1, lambda error, tries: "failed", selection="example:2020"
+            ... )
             1
         """
         tries = 0
@@ -111,6 +118,12 @@ class RetryPolicy:
                 if not error.retryable or tries > self.retries or wait is None:
                     message = describe(error, tries)
                     raise ValueError(message) from error
+                _logger.info(
+                    "Retrying population download for %s after %g seconds (attempt %d).",
+                    selection,
+                    wait,
+                    tries + 1,
+                )
                 _sleep(wait)
 
     def wait_before_retry(self, error: DownloadError, tries: int) -> float | None:
@@ -378,8 +391,11 @@ class Delivery:
             "transforming the GeoTIFF."
         )
 
-    def fetch(self) -> DeliveredRaster:
+    def fetch(self, *, before_request: Callable[[], None]) -> DeliveredRaster:
         """Download the raster to ``partial_path`` and check it.
+
+        Args:
+            before_request: Called once after local setup and before any request.
 
         Returns:
             The checked raster's fingerprint, facts and processing note. The
@@ -391,9 +407,10 @@ class Delivery:
                 fails, or a token is missing.
 
         Examples:
-            >>> delivery.fetch()  # doctest: +SKIP
+            >>> delivery.fetch(before_request=lambda: None)  # doctest: +SKIP
         """
         headers = self.headers()
+        before_request()
         result = self._download(self._url(), self.partial_path, headers)
         try:
             observed = self._validate()
@@ -440,6 +457,7 @@ class Delivery:
                 publisher_checksum=self.source.publisher_checksum,
             ),
             self.explain_failure,
+            selection=self.selected.selection,
         )
 
     def _validate(self) -> Mapping[str, object]:
@@ -488,8 +506,11 @@ class ArchiveDelivery(Delivery):
             "population-count GeoTIFF without changing cell values."
         )
 
-    def fetch(self) -> DeliveredRaster:
+    def fetch(self, *, before_request: Callable[[], None]) -> DeliveredRaster:
         """Download the ZIP file, extract the raster and check it.
+
+        Args:
+            before_request: Called once after local setup and before any request.
 
         Returns:
             The checked raster's fingerprint, facts and processing note. The
@@ -502,9 +523,10 @@ class ArchiveDelivery(Delivery):
                 token is missing.
 
         Examples:
-            >>> delivery.fetch()  # doctest: +SKIP
+            >>> delivery.fetch(before_request=lambda: None)  # doctest: +SKIP
         """
         headers = self.headers()
+        before_request()
         url = self._prepare_link()
         self._download(url, self.archive_path, headers)
         member = self.source.archive_member(self.selected.year)
@@ -648,8 +670,9 @@ class EarthdataDelivery(ArchiveDelivery):
         )
         if token is None or not token.strip():
             raise ValueError(
-                "GPWv4 requires your Earthdata token. Pass earthdata_token=... or "
-                "set EARTHDATA_TOKEN. Or download the official 30 arc-second "
+                "GPWv4 requires your Earthdata token. Set EARTHDATA_TOKEN or pass "
+                "earthdata_token=... to populations.download(). Or download the "
+                "official 30 arc-second "
                 "population count GeoTIFF and call populations.register(). The "
                 "token is used only for the download request. It is never saved "
                 "or logged."
@@ -682,7 +705,8 @@ class EarthdataDelivery(ArchiveDelivery):
         if error.status in {401, 403}:
             return (
                 "- Check your Earthdata token. Tokens expire after about 60 days; "
-                "make a new one at https://urs.earthdata.nasa.gov.",
+                "make a new one at https://urs.earthdata.nasa.gov and set "
+                "EARTHDATA_TOKEN or pass earthdata_token=... to populations.download().",
             )
         return ()
 
@@ -787,8 +811,10 @@ class LandScanDelivery(ArchiveDelivery):
         if form.uses_default_email:
             warnings.warn(
                 "Filling in ORNL's LandScan download form with the default email "
-                "address. ORNL uses the answers to count who downloads LandScan, "
-                "so please pass your own with landscan_email=..., "
+                "address. ORNL uses the answers to count who downloads LandScan. "
+                "Shorthand also uses the default primary use and sector. "
+                "To send your own answers, call populations.download() first "
+                "with landscan_email=..., "
                 "landscan_primary_use=... and landscan_sector=....",
                 UserWarning,
                 stacklevel=2,
@@ -796,6 +822,7 @@ class LandScanDelivery(ArchiveDelivery):
         return self.retry.run(
             lambda: form.request_link(self.selected.year),
             self.explain_failure,
+            selection=self.selected.selection,
         )
 
 

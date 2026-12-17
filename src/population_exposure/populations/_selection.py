@@ -9,6 +9,7 @@ from population_exposure.populations._sources import SOURCES, SourceSpec
 _SELECTION_PATTERN = re.compile(
     r"(?P<source>[a-z0-9]+(?:-[a-z0-9]+)*):(?P<year>[0-9]{4}|latest)"
 )
+_YEAR_LIKE = re.compile(r"[a-zA-Z0-9_-]*")
 
 
 def looks_like_selection(value: str) -> bool:
@@ -18,8 +19,8 @@ def looks_like_selection(value: str) -> bool:
         value: The text to check.
 
     Returns:
-        True if the text is a known source name or has the form
-        ``source-id:YYYY``. False otherwise.
+        True for a known source name, a known source with a year-like suffix,
+        or text in the form ``source-id:YYYY``. False otherwise.
 
     Examples:
         >>> looks_like_selection("worldpop-global-1km:2020")
@@ -27,7 +28,10 @@ def looks_like_selection(value: str) -> bool:
         >>> looks_like_selection("population.tif")
         False
     """
-    return value in SOURCES or _SELECTION_PATTERN.fullmatch(value) is not None
+    source, separator, year = value.partition(":")
+    if source in SOURCES and (not separator or _YEAR_LIKE.fullmatch(year)):
+        return True
+    return _SELECTION_PATTERN.fullmatch(value) is not None
 
 
 def parse_selection(selection: str) -> tuple[SourceSpec, int]:

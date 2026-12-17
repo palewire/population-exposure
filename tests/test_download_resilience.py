@@ -253,7 +253,9 @@ def test_download_retries_after_failures_that_may_clear_up(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     instant_download_retries: list[float],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
+    caplog.set_level("INFO", logger="population_exposure.populations")
     use_tiny_source(monkeypatch)
     fixture = write_population(tmp_path / "fixture.tif")
     calls: list[str] = []
@@ -274,6 +276,12 @@ def test_download_retries_after_failures_that_may_clear_up(
     assert result.is_file()
     assert len(calls) == 3
     assert instant_download_retries == [2.0, 4.0]
+    assert caplog.messages == [
+        "Starting population download for worldpop-global-1km:2020.",
+        "Retrying population download for worldpop-global-1km:2020 after 2 seconds (attempt 2).",
+        "Retrying population download for worldpop-global-1km:2020 after 4 seconds (attempt 3).",
+        "Finished caching population data for worldpop-global-1km:2020.",
+    ]
 
 
 def test_download_gives_up_after_the_last_retry_with_next_steps(
