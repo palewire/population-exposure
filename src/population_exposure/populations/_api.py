@@ -112,7 +112,8 @@ class ResolvedPopulation:
             if path.is_file():
                 return cls._from_file(path)
             if looks_like_selection(population):
-                return cls._from_file(download(population))
+                request = CatalogDownload.from_arguments(population)
+                return cls._from_file(request.run(implicit=True))
             raise ValueError(
                 f"The population raster path does not exist or is not a file: {path}."
             )

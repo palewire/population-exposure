@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -12,7 +14,12 @@ from population_exposure.populations._deliveries import (
     remove_if_file,
 )
 from population_exposure.populations._installer import Installer
-from population_exposure.populations._landscan import LandScanForm
+from population_exposure.populations._landscan import (
+    DEFAULT_EMAIL,
+    LandScanForm,
+    LandScanPrimaryUse,
+    LandScanSector,
+)
 from population_exposure.populations._selection import parse_selection
 
 if TYPE_CHECKING:
@@ -25,6 +32,7 @@ if TYPE_CHECKING:
     from population_exposure.populations._sources import SourceSpec
 
 _MAX_RETRIES = 10
+_logger = logging.getLogger("population_exposure.populations")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -58,14 +66,14 @@ class CatalogDownload:
         cls,
         selection: str,
         *,
-        cache_dir: str | PathLike[str] | None,
-        refresh: object,
-        offline: bool | None,
-        earthdata_token: str | None,
-        landscan_email: object,
-        landscan_primary_use: object,
-        landscan_sector: object,
-        retries: object,
+        cache_dir: str | PathLike[str] | None = None,
+        refresh: object = False,
+        offline: bool | None = None,
+        earthdata_token: str | None = None,
+        landscan_email: object = DEFAULT_EMAIL,
+        landscan_primary_use: object = LandScanPrimaryUse.OTHER,
+        landscan_sector: object = LandScanSector.OTHER,
+        retries: object = 3,
     ) -> CatalogDownload:
         """Check the options of ``download()`` and build the request.
 
@@ -126,8 +134,11 @@ class CatalogDownload:
             landscan_form=landscan_form,
         )
 
-    def run(self) -> Path:
+    def run(self, *, implicit: bool = False) -> Path:
         """Return the saved raster, downloading it first if needed.
+
+        Args:
+            implicit: Warn before fetching if the caller used shorthand.
 
         Returns:
             Path to the saved GeoTIFF.
@@ -154,7 +165,7 @@ class CatalogDownload:
             if self.refresh:
                 remove_if_file(self.entry.partial)
                 remove_if_file(self.entry.partial.with_suffix(".zip.partial"))
-            return self._fetch()
+            return self._fetch(implicit=implicit)
 
     def _saved_copy(self) -> Path | None:
         """Return the saved raster if it is still good, and no refresh was asked for.
@@ -175,17 +186,34 @@ class CatalogDownload:
         if receipt is None:
             return None
         self._require_known_fingerprint(receipt)
+        _logger.info("Reusing cached population data for %s.", self.selection)
         return self.entry.raster
 
-    def _fetch(self) -> Path:
+    def _fetch(self, *, implicit: bool) -> Path:
         """Download the raster with the right delivery, then save it with a receipt.
+
+        Args:
+            implicit: Warn before fetching if the caller used shorthand.
 
         Returns:
             Path to the saved raster.
 
         Examples:
-            >>> request._fetch()  # doctest: +SKIP
+            >>> request._fetch(implicit=True)  # doctest: +SKIP
         """
+
+        def announce() -> None:
+            """Report the start of the transfer before contacting the publisher."""
+            if implicit:
+                warnings.warn(
+                    f"Downloading population data for {self.selection} "
+                    f"({self.selected.download_size}) into the cache at "
+                    f"{str(self.entry.directory.absolute())!r}.",
+                    UserWarning,
+                    stacklevel=5,
+                )
+            _logger.info("Starting population download for %s.", self.selection)
+
         delivery = Delivery.for_source(
             self.source,
             self.selected,
@@ -194,7 +222,7 @@ class CatalogDownload:
             earthdata_token=self.earthdata_token,
             landscan_form=self.landscan_form,
         )
-        delivered = delivery.fetch()
+        delivered = delivery.fetch(before_request=announce)
         Installer(self.entry.raster, self.entry.receipt).install(
             self.entry.partial,
             info=self.selected,
@@ -202,6 +230,7 @@ class CatalogDownload:
             observed=delivered.observed,
             processing_note=delivered.processing_note,
         )
+        _logger.info("Finished caching population data for %s.", self.selection)
         return self.entry.raster
 
     def _offline_message(self) -> str:

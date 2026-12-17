@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Warn before population shorthand starts a download, showing the source,
+  year, estimated size, and cache location. Add optional logs for cache reuse,
+  download start, retries, and completion, and lead the quick start with
+  shorthand.
 - Add a recipe to the docs for a table of grid squares: add the people in each
   square, then the people inside one outline, with made-up numbers a reader can
   check.
@@ -169,6 +173,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Explain how to fix mistyped years in population shorthand and how to supply
+  an Earthdata token or choose your own LandScan form answers.
 - List LandScan Global under its real license, CC BY 4.0. The catalog said it
   was under an ORNL end-user license that did not allow redistribution, but
   ORNL has published LandScan under CC BY 4.0 since 2022.
