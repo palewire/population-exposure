@@ -98,20 +98,21 @@ GRID
 # %% [markdown]
 # Copernicus's published counts, from each area's summary table. The bounds
 # assume the numbers were rounded to two significant figures: for example,
-# "7,200" could be anything from 7,150 to 7,250.
+# "7,200" could be anything from 7,150 to 7,250. Rounding to two figures is
+# finer below 10,000 than above it, so "10,000" can only mean 9,950 to 10,500.
 
 # %%
 PUBLISHED = pd.DataFrame(
     [
-        (1, "Forlì", 11_000, 500),
-        (2, "Lugo", 10_000, 500),
-        (3, "Castel Bolognese", 7_200, 50),
-        (4, "Faenza", 3_900, 50),
-        (5, "Cesena", 20, 0.5),
-        (6, "Budrio", 150, 5),
-        (7, "Ravenna", 7_000, 50),
+        (1, "Forlì", 11_000, 10_500, 11_500),
+        (2, "Lugo", 10_000, 9_950, 10_500),
+        (3, "Castel Bolognese", 7_200, 7_150, 7_250),
+        (4, "Faenza", 3_900, 3_850, 3_950),
+        (5, "Cesena", 20, 19.5, 20.5),
+        (6, "Budrio", 150, 145, 155),
+        (7, "Ravenna", 7_000, 6_950, 7_050),
     ],
-    columns=["area", "name", "published", "rounding"],
+    columns=["area", "name", "published", "low", "high"],
 ).set_index("area")
 
 # %%
@@ -126,6 +127,7 @@ for path in sorted(FLOODS.rglob("*observedEventA*.json")):
     # The flood polygons overlap one another in the files. Merging them means
     # nobody is counted twice.
     shapes[number] = flooded.dissolve()
+assert set(shapes) == set(PUBLISHED.index), "A flood area's files are missing"
 len(shapes)
 
 # %% [markdown]
@@ -138,11 +140,9 @@ len(shapes)
 # %%
 rows = []
 for number, footprint in shapes.items():
-    exposed = pe.assign_population(footprint, GRID, allow_missing_population_data=True)
+    exposed = pe.assign_population(footprint, GRID)
     rows.append({"area": number, "people": float(exposed["population"].sum())})
 results = PUBLISHED.join(pd.DataFrame(rows).set_index("area"))
-results["low"] = results["published"] - results["rounding"]
-results["high"] = results["published"] + results["rounding"]
 results["difference"] = results["people"] / results["published"] - 1
 results["inside_range"] = results["people"].between(results["low"], results["high"])
 results.round({"people": 0, "difference": 3})
@@ -164,12 +164,13 @@ total_row.round({"difference": 3})
 # %% [markdown]
 # ## Compare with Copernicus
 #
-# **Where we agree.** The two biggest areas, Forlì and Lugo, land inside their
-# rounding ranges. Across all seven areas our total is within about 2 percent
-# of Copernicus's.
+# **Where we agree.** The biggest area, Forlì, lands inside its rounding
+# range, and Lugo is 2 percent under its lower bound. Across all seven areas
+# our total is within about 2 percent of Copernicus's, though just under the
+# lowest total its rounding allows (38,565).
 #
-# **Where we do not.** Castel Bolognese, Faenza, Cesena, Budrio and Ravenna
-# fall outside their rounding ranges: from about 3 to 7 percent off for the
+# **Where we do not.** Lugo, Castel Bolognese, Faenza, Cesena, Budrio and
+# Ravenna fall outside their rounding ranges: from about 3 to 7 percent off for the
 # larger areas, and by 4 and 45 people in the two tiny ones. Rounding does not
 # explain those gaps.
 #

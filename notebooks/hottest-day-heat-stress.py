@@ -247,16 +247,23 @@ summary.round({"people": 0, "share": 3})
 
 # %%
 compare = exposed.assign(unchecked_c=peak_unchecked.ravel())
-differs = ~np.isclose(compare["utci_max_c"], compare["unchecked_c"], atol=0.05)
-big = (compare["utci_max_c"] - compare["unchecked_c"]).abs() > 1
+change = (compare["utci_max_c"] - compare["unchecked_c"]).abs()
+missing = compare["utci_max_c"].isna()
+differs = change > 0.05
+big = change > 1
 unchecked_summary = []
 for _, low, high in CATEGORIES:
     in_category = (compare["unchecked_c"] >= low) & (compare["unchecked_c"] < high)
     unchecked_summary.append(compare.loc[in_category, "population"].sum())
 summary["people_without_wind_rule"] = unchecked_summary
 print(f"Cells: {len(compare):,}")
-print(f"Cells whose daily peak changes by more than 0.05 C: {int(differs.sum()):,}")
-print(f"Cells whose daily peak changes by more than 1 C: {int(big.sum()):,}")
+print(
+    f"Cells with no usable peak (every hour above {WIND_CEILING} m/s): {int(missing.sum()):,}"
+)
+print(
+    f"Other cells whose daily peak changes by more than 0.05 C: {int(differs.sum()):,}"
+)
+print(f"Other cells whose daily peak changes by more than 1 C: {int(big.sum()):,}")
 print(f"People living in those cells: {compare.loc[big, 'population'].sum():,.0f}")
 summary.round({"people": 0, "share": 3, "people_without_wind_rule": 0})
 

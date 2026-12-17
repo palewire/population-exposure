@@ -4,6 +4,8 @@
 #     text_representation:
 #       extension: .py
 #       format_name: percent
+#       format_version: '1.3'
+#       jupytext_version: 1.19.8
 #   kernelspec:
 #     display_name: Python 3
 #     language: python
@@ -18,7 +20,7 @@
 # ground shook, on the Modified Mercalli Intensity (MMI) scale.
 #
 # The footprint is the shaking map for the magnitude 7.1 earthquake near
-# Ridgecrest, California, on July 6, 2019. The U.S. Geological Survey (USGS)
+# Ridgecrest, California, on July 5, 2019 (local time; July 6 in UTC). The U.S. Geological Survey (USGS)
 # publishes it, and USGS also published how many people its PAGER system
 # estimated lived at each level of shaking. That gives us a published answer to
 # compare with. We run `population-exposure` on the same map and see how close
@@ -121,7 +123,8 @@ print(f"Gap:                 {ours_total / pager_total - 1:+.2%}")
 # %% [markdown]
 # The totals land within a fraction of a percent. Levels II through V, where
 # nearly everyone is, are within about 12 percent. The strongest levels hold
-# only a few thousand people, so a few cells moving from one level to the next
+# tens of thousands of people in total (level VII alone is 33,041 in our count
+# and 44,915 in PAGER's), so a few cells moving from one level to the next
 # changes the counts a lot. Level VI is the biggest relative gap: we count 8,888
 # people and PAGER published 1,721. We cannot say why from the published
 # material. USGS does not name PAGER's population year or how it assigns people
@@ -198,7 +201,7 @@ style.save(chart, "ridgecrest-earthquake")
 # ## What this shows, and what it does not
 #
 # - The counts come from a 2017 ambient population grid, not from who was
-#   awake and in the area at 8:19 p.m. on July 6, 2019.
+#   awake and in the area at 8:19 p.m. Pacific time on July 5, 2019.
 # - PAGER does not name its LandScan year or spell out how it assigns people to
 #   shaking levels. We match its total closely and the large levels roughly. We
 #   do not claim to reproduce it exactly.
