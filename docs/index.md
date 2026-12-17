@@ -1008,46 +1008,7 @@ The raster is read a few rows of cells at a time (`rows_per_chunk`), so a world
 file never has to be loaded whole. The function raises an error if the people
 in the grid do not match the people in the raster.
 
-## Tabular heat exposure
-
-ERA5 temperature data (a widely used global weather dataset) comes as a grid
-of 0.25-degree cells keyed by their center points. A population table keyed by
-the same longitude and latitude points, such as one made with
-`pe.sum_population_to_grid()`, can be joined to it with an exact match on cell
-coordinates. `pe.assign_population()` does that match. It does not overlay
-shapes on a map. The longitudes in both tables must run through the same range. See
-"Choosing the longitude range" above. The values below are small, made-up numbers.
-
-```python
-import pandas as pd
-
-import population_exposure as pe
-
-temperature = pd.DataFrame(
-    {
-        "longitude": [-76.0, -75.75],
-        "latitude": [38.75, 38.5],
-        "daily_max_c": [38.4, 39.1],
-    }
-)
-population = pd.DataFrame(
-    {
-        "longitude": [-76.0, -75.75],
-        "latitude": [38.75, 38.5],
-        "population": [20500.0, 17800.0],
-    }
-)
-
-exposed = pe.assign_population(temperature, population)
-hot_population = exposed.loc[exposed["daily_max_c"] >= 38, "population"].sum()
-print(f"People in cells at or above 38 C: {hot_population:,.1f}")
-```
-
-`exposed` keeps the temperature columns, the index, and the row order, and it
-adds a new `population` column. With real data, report the population source
-and year with the result.
-
-### Recipe: people in each square, and inside one outline
+## Recipe: people in each square, and inside one outline
 
 A common job is to start with a table of grid squares, add the people who live
 in each square, and then add the people who live in each square *and* inside

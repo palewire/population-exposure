@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Removed
+
+- Remove the made-up table example (`examples/basic.py`), the source list example
+  (`examples/catalog.py`), the matching README quick start and the "Tabular heat
+  exposure" docs section. They used invented numbers or
+  only listed sources, which does not teach anything about real data. The README
+  now leads with the Hurricane Helene example.
+
 ### Added
 
 - Warn before population shorthand starts a download, showing the source,
