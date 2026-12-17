@@ -172,8 +172,8 @@ class LongitudeRange(StrEnum):
     def apply(self, frame: pd.DataFrame, cell_size: float) -> pd.DataFrame:
         """Renumber the longitudes of a grid, and put its rows in order.
 
-        Every column is named as a whole number of cells times ``cell_size``,
-        such as ``2859 * 0.1``. This is one common way to build a grid, for
+        A column is named as a whole number of cells times ``cell_size``, such
+        as ``2859 * 0.1``, when it already is one apart from rounding noise. This is one common way to build a grid, for
         example with ``np.arange``. It matters for sizes like 0.1 that a
         computer cannot store exactly: moving -74.1 by 360 degrees gives 285.9,
         but ``2859 * 0.1`` is 285.90000000000003, and an exact join needs the
@@ -198,7 +198,11 @@ class LongitudeRange(StrEnum):
         """
         moved = self.renumber(frame["longitude"].to_numpy(dtype="float64"))
         whole_cells = np.rint(moved / cell_size) * cell_size
-        longitudes = np.where(self.fits(whole_cells), whole_cells, moved)
+        # Only floating-point noise is cleaned up. When a full turn is not a
+        # whole number of cells (360 degrees is not a whole number of 7 degree
+        # cells), the columns keep the numbers they were moved to.
+        is_noise = np.abs(whole_cells - moved) <= _RANGE_ROUNDING
+        longitudes = np.where(is_noise & self.fits(whole_cells), whole_cells, moved)
         return (
             frame.assign(longitude=longitudes)
             .sort_values(

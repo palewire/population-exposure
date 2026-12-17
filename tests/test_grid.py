@@ -629,3 +629,17 @@ def test_every_column_is_a_whole_number_of_cells_times_the_cell_size(
     cells = np.rint(frame.longitude / 0.1)
     assert (frame.longitude == cells * 0.1).all()
     assert 2859 * 0.1 in frame.longitude.to_numpy()
+
+
+@pytest.mark.parametrize("longitude_range", list(LongitudeRange))
+def test_a_cell_size_that_does_not_divide_a_full_turn_has_no_repeated_names(
+    one_degree, longitude_range: LongitudeRange
+) -> None:
+    """360 is not a whole number of 7 degree cells, so no column is snapped."""
+    path, values = one_degree
+
+    frame = sum_population_to_grid(path, cell_size=7.0, longitude_range=longitude_range)
+
+    assert not frame.duplicated(["longitude", "latitude"]).any()
+    assert frame.population.sum() == values.sum()
+    assert longitude_range.fits(frame.longitude.to_numpy()).all()
