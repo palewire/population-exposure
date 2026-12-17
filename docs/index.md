@@ -1046,8 +1046,8 @@ shapes = gpd.GeoDataFrame(
     ],
     crs="EPSG:4326",
 )
-pieces = shapes[shapes.intersects(outline)].clip(outline)
-pieces = pieces[pieces.geom_type.isin(["Polygon", "MultiPolygon"])]
+pieces = shapes[shapes.intersects(outline)].clip(outline).explode(index_parts=False)
+pieces = pieces[pieces.geom_type == "Polygon"]
 pieces = pe.assign_population(pieces, "toy-world.tif")
 inside = (
     pieces.groupby(["longitude", "latitude"])["population"]
@@ -1091,9 +1091,10 @@ What each step does, and what to check:
 3. **People inside the outline.** A border square holds people on both sides
    of the line, so the square's total cannot tell you how many are inside. Cut
    each square at the outline, count the people in each piece, and add the
-   pieces back up by square. Squares that only touch the outline's edge cut down
-   to a line or a point, and the library only accepts shapes with area, so the
-   recipe drops them.
+   pieces back up by square. Clipping can leave a line or a point where a square only touches the
+   outline, even inside a shape that also has a polygon. The library only
+   accepts shapes with area, so the recipe splits each result into its parts
+   and keeps the polygons.
 4. **Checks.** The people inside add up to 360, which is the 6 × 6 cells of the
    outline. A square wholly inside has the same number in both columns. A square
    the border cuts has fewer in `people_inside`. For example, the square centered
@@ -1101,15 +1102,24 @@ What each step does, and what to check:
    inside the outline has 7.5: 1.5 cells wide by 0.5 cells tall is 0.75 of a
    cell, or 7.5 people.
 
-Two things to watch with a real world grid:
+Three things to watch with a real world grid:
 
-- By default, the first column of a world grid is centered on the date line, at -180. Pick the
-  `longitude_range` that matches the numbers in your table, as in "Choosing the
-  longitude range" above, before you join. An outline that crosses the date
-  line needs the extra care described in "Shapes drawn past 180 degrees".
-- A square's shape is its center plus or minus half its width. If your table
-  gives only centers, build the shapes the way the recipe does, so the pieces
-  line up with the squares.
+- **Squares near the date line.** The recipe is for outlines more than one
+  square away from the date line. By default, the column of squares on the line
+  is centered on -180, but the raster holds that column in two halves, one at
+  each end. A box drawn around -180 reaches only the half at the western end, so
+  an outline near 180 degrees east would find no people. Count such an outline
+  as two pieces, one on each side of the line.
+- **The longitude range.** The squares' shapes must use the same numbers as the
+  raster and your outline, which run from -180 to 180. If you choose
+  `longitude_range="starts_at_zero"`, the square at 76 degrees west is labeled
+  284, and a box built from 284 reaches nowhere near the outline. Build the
+  shapes from the default numbers, and keep your table's own `longitude` for
+  the final merge. Pick the range that matches your table, as in "Choosing the
+  longitude range" above.
+- **The square's shape.** A square is its center plus or minus half its width.
+  If your table gives only centers, build the shapes the way the recipe does, so
+  the pieces line up with the squares.
 
 ## Reporting checklist
 
