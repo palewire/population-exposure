@@ -641,7 +641,7 @@ def test_opted_in_reprojection_does_not_mutate_the_input(tmp_path: Path) -> None
         (".shp", "ESRI Shapefile"),
     ],
 )
-def test_common_vector_paths_are_supported(
+def test_a_shape_file_path_is_refused_and_loading_it_first_works(
     tmp_path: Path,
     suffix: str,
     driver: str,
@@ -650,7 +650,10 @@ def test_common_vector_paths_are_supported(
     polygon_frame().reset_index(drop=True).to_file(vector_path, driver=driver)
     population = write_population(tmp_path / "population.tif")
 
-    result = assign_population(vector_path, population)
+    with pytest.raises(ValueError, match=r"geopandas\.read_file"):
+        assign_population(vector_path, population)
+
+    result = assign_population(gpd.read_file(vector_path), population)
 
     assert isinstance(result, gpd.GeoDataFrame)
     assert result["population"].tolist() == [7.0, 3.0]
@@ -785,27 +788,17 @@ def test_vector_rejects_tabular_population_and_raster_band(tmp_path: Path) -> No
         assign_population(polygon_frame(), population, footprint_band=1)
 
 
-def test_vector_path_rejects_tabular_population_and_raster_band(
+def test_vector_footprint_rejects_tabular_population_and_raster_band(
     tmp_path: Path,
 ) -> None:
-    footprint_path = tmp_path / "footprint.geojson"
-    polygon_frame().to_file(footprint_path, driver="GeoJSON")
+    footprint = polygon_frame()
     population = write_population(tmp_path / "population.tif")
     tabular_population = pd.DataFrame({"population": [1]})
 
     with pytest.raises(TypeError, match="require a population raster"):
-        assign_population(footprint_path, tabular_population)
+        assign_population(footprint, tabular_population)
     with pytest.raises(ValueError, match="footprint_band applies only to raster"):
-        assign_population(footprint_path, population, footprint_band=1)
-
-
-def test_unreadable_vector_fails_clearly(tmp_path: Path) -> None:
-    footprint_path = tmp_path / "footprint.geojson"
-    footprint_path.write_text("not geojson")
-    population = write_population(tmp_path / "population.tif")
-
-    with pytest.raises(ValueError, match="footprint vector could not be read"):
-        assign_population(footprint_path, population)
+        assign_population(footprint, population, footprint_band=1)
 
 
 @pytest.mark.parametrize(

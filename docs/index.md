@@ -258,7 +258,7 @@ inputs you give it.
 
 | Option | Meaning |
 | --- | --- |
-| `footprint` | A pandas table, a GeoPandas frame (a table with a column of map shapes), a map-shape file it can read, a GeoTIFF path, or an open Rasterio reader. |
+| `footprint` | A pandas table, a GeoPandas frame (a table with a column of map shapes), a GeoTIFF path, or an open Rasterio reader. A path to a map-shape file is not accepted: load it with `gpd.read_file` and pass the result. |
 | `population` | For a footprint table, a pandas table. For map shapes and rasters, use the path to a one-band GeoTIFF of population counts, a `pe.PopulationGrid`, or an exact registry selection. An open Rasterio reader is not accepted; pass its file path, or make a `pe.PopulationGrid`. |
 | `cell_columns` | The name of one key column, or a list of key columns, used to match table rows. Only for table footprints; any other kind of footprint stops with an error if you set it. The default is `longitude` and `latitude`. |
 | `population_column` | The name of the new column that holds the population. It defaults to `population`. It cannot be the name of a column the footprint already has. |

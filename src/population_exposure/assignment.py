@@ -110,14 +110,13 @@ def assign_population(
     allow_missing_population_data: bool = False,
     footprint_band: int | None = None,
     conservation_tolerance: float | None = None,
-) -> gpd.GeoDataFrame | RasterAssignment:
-    # Add population to a file path.
+) -> RasterAssignment:
+    # Add population to the path of a GeoTIFF.
     #
-    # This signature covers a path to a map-shape file or a GeoTIFF. The ending
-    # of the file name decides which: map-shape files give a GeoDataFrame and
-    # GeoTIFF files give a ``RasterAssignment``. A path alone cannot tell an
-    # editor which one it is, so this signature lists both. It is listed on its
-    # own so that editors and type checkers know what this kind of input gives.
+    # This signature covers a path to a GeoTIFF footprint. It returns a
+    # ``RasterAssignment``. Paths to any other kind of file are refused. It is
+    # listed on its own so that editors and type checkers know what this kind
+    # of input gives.
     ...
 
 
@@ -142,7 +141,7 @@ def assign_population(
     map shapes or a raster of cells. The estimate comes from one population
     source and one reference year.
 
-    Vector files, vector tables and raster files are all "spatial" footprints.
+    Map shapes and rasters are both "spatial" footprints.
     A raster is a grid of cells, each holding one number. A coordinate
     reference system (CRS) is the map system that gives coordinates their
     meaning. Spatial footprints and population data must use the same CRS, and a
@@ -191,17 +190,16 @@ def assign_population(
        * - An open raster reader
          - A ``RasterAssignment``
        * - A file path
-         - A GeoDataFrame for a map-shape file, or a ``RasterAssignment``
-           for a GeoTIFF
+         - A ``RasterAssignment``
 
-    A file path is routed by its ending. ``.geojson``, ``.gpkg`` and ``.shp``
-    files are read as map shapes. A ``.json`` file is read as GeoJSON, so it
-    must hold GeoJSON and not some other kind of JSON. ``.tif`` and ``.tiff``
-    files are read as rasters.
+    A file path must be a GeoTIFF ending in ``.tif`` or ``.tiff``. The package
+    does not open map-shape files or guess file types. To use map shapes, load
+    the file yourself, for example with ``geopandas.read_file``, and pass the
+    GeoDataFrame.
 
     Args:
-        footprint: A pandas table, a GeoDataFrame, a path to a vector file, a
-            path to a GeoTIFF, or an open Rasterio reader.
+        footprint: A pandas table, a GeoDataFrame, a path to a GeoTIFF, or an
+            open Rasterio reader.
         population: For a table footprint, a pandas table. For a vector or
             raster footprint, a path to a population-count GeoTIFF, a
             ``PopulationGrid`` (opened and checked once, for many calls), or a

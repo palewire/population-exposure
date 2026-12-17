@@ -87,6 +87,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Stop accepting the path of a map-shape file as a footprint, and stop guessing
+  how to open a file from its ending. Load the file yourself, for example with
+  `geopandas.read_file`, and pass the GeoDataFrame. A footprint path must now be
+  a GeoTIFF ending in `.tif` or `.tiff`, and any other ending stops with an
+  error that says how to fix it.
 - Add `longitude_range` to `sum_population_to_grid()`, with a new `LongitudeRange`
   choice: `STARTS_AT_MINUS_180` (the default, -180 to 179.75 for 0.25 degree cells,
   as in ECMWF open forecast data), `ENDS_AT_180` (-179.75 to 180) and

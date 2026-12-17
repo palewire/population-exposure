@@ -237,26 +237,23 @@ def test_polygon_over_only_nodata_can_opt_in_to_missing(tmp_path: Path) -> None:
     assert COMPLETE not in result.columns
 
 
-def test_partly_covered_nodata_polygon_path_reports_data_support(
+def test_partly_covered_nodata_polygon_reports_data_support(
     tmp_path: Path,
 ) -> None:
     population = write_population(
         tmp_path / "population.tif",
         values=np.array([[-9999.0, 2.0], [3.0, 4.0]]),
     )
-    vector_path = tmp_path / "footprint.geojson"
-    gpd.GeoDataFrame(geometry=[box(-1, 1, 1, 2)], crs="EPSG:3857").to_file(
-        vector_path, driver="GeoJSON"
-    )
+    footprint = gpd.GeoDataFrame(geometry=[box(-1, 1, 1, 2)], crs="EPSG:3857")
 
     with pytest.raises(
         pe.MissingPopulationDataError,
         match="no population values anywhere the raster covers",
     ):
-        pe.assign_population(vector_path, population, allow_partial_coverage=True)
+        pe.assign_population(footprint, population, allow_partial_coverage=True)
 
     result = pe.assign_population(
-        vector_path,
+        footprint,
         population,
         allow_partial_coverage=True,
         allow_missing_population_data=True,
@@ -475,20 +472,17 @@ def test_existing_coverage_columns_are_rejected(tmp_path: Path) -> None:
     assert pe.assign_population(footprint, population)["population"].item() == 10.0
 
 
-def test_dispatch_forwards_partial_coverage_for_vector_paths(
+def test_dispatch_forwards_partial_coverage_for_vector_footprints(
     tmp_path: Path,
 ) -> None:
     population = write_population(tmp_path / "population.tif")
-    vector_path = tmp_path / "footprint.geojson"
-    gpd.GeoDataFrame(geometry=[box(1, 0, 3, 2)], crs="EPSG:3857").to_file(
-        vector_path, driver="GeoJSON"
-    )
+    footprint = gpd.GeoDataFrame(geometry=[box(1, 0, 3, 2)], crs="EPSG:3857")
 
     with pytest.raises(pe.PartialCoverageError):
-        pe.assign_population(vector_path, population)
+        pe.assign_population(footprint, population)
 
     result = pe.assign_population(
-        vector_path,
+        footprint,
         population,
         allow_partial_coverage=True,
     )

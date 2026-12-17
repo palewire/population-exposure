@@ -15,7 +15,6 @@ dependencies = [
     "pandas>=2.2",
     "platformdirs>=4.3",
     "pydantic>=2.7",
-    "pyogrio>=0.13.0",
     "pyproj>=3.6",
     "rasterio>=1.4.4",
     "shapely>=2.1.0",
@@ -64,6 +63,7 @@ test = [
     "pytest-cov",
     "hypothesis",
     "pytest-timeout",
+    "pyogrio>=0.13.0",
 ]
 docs = [
     "sphinx",

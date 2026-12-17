@@ -64,11 +64,11 @@ REJECTIONS = (
     ]
     + [
         (kind, "footprint_band", "footprint_band applies only to raster footprints.")
-        for kind in ("frame", "vector path")
+        for kind in ("frame",)
     ]
     + [
         (kind, "cell_columns", "cell_columns applies only to table footprints.")
-        for kind in ("frame", "vector path", "raster path")
+        for kind in ("frame", "raster path")
     ]
     + [
         (
@@ -76,7 +76,7 @@ REJECTIONS = (
             "conservation_tolerance",
             "conservation_tolerance applies only to raster footprints.",
         )
-        for kind in ("table", "frame", "vector path")
+        for kind in ("table", "frame")
     ]
 )
 
@@ -107,7 +107,6 @@ def footprints(tmp_path: Path) -> dict[str, Any]:
     return {
         "table": pd.DataFrame({"cell": ["A"]}),
         "frame": gpd.GeoDataFrame({"a": []}, geometry=[], crs="EPSG:4326"),
-        "vector path": empty_file(tmp_path, "shapes.geojson"),
         "raster path": empty_file(tmp_path, "grid.tif"),
     }
 
@@ -194,10 +193,9 @@ def test_a_scope_is_described_in_plain_words() -> None:
     assert Scope.RASTER.describe() == "raster footprints"
 
 
-def test_each_file_kind_owns_its_own_endings() -> None:
-    assert _VectorKind.suffixes.isdisjoint(_RasterKind.suffixes)
-    assert ".tif" in _RasterKind.suffixes
-    assert ".gpkg" in _VectorKind.suffixes
+def test_only_raster_files_have_endings() -> None:
+    assert _RasterKind.suffixes == {".tif", ".tiff"}
+    assert not hasattr(_VectorKind, "suffixes")
 
 
 def test_options_given_at_their_default_are_never_rejected() -> None:
@@ -284,8 +282,6 @@ def test_each_input_type_gets_its_kind(tmp_path: Path) -> None:
 
     assert isinstance(_pick_kind(found["table"]), _TableKind)
     assert isinstance(_pick_kind(found["frame"]), _VectorKind)
-    assert isinstance(_pick_kind(found["vector path"]), _VectorKind)
-    assert isinstance(_pick_kind(str(found["vector path"])), _VectorKind)
     assert isinstance(_pick_kind(found["raster path"]), _RasterKind)
     with rasterio.open(raster) as reader:
         assert isinstance(_pick_kind(reader), _RasterKind)
@@ -356,23 +352,25 @@ def test_a_geodataframe_goes_to_the_vector_kind_not_the_table_kind() -> None:
 @pytest.mark.parametrize(
     ("name", "kind"),
     [
-        ("a.geojson", _VectorKind),
-        ("a.gpkg", _VectorKind),
-        ("a.json", _VectorKind),
-        ("a.shp", _VectorKind),
         ("a.tif", _RasterKind),
         ("a.tiff", _RasterKind),
         ("A.TIF", _RasterKind),
-        ("A.GeoJSON", _VectorKind),
     ],
 )
 def test_paths_are_routed_by_their_ending(tmp_path: Path, name: str, kind: Any) -> None:
     assert type(_pick_kind(empty_file(tmp_path, name))) is kind
 
 
-def test_an_unsupported_ending_is_a_value_error(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match=r"must end in one of these.*Got '\.csv'"):
-        _pick_kind(empty_file(tmp_path, "a.csv"))
+@pytest.mark.parametrize("name", ["a.csv", "a.geojson", "a.gpkg", "a.json", "a.shp"])
+def test_a_path_that_is_not_a_geotiff_is_refused_with_the_fix(
+    tmp_path: Path, name: str
+) -> None:
+    suffix = name.rsplit(".", 1)[1]
+    with pytest.raises(
+        ValueError,
+        match=rf"must be a GeoTIFF ending in \.tif or \.tiff\. Got '\.{suffix}'.*geopandas\.read_file",
+    ):
+        _pick_kind(empty_file(tmp_path, name))
 
 
 def test_a_missing_file_is_a_value_error(tmp_path: Path) -> None:

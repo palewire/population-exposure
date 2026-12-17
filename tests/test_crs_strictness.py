@@ -468,15 +468,12 @@ def test_conservation_failure_names_the_relative_difference(
     assert "Raise conservation_tolerance" in str(caught.value)
 
 
-def test_dispatch_forwards_the_flag_for_vector_and_raster_paths(
+def test_dispatch_forwards_the_flag_for_vector_frames_and_raster_paths(
     tmp_path: Path,
 ) -> None:
     population = write_population(tmp_path / "population.tif", crs="EPSG:4326")
-    vector_path = tmp_path / "footprint.geojson"
     bounds = transform_bounds("EPSG:4326", "EPSG:3857", 0.2, 0.2, 1.8, 1.8)
-    gpd.GeoDataFrame(geometry=[box(*bounds)], crs="EPSG:3857").to_file(
-        vector_path, driver="GeoJSON"
-    )
+    vector_frame = gpd.GeoDataFrame(geometry=[box(*bounds)], crs="EPSG:3857")
     raster_path = write_footprint_raster(
         tmp_path / "footprint.tif",
         bounds=transform_bounds("EPSG:4326", "EPSG:3857", 0, 0, 2, 2),
@@ -484,12 +481,12 @@ def test_dispatch_forwards_the_flag_for_vector_and_raster_paths(
         size=2,
     )
 
-    for footprint in (vector_path, raster_path):
+    for footprint in (vector_frame, raster_path):
         with pytest.raises(pe.CrsMismatchError):
             pe.assign_population(footprint, population)
 
     assert (
-        pe.assign_population(vector_path, population, allow_reprojection=True)[
+        pe.assign_population(vector_frame, population, allow_reprojection=True)[
             "population"
         ].item()
         > 0

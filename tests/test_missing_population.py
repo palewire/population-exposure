@@ -708,13 +708,11 @@ class TestOptionDispatch:
                 **{option: True},
             )
 
-    def test_a_vector_path_footprint_accepts_both_opt_ins(self, tmp_path: Path) -> None:
+    def test_a_vector_footprint_accepts_both_opt_ins(self, tmp_path: Path) -> None:
         population = write_population(tmp_path / "population.tif", TOP_ROW_MISSING)
-        vector_path = tmp_path / "footprint.geojson"
-        polygons(box(1, 1, 3, 2)).to_file(vector_path, driver="GeoJSON")
 
         result = pe.assign_population(
-            vector_path,
+            polygons(box(1, 1, 3, 2)),
             population,
             allow_partial_coverage=True,
             allow_missing_population_data=True,
