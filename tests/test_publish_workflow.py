@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-PUBLISH_ACTION_SHA = "dc37677b2e1c63e2034f94d8a5b11f265b73ba33"
+PUBLISH_ACTION_SHA = "7245906fb61fa33a13554f9d5fb856fe61758086"
 
 
 def test_publish_jobs_share_a_pinned_action_with_metadata_checks() -> None:
