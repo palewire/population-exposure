@@ -643,3 +643,104 @@ def test_a_cell_size_that_does_not_divide_a_full_turn_has_no_repeated_names(
     assert not frame.duplicated(["longitude", "latitude"]).any()
     assert frame.population.sum() == values.sum()
     assert longitude_range.fits(frame.longitude.to_numpy()).all()
+
+
+QUARTER_DEGREE_STARTS = {
+    LongitudeRange.STARTS_AT_MINUS_180: -180.0,
+    LongitudeRange.ENDS_AT_180: -179.75,
+    LongitudeRange.STARTS_AT_ZERO: 0.0,
+}
+
+
+@pytest.mark.parametrize("builder", ["arange", "linspace"])
+@pytest.mark.parametrize("longitude_range", list(LongitudeRange))
+def test_quarter_degree_cells_join_to_a_climate_table_in_each_range(
+    tmp_path: Path, longitude_range: LongitudeRange, builder: str
+) -> None:
+    """Quarter-degree columns across the date line join exactly, however they were built."""
+    values = np.random.default_rng(5).integers(0, 50, size=(8, 40))
+    path = tmp_path / "strip.tif"
+    # A strip 10 degrees wide that runs from 175 east across the date line.
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=8,
+        width=40,
+        count=1,
+        dtype="int32",
+        crs="EPSG:4326",
+        transform=from_origin(175, 41, 0.25, 0.25),
+        nodata=NODATA,
+    ) as dataset:
+        dataset.write(values.astype("int32"), 1)
+    people = sum_population_to_grid(
+        path, cell_size=0.25, longitude_range=longitude_range
+    )
+
+    # A whole-world axis of 1,440 columns, built the way each tool builds it.
+    first = QUARTER_DEGREE_STARTS[longitude_range]
+    if builder == "arange":
+        axis = np.arange(first, first + 360.0, 0.25)
+    else:
+        axis = np.linspace(first, first + 359.75, 1440)
+    # Keep the columns the strip covers: 175 east through the date line to 175 west.
+    # Every range puts the date line at 180 except the one that starts at -180.
+    east = np.arange(175.0, 185.25, 0.25)
+    wanted = LongitudeRange(longitude_range).renumber(east)
+    numbered = axis[np.isin(np.rint(axis * 4), np.rint(wanted * 4))]
+    assert len(numbered) == len(east)
+    latitudes = np.arange(41.0, 38.75, -0.25)
+    squares = pd.DataFrame(
+        {
+            "latitude": np.repeat(latitudes, len(numbered)),
+            "longitude": np.tile(numbered, len(latitudes)),
+        }
+    )
+
+    joined = assign_population(squares, people, cell_columns=["longitude", "latitude"])
+
+    assert len(joined) == len(squares)
+    assert joined.population.sum() == values.sum()
+
+
+@pytest.mark.parametrize("longitude_range", list(LongitudeRange))
+def test_a_table_saved_as_32_bit_numbers_is_refused_and_the_docs_fix_works(
+    tmp_path: Path, longitude_range: LongitudeRange
+) -> None:
+    """At 0.1 degrees, 32-bit longitudes stop loudly, and the documented rounding fixes it."""
+    path = tmp_path / "small.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=2,
+        width=2,
+        count=1,
+        dtype="int32",
+        crs="EPSG:4326",
+        transform=from_origin(-75, 41, 1, 1),
+        nodata=NODATA,
+    ) as dataset:
+        dataset.write(np.array([[10, 20], [30, 40]], dtype="int32"), 1)
+    people = sum_population_to_grid(
+        path, cell_size=0.1, longitude_range=longitude_range
+    )
+    first = 2850 if longitude_range is LongitudeRange.STARTS_AT_ZERO else -750
+    squares = pd.DataFrame(
+        [
+            (lat * 0.1, lon * 0.1)
+            for lat in range(390, 411)
+            for lon in range(first, first + 21)
+        ],
+        columns=["latitude", "longitude"],
+    )
+    squares["longitude"] = squares.longitude.astype("float32").astype("float64")
+
+    with pytest.raises(ValueError, match="no population row"):
+        assign_population(squares, people, cell_columns=["longitude", "latitude"])
+
+    squares["longitude"] = np.rint(squares.longitude / 0.1) * 0.1
+    joined = assign_population(squares, people, cell_columns=["longitude", "latitude"])
+
+    assert joined.population.sum() == pytest.approx(10 + 20 + 30 + 40)
