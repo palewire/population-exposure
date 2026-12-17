@@ -23,6 +23,7 @@ include docs/Makefile
 recursive-include docs *.md
 recursive-include docs *.py
 recursive-include examples *.py
+recursive-include notebooks *.py *.toml *.ipynb *.html *.png
 recursive-include scripts *.py *.json
 recursive-include tests *.py
 recursive-include tests/data/gpwv4_r11_iceland_tabular *.csv *.json *.md *.tif
