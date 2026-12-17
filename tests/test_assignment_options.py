@@ -35,7 +35,6 @@ TABLE_POPULATION = pd.DataFrame({"cell": ["A"], "population": [1.0]})
 TURNED_ON = {
     "antimeridian": "split",
     "allow_overlaps": True,
-    "keep_polygon_parts": True,
     "allow_partial_coverage": True,
     "allow_missing_population_data": True,
     "allow_reprojection": True,
@@ -43,7 +42,7 @@ TURNED_ON = {
     "cell_columns": "cell",
     "conservation_tolerance": 0.0,
 }
-VECTOR_ONLY = ("antimeridian", "allow_overlaps", "keep_polygon_parts")
+VECTOR_ONLY = ("antimeridian", "allow_overlaps")
 SPATIAL_ONLY = ("allow_partial_coverage", "allow_missing_population_data")
 VECTOR_AND_RASTER = (*SPATIAL_ONLY, "allow_reprojection")
 # The rejections that have always existed, written out by hand: the kind of
@@ -138,7 +137,6 @@ ACCEPTED_BY = {
     "population_column": {"table", "vector", "raster"},
     "antimeridian": {"vector"},
     "allow_overlaps": {"vector"},
-    "keep_polygon_parts": {"vector"},
     "allow_partial_coverage": {"vector", "raster"},
     "allow_missing_population_data": {"vector", "raster"},
     "allow_reprojection": {"vector", "raster"},
@@ -235,7 +233,6 @@ def test_the_options_object_cannot_be_changed() -> None:
     "name",
     [
         "allow_overlaps",
-        "keep_polygon_parts",
         "allow_reprojection",
         "allow_partial_coverage",
         "allow_missing_population_data",
@@ -279,7 +276,6 @@ def test_good_values_are_kept() -> None:
     assert options.footprint_band == 2
     assert options.conservation_tolerance == 0
     assert options.turned_on("allow_overlaps")
-    assert not options.turned_on("keep_polygon_parts")
 
 
 def test_each_input_type_gets_its_kind(tmp_path: Path) -> None:

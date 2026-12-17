@@ -251,7 +251,7 @@ cells it covers) and from the exact table match shown below.
 
 `assign_population(footprint, population, *, cell_columns=("longitude",
 "latitude"), population_column="population", antimeridian="error",
-allow_overlaps=False, keep_polygon_parts=False, allow_reprojection=False,
+allow_overlaps=False, allow_reprojection=False,
 allow_partial_coverage=False, allow_missing_population_data=False,
 footprint_band=None, conservation_tolerance=None)` picks the right method based on the kinds of
 inputs you give it.
@@ -264,21 +264,38 @@ inputs you give it.
 | `population_column` | The name of the new column that holds the population. It defaults to `population`. It cannot be the name of a column the footprint already has. |
 | `antimeridian` | What to do with a shape in longitude and latitude that crosses the antimeridian (the line at 180 degrees longitude, where the map wraps around) without being split in two. The safe default, `"error"`, stops with an error. `"split"` takes the short way across the line for the calculation only, and leaves the shapes in your result unchanged. Only used with map-shape footprints. |
 | `allow_overlaps` | Allows polygons that overlap each other. The default is `False`, because adding up separate totals for overlapping shapes would count the shared area more than once. Only used with map-shape footprints. |
-| `keep_polygon_parts` | Accepts a map shape that is a GeometryCollection (a bundle of mixed shape types, such as polygons plus stray lines or points, which some county boundary files contain) by keeping only its polygon parts. Lines and points are dropped for the calculation, never widened into areas. The default is `False`, so a collection stops with an error that points to this option. A collection with no polygon parts at all always stops with an error. Your result keeps the original shapes, and the rows that lost parts are listed under `rows_with_dropped_parts` in `result.attrs["population_assignment"]` (only when the option is on). Only used with map-shape footprints. |
 | `allow_reprojection` | Lets the package convert between coordinate systems for you. (A coordinate system, or CRS, is the way a map turns locations on the round Earth into flat numbers.) For map-shape footprints, the shapes are moved into the population raster's CRS. For raster footprints, the population raster is reshaped to fit the footprint's CRS and grid. The default is `False`, so a mismatch stops with an error. |
 | `allow_partial_coverage` | Allows a footprint that reaches past the outer edge of the population raster, and reports how much of it the raster covered. This includes a footprint entirely outside the raster, which gets zero coverage and no population (`NaN` for a map shape). The default is `False`, so a footprint only partly covered stops with an error. Used with map-shape and raster footprints. |
 | `allow_missing_population_data` | Allows a footprint where the population raster has no values anywhere. The default is `False`, so a footprint that sits only on no-data stops with an error. Map-shape features get `NaN` (not a number, meaning unknown), never `0`. This works row by row: if only some features have no values, only those rows are `NaN` and the rest are worked out as usual. A footprint with only some missing data needs no permission. It is always allowed and always reported. Used with map-shape and raster footprints. |
 | `footprint_band` | The number of the footprint band to use, counting from 1. Only used with footprint rasters that have more than one band (layer). A raster with one band uses band 1 automatically. |
 | `conservation_tolerance` | How far the totals may differ when a population raster is lined up with a footprint raster. This checks only the math of moving counts onto a new grid. Only for raster footprints; any other kind of footprint stops with an error if you set it. It defaults to `1e-6` when both rasters use the same CRS, or `1e-3` when `allow_reprojection=True`. |
 
-Some boundary files hold GeometryCollections, which mix polygons with lines or
-points. Pass `keep_polygon_parts=True` to count only the polygon parts. Check
-the report afterwards to see which rows lost something.
+### Shapes that arrive as a GeometryCollection
+
+Some boundary files hold shapes that are GeometryCollections, which are bundles
+of other shapes. The National Weather Service zone files are an example: about
+2% of their zones (381 of 21,209 in the files Reuters Data Wire publishes) are
+bundles of polygons. The package refuses every GeometryCollection, whether it
+holds only polygons or also lines and points, and the error tells you to merge
+it first. Cleaning the file is your job, and doing it before the call keeps it
+in plain sight.
+
+The parts of a bundle often overlap a little. Listing them together as one
+MultiPolygon would make an invalid shape, which the package also refuses, so
+merge them. `explode` splits each bundle into polygons and `dissolve` joins
+them back, one row per zone:
 
 ```python
-result = pe.assign_population(counties, population, keep_polygon_parts=True)
-result.attrs["population_assignment"]["rows_with_dropped_parts"]
+parts = zones.explode(index_parts=False).explode(index_parts=False)
+assert (parts.geom_type == "Polygon").all(), "a zone holds a line or a point"
+zones = parts.dissolve(by="zone_id")
 ```
+
+The `assert` stops the work if a bundle holds a line or a point. Drop those
+parts yourself, with `parts = parts[parts.geom_type == "Polygon"]`, only if you
+have decided they do not matter. Neighboring zones, and a forecast zone and a
+county, overlap each other, so also pass `allow_overlaps=True` and do not add
+their totals together.
 
 The package returns population as a plain number with any fraction a cell
 share leaves behind. It does not round to whole people, because rounding hides

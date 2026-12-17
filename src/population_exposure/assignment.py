@@ -35,7 +35,6 @@ def assign_population(
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
-    keep_polygon_parts: bool = False,
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
@@ -59,7 +58,6 @@ def assign_population(
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
-    keep_polygon_parts: bool = False,
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
@@ -83,7 +81,6 @@ def assign_population(
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
-    keep_polygon_parts: bool = False,
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
@@ -108,7 +105,6 @@ def assign_population(
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
-    keep_polygon_parts: bool = False,
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
@@ -133,7 +129,6 @@ def assign_population(
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
-    keep_polygon_parts: bool = False,
     allow_reprojection: bool = False,
     allow_partial_coverage: bool = False,
     allow_missing_population_data: bool = False,
@@ -225,16 +220,6 @@ def assign_population(
             changed.
         allow_overlaps: True to allow vector polygons that overlap each other.
             It applies only to vector footprints.
-        keep_polygon_parts: True to accept a vector shape that is a
-            GeometryCollection (a mix of shape types) by keeping only its
-            polygon parts for the calculation. Lines and points in the
-            collection are dropped, never widened into polygons. A collection
-            with no polygon parts still raises an error. The geometry you get
-            back is not changed, and the rows that lost parts are listed under
-            ``"rows_with_dropped_parts"`` in the ``population_assignment``
-            entry of ``attrs``. The list appears only when the option is on.
-            The default, False, rejects collections. It applies only to
-            vector footprints.
         allow_reprojection: True to convert vector shapes into the CRS of the
             population raster. For raster footprints, True converts the
             population raster into the CRS and grid of the footprint. It applies
@@ -297,7 +282,6 @@ def assign_population(
         population_column=population_column,
         antimeridian=antimeridian,
         allow_overlaps=allow_overlaps,
-        keep_polygon_parts=keep_polygon_parts,
         allow_reprojection=allow_reprojection,
         allow_partial_coverage=allow_partial_coverage,
         allow_missing_population_data=allow_missing_population_data,

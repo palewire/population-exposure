@@ -23,7 +23,6 @@ from population_exposure._crs import (
     transform_geometries,
 )
 from population_exposure._geodesic import SurfaceCoverage
-from population_exposure._polygons import PolygonParts
 from population_exposure._raster_checks import RasterChecks
 from population_exposure._vector_checks import (
     _ROW_ID,
@@ -65,7 +64,6 @@ def assign_vector_population(
     population_column: str,
     antimeridian: AntimeridianMode,
     allow_overlaps: bool,
-    keep_polygon_parts: bool,
     allow_reprojection: bool,
     allow_partial_coverage: bool,
     allow_missing_population_data: bool,
@@ -105,10 +103,6 @@ def assign_vector_population(
             without being split, or ``"split"`` to fix them for the
             calculation.
         allow_overlaps: True to allow polygons that overlap each other.
-        keep_polygon_parts: True to keep only the polygon parts of a
-            GeometryCollection and drop its lines and points. The returned
-            geometry is not changed. The index labels of rows that lost parts
-            are listed in ``attrs``.
         allow_reprojection: True to automatically convert the footprint shapes to
             the population coordinate system.
         allow_partial_coverage: True to allow features that reach outside the
@@ -137,30 +131,14 @@ def assign_vector_population(
         ...     population_column="population",
         ...     antimeridian="error",
         ...     allow_overlaps=False,
-        ...     keep_polygon_parts=False,
         ...     allow_reprojection=False,
         ...     allow_partial_coverage=False,
         ...     allow_missing_population_data=False,
         ... )
     """
     source = _load_vector(footprint)
-    checked = source
-    dropped_rows: list[object] = []
-    merge_rows: list[int] = []
-    if keep_polygon_parts:
-        # When splitting at the antimeridian, each part is split on its own
-        # first, and the parts are merged afterwards. Merging first could let
-        # a wide wrapped polygon swallow a polygon that sits inside it.
-        merge_early = antimeridian != "split"
-        checked, dropped_rows = PolygonParts.only_polygons(source, merge=merge_early)
-        if not merge_early:
-            merge_rows = [
-                position
-                for position, geometry in enumerate(source.geometry.to_numpy())
-                if isinstance(geometry, shapely.GeometryCollection)
-            ]
     _validate_vector(
-        checked,
+        source,
         population_column=population_column,
         antimeridian=antimeridian,
         allow_partial_coverage=allow_partial_coverage,
@@ -184,11 +162,10 @@ def assign_vector_population(
             allow_reprojection=allow_reprojection,
         )
         geometries = _geometries_on_population_grid(
-            checked,
+            source,
             population_reader,
             reprojecting=reprojecting,
             antimeridian=antimeridian,
-            merge_rows=merge_rows,
         )
         if (antimeridian == "split" or reprojecting) and not shapely.is_valid(
             np.asarray(geometries, dtype=object)
@@ -264,7 +241,6 @@ def assign_vector_population(
             "reprojected": reprojecting,
             "partial_coverage_allowed": allow_partial_coverage,
             "missing_population_data_allowed": allow_missing_population_data,
-            **({"rows_with_dropped_parts": dropped_rows} if keep_polygon_parts else {}),
         },
         "population_source": population_metadata,
     }
@@ -372,8 +348,8 @@ def _validate_vector(
             "The footprint vector must contain only Polygon or MultiPolygon geometry. "
             f"Found {found}."
             + (
-                " To keep only the polygon parts of a GeometryCollection, "
-                "pass keep_polygon_parts=True."
+                " Split each GeometryCollection into polygons and merge them "
+                "first, for example with GeoDataFrame.explode and dissolve."
                 if "GeometryCollection" in found
                 else ""
             )
@@ -386,7 +362,6 @@ def _geometries_on_population_grid(
     *,
     reprojecting: bool,
     antimeridian: AntimeridianMode,
-    merge_rows: list[int] | None = None,
 ) -> list[BaseGeometry]:
     """Return the footprint shapes in the coordinate system of the population raster.
 
@@ -397,8 +372,6 @@ def _geometries_on_population_grid(
             allowed automatic conversion.
         antimeridian: How to handle polygon boundaries that cross the
             antimeridian.
-        merge_rows: Row positions whose polygon parts should be merged into one
-            shape after any splitting at the antimeridian. None for no rows.
 
     Returns:
         list[shapely.geometry.base.BaseGeometry]: One shape for each footprint
@@ -425,39 +398,11 @@ def _geometries_on_population_grid(
             if footprint_crs == population_crs and population_crs.is_geographic
             else None
         )
-        merging = set(merge_rows or [])
-        if not merging:
-            geometries = split_wrapped_geometries(
-                geometries,
-                footprint_crs=footprint_crs,
-                target_longitude_bounds=target_bounds,
-            )
-        else:
-            # Parts of a collection are split one at a time, so overlapping or
-            # neighbouring parts are never mistaken for one invalid shape.
-            flat: list[BaseGeometry] = []
-            owners: list[int] = []
-            for position, geometry in enumerate(geometries):
-                parts = (
-                    list(geometry.geoms)
-                    if position in merging
-                    and isinstance(geometry, shapely.MultiPolygon)
-                    else [geometry]
-                )
-                flat.extend(parts)
-                owners.extend([position] * len(parts))
-            split = split_wrapped_geometries(
-                flat,
-                footprint_crs=footprint_crs,
-                target_longitude_bounds=target_bounds,
-            )
-            grouped: list[list[BaseGeometry]] = [[] for _ in range(len(footprint))]
-            for owner, piece in zip(owners, split, strict=True):
-                grouped[owner].append(piece)
-            geometries = [
-                PolygonParts.merge_split(pieces) if position in merging else pieces[0]
-                for position, pieces in enumerate(grouped)
-            ]
+        geometries = split_wrapped_geometries(
+            geometries,
+            footprint_crs=footprint_crs,
+            target_longitude_bounds=target_bounds,
+        )
     if not reprojecting:
         return cast("list[BaseGeometry]", geometries)
     return transform_geometries(

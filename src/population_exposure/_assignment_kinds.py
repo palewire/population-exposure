@@ -254,7 +254,6 @@ class AssignmentOptions:
         population_column: Name of the population column to add.
         antimeridian: ``"error"`` or ``"split"``. Vector footprints only.
         allow_overlaps: True to allow overlapping vector polygons.
-        keep_polygon_parts: True to keep only the polygon parts of collections.
         allow_reprojection: True to allow converting to a different CRS.
         allow_partial_coverage: True to allow footprints that are only partly
             covered.
@@ -287,7 +286,6 @@ class AssignmentOptions:
         "error", Scope.VECTOR, _check_antimeridian
     )
     allow_overlaps: bool = _option(False, Scope.VECTOR, _check_flag)
-    keep_polygon_parts: bool = _option(False, Scope.VECTOR, _check_flag)
     allow_reprojection: bool = _option(
         False, Scope.VECTOR | Scope.RASTER, _check_flag, rejected_late=True
     )
@@ -558,7 +556,6 @@ class _VectorKind(_Kind):
             population_column=options.population_column,
             antimeridian=options.antimeridian,
             allow_overlaps=options.allow_overlaps,
-            keep_polygon_parts=options.keep_polygon_parts,
             allow_reprojection=options.allow_reprojection,
             allow_partial_coverage=options.allow_partial_coverage,
             allow_missing_population_data=options.allow_missing_population_data,
