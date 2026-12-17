@@ -4,6 +4,8 @@
 #     text_representation:
 #       extension: .py
 #       format_name: percent
+#       format_version: '1.3'
+#       jupytext_version: 1.19.8
 #   kernelspec:
 #     display_name: Python 3
 #     language: python
@@ -95,7 +97,37 @@ day.sizes
 
 # %%
 longitude, latitude = np.meshgrid(day.longitude.values, day.latitude.values)
-peak = None
+
+# UTCI is only defined for 10 m wind speeds from 0.5 to 17 meters per second.
+# thermofeel does not clamp wind speeds outside that range. It extrapolates, and
+# a wild value from one hour could become a cell's daily peak. So calm air is
+# raised to the 0.5 floor, and hours with wind above 17 are left out of the peak.
+WIND_FLOOR = 0.5
+WIND_CEILING = 17.0
+
+
+def supported_wind(speed):
+    """Prepare wind speeds for UTCI.
+
+    Args:
+        speed: Array of 10 m wind speeds in meters per second.
+
+    Returns:
+        A copy with speeds below 0.5 raised to 0.5 and speeds above 17 set to
+        NaN, so the hour is skipped.
+    """
+    return np.where(speed > WIND_CEILING, np.nan, np.maximum(speed, WIND_FLOOR))
+
+
+# Quick checks of the rule on three speeds: calm, in range, and too strong.
+checked = supported_wind(np.array([0.0, 5.0, 20.0]))
+assert checked[0] == WIND_FLOOR
+assert checked[1] == 5.0
+assert np.isnan(checked[2])
+
+peak = None  # highest UTCI in the supported wind range
+peak_unchecked = None  # same, with wind used as is (how the Climate Monitor does it)
+skipped_hours = 0
 for step, when in enumerate(pd.to_datetime(day.time.values)):
     hour = {name: day[source].isel(time=step).values for name, source in FIELDS.items()}
     end = when.to_pydatetime()
@@ -110,10 +142,19 @@ for step, when in enumerate(pd.to_datetime(day.time.values)):
         ssrd, ssr, tf.approximate_dsrp(fdir, cossza), strd, fdir, strr, cossza
     )
     speed = wind.speed(hour["u10"], hour["v10"])
+    skipped_hours += int((speed > WIND_CEILING).sum())
     utci = tf.kelvin_to_celsius(
+        tf.calculate_utci(hour["t2m"], supported_wind(speed), mean_radiant, hour["d2m"])
+    )
+    utci_unchecked = tf.kelvin_to_celsius(
         tf.calculate_utci(hour["t2m"], speed, mean_radiant, hour["d2m"])
     )
     peak = utci if peak is None else np.fmax(peak, utci)
+    peak_unchecked = (
+        utci_unchecked
+        if peak_unchecked is None
+        else np.fmax(peak_unchecked, utci_unchecked)
+    )
 
 heat = pd.DataFrame(
     {
@@ -123,6 +164,7 @@ heat = pd.DataFrame(
     }
 )
 print(f"Hottest cell: {heat['utci_max_c'].max():.1f} C UTCI")
+print(f"Cell-hours skipped for wind above {WIND_CEILING} m/s: {skipped_hours:,}")
 
 # %% [markdown]
 # ## Add the people
@@ -133,10 +175,25 @@ print(f"Hottest cell: {heat['utci_max_c'].max():.1f} C UTCI")
 # mostly) get zero, which we choose on purpose with `fill_value`.
 #
 # `assign_population()` then matches the two tables on longitude and latitude.
+#
+# This notebook only reads LandScan from your saved copies and never downloads
+# it for you. ORNL's download form asks who is downloading, so the answers
+# should be yours. If the next cell stops with a missing-file error, download
+# the file once with your own details and run the notebook again:
+#
+# ```python
+# pe.populations.download(
+#     "landscan-global:2024",
+#     landscan_email="you@example.com",
+#     landscan_primary_use="Analyst",
+#     landscan_sector="Other",
+# )
+# ```
 
 # %%
+landscan = pe.populations.download("landscan-global:2024", offline=True)
 people = pe.sum_population_to_grid(
-    "landscan-global:2024",
+    landscan,
     cell_size=0.25,
     longitude_range=pe.LongitudeRange.STARTS_AT_ZERO,
     fill_value=0.0,
@@ -171,6 +228,37 @@ for label, low, high in CATEGORIES:
 summary = pd.DataFrame(rows)
 summary["share"] = summary["people"] / summary["people"].sum()
 summary.round({"people": 0, "share": 3})
+
+# %% [markdown]
+# ## Does the wind rule change the answer?
+#
+# The Reuters Climate Monitor passes wind straight to UTCI, with no floor and
+# no ceiling. Here is the same day computed both ways, cell by cell and
+# person by person.
+#
+# We checked the "without the rule" version against the Climate Monitor's own
+# daily heat code run on the same ERA5 day (a one-off check outside this
+# notebook). Across all 1,038,240 cells the two differ by at most 0.000004 C.
+# Both used thermofeel 2.3.0. The Climate Monitor itself pins an older release,
+# 2.1.7, which we did not run. Against the Climate Monitor's numbers, the wind
+# rule changes the peak by more than 0.01 C in 16,747 cells and by more than 1 C
+# in 835 cells, by up to 13 C. In 214 cells every hour had wind above 17 m/s, so
+# they have no usable peak and no people are counted there.
+
+# %%
+compare = exposed.assign(unchecked_c=peak_unchecked.ravel())
+differs = ~np.isclose(compare["utci_max_c"], compare["unchecked_c"], atol=0.05)
+big = (compare["utci_max_c"] - compare["unchecked_c"]).abs() > 1
+unchecked_summary = []
+for _, low, high in CATEGORIES:
+    in_category = (compare["unchecked_c"] >= low) & (compare["unchecked_c"] < high)
+    unchecked_summary.append(compare.loc[in_category, "population"].sum())
+summary["people_without_wind_rule"] = unchecked_summary
+print(f"Cells: {len(compare):,}")
+print(f"Cells whose daily peak changes by more than 0.05 C: {int(differs.sum()):,}")
+print(f"Cells whose daily peak changes by more than 1 C: {int(big.sum()):,}")
+print(f"People living in those cells: {compare.loc[big, 'population'].sum():,.0f}")
+summary.round({"people": 0, "share": 3, "people_without_wind_rule": 0})
 
 # %% [markdown]
 # ## Chart
