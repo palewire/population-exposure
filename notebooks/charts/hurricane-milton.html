@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    #vis.vega-embed {
+      width: 100%;
+      display: flex;
+    }
+
+    #vis.vega-embed details,
+    #vis.vega-embed details summary {
+      position: relative;
+    }
+  </style>
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/vega@6"></script>
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/vega-lite@6.4.1"></script>
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/vega-embed@7"></script>
+</head>
+<body>
+  <div id="vis"></div>
+  <script>
+    (function(vegaEmbed) {
+      var spec = {"config": {"background": "#ffffff", "font": "Arial, Helvetica, sans-serif", "view": {"stroke": "transparent"}, "title": {"anchor": "start", "color": "#222222", "fontSize": 20, "fontWeight": "bold", "subtitleColor": "#757575", "subtitleFontSize": 14, "offset": 12}, "axis": {"domain": false, "gridColor": "#d9d9d9", "labelColor": "#757575", "labelFontSize": 12, "tickColor": "#d9d9d9", "titleColor": "#757575", "titleFontSize": 12, "titleFontWeight": "normal"}, "legend": {"labelColor": "#757575", "labelFontSize": 12, "titleColor": "#757575", "titleFontSize": 12, "titleFontWeight": "normal"}, "range": {"category": ["#fa6400", "#222222", "#757575", "#d9d9d9"], "ramp": ["#fff1e6", "#fed1a8", "#fda265", "#fa6400", "#b84a00", "#5c2500"]}, "mark": {"color": "#fa6400"}}, "layer": [{"data": {"name": "data-1a5069b95fac36e86e3314d1d1f560d0"}, "mark": {"type": "rule", "color": "#222222", "strokeDash": [6, 4], "strokeWidth": 2}, "encoding": {"x": {"field": "people", "scale": {"domain": [3000000, 3800000]}, "type": "quantitative"}}}, {"data": {"name": "data-cf6cea144b1a5a5bbbe9d9356d2f8d57"}, "mark": {"type": "text", "align": "right", "color": "#222222", "dx": -6, "dy": -120, "fontSize": 12}, "encoding": {"text": {"field": "text", "type": "nominal"}, "x": {"field": "people", "scale": {"domain": [3000000, 3800000]}, "type": "quantitative"}}}, {"data": {"name": "data-67062d7f4927c673f109e8e6b5dd7926"}, "mark": {"type": "circle", "opacity": 1, "size": 220}, "encoding": {"tooltip": [{"field": "label", "title": "Source", "type": "nominal"}, {"field": "people", "format": ",.0f", "title": "People", "type": "quantitative"}, {"field": "difference", "format": "+.1%", "title": "Versus Census", "type": "quantitative"}], "x": {"axis": {"format": "~s", "tickCount": 5}, "field": "people", "scale": {"domain": [3000000, 3800000]}, "title": "People in hurricane-force winds", "type": "quantitative"}, "y": {"field": "label", "sort": ["LandScan 2020 (ambient)", "GHSL 2020", "GPWv4 2020", "LandScan 2024 (ambient)"], "title": null, "type": "nominal"}}}], "height": 220, "title": {"text": "People in Hurricane Milton's hurricane-force winds", "subtitle": "Four population sources against the U.S. Census Bureau count"}, "width": 520, "$schema": "https://vega.github.io/schema/vega-lite/v6.4.1.json", "datasets": {"data-1a5069b95fac36e86e3314d1d1f560d0": [{"people": 3616066, "text": "Census: 3,616,066"}], "data-cf6cea144b1a5a5bbbe9d9356d2f8d57": [{"people": 3616066, "text": "Census Bureau: 3.62M"}], "data-67062d7f4927c673f109e8e6b5dd7926": [{"knots": 64, "source": "ghsl-r2023a-mollweide-1km:2020", "people": 3261661.891309319, "census": 3616066, "difference": -0.09800819694404939, "label": "GHSL 2020", "people_label": "3,261,662"}, {"knots": 64, "source": "gpwv4-r11-count:2020", "people": 3342956.5877743256, "census": 3616066, "difference": -0.0755266668876271, "label": "GPWv4 2020", "people_label": "3,342,957"}, {"knots": 64, "source": "landscan-global:2020", "people": 3210142.0322336797, "census": 3616066, "difference": -0.1122556855340362, "label": "LandScan 2020 (ambient)", "people_label": "3,210,142"}, {"knots": 64, "source": "landscan-global:2024", "people": 3591916.5302757244, "census": 3616066, "difference": -0.006678381900185326, "label": "LandScan 2024 (ambient)", "people_label": "3,591,917"}]}};
+      var embedOpt = {"mode": "vega-lite"};
+
+      function showError(el, error){
+          el.innerHTML = ('<div style="color:red;">'
+                          + '<p>JavaScript Error: ' + error.message + '</p>'
+                          + "<p>This usually means there's a typo in your chart specification. "
+                          + "See the javascript console for the full traceback.</p>"
+                          + '</div>');
+          throw error;
+      }
+      const el = document.getElementById('vis');
+      vegaEmbed("#vis", spec, embedOpt)
+        .catch(error => showError(el, error));
+    })(vegaEmbed);
+
+  </script>
+</body>
+</html>
