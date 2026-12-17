@@ -893,6 +893,27 @@ climate["longitude"].agg(["min", "max"])
 With 1 degree cells the numbers are whole degrees instead: -180 to 179, then
 -179 to 180, then 0 to 359.
 
+### A note on decimal cell sizes
+
+The join matches longitudes and latitudes exactly, so both tables need the very
+same numbers. For a cell size of 0.25, they always are: 0.25 can be stored
+exactly, and a longitude such as 285.75 is the same however it was written. For
+a size like 0.1, a computer cannot store the numbers exactly, and the same place
+can be written several ways. Take 285.9 degrees, the cell at 2,859 cells east of
+0:
+
+| How it was written | The number you get |
+| --- | --- |
+| 2859 cells times 0.1, or `np.arange(0, 360, 0.1)` | 285.90000000000003 |
+| `np.linspace(0, 359.9, 3600)`, or typed in as 285.9 | 285.9 |
+| Saved in a file as 32-bit numbers | 285.8999938964844 |
+
+`sum_population_to_grid()` names every column as a whole number of cells times
+the cell size, the first row of this table, which is what `np.arange` gives. If
+your table was built another way, the join stops with an error that says how many
+rows found no match. Rebuild the longitudes in your table the same way, for
+example with `np.rint(longitude / 0.1) * 0.1`, before you join.
+
 ```python
 import population_exposure as pe
 

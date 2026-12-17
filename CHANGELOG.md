@@ -90,7 +90,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `STARTS_AT_ZERO` (0 to 359.75, as in ERA5 from the Copernicus Climate Data
   Store). The grid has the same cells and people whichever you pick; only the
   longitude numbers change, so the table joins to climate data with an exact
-  match. Rows now run from north to south and, within a row, from the smallest
+  match (for cell sizes that are not exact in binary, such as 0.1, both tables
+  must write each longitude the same way; the docs explain how). Rows now run from north to south and, within a row, from the smallest
   longitude to the largest.
 - Remove the `centers_on_multiples` and `wrap_seam` options from
   `sum_population_to_grid()`. Cells are always centered on multiples of the cell

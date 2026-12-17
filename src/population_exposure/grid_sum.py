@@ -173,10 +173,12 @@ class LongitudeRange(StrEnum):
         """Renumber the longitudes of a grid, and put its rows in order.
 
         Every column is named as a whole number of cells times ``cell_size``,
-        such as ``2859 * 0.1``. That is how a grid of climate data is usually
-        built, and it matters for sizes like 0.1 that a computer cannot store
-        exactly: moving -74.1 by 360 degrees gives 285.9, but ``2859 * 0.1`` is
-        285.90000000000003, and an exact join needs the same number.
+        such as ``2859 * 0.1``. This is one common way to build a grid, for
+        example with ``np.arange``. It matters for sizes like 0.1 that a
+        computer cannot store exactly: moving -74.1 by 360 degrees gives 285.9,
+        but ``2859 * 0.1`` is 285.90000000000003, and an exact join needs the
+        same number. A table built another way, such as with ``np.linspace``,
+        can hold a slightly different number for the same place.
 
         Args:
             frame: A grid with ``longitude`` and ``latitude`` columns.
