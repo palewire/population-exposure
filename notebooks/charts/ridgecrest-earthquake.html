@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    #vis.vega-embed {
+      width: 100%;
+      display: flex;
+    }
+
+    #vis.vega-embed details,
+    #vis.vega-embed details summary {
+      position: relative;
+    }
+  </style>
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/vega@6"></script>
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/vega-lite@6.4.1"></script>
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/vega-embed@7"></script>
+</head>
+<body>
+  <div id="vis"></div>
+  <script>
+    (function(vegaEmbed) {
+      var spec = {"config": {"background": "#ffffff", "font": "Arial, Helvetica, sans-serif", "view": {"stroke": "transparent"}, "title": {"anchor": "start", "color": "#222222", "fontSize": 20, "fontWeight": "bold", "subtitleColor": "#757575", "subtitleFontSize": 14, "offset": 12}, "axis": {"domain": false, "gridColor": "#d9d9d9", "labelColor": "#757575", "labelFontSize": 12, "tickColor": "#d9d9d9", "titleColor": "#757575", "titleFontSize": 12, "titleFontWeight": "normal"}, "legend": {"labelColor": "#757575", "labelFontSize": 12, "titleColor": "#757575", "titleFontSize": 12, "titleFontWeight": "normal"}, "range": {"category": ["#fa6400", "#222222", "#757575", "#d9d9d9"], "ramp": ["#fff1e6", "#fed1a8", "#fda265", "#fa6400", "#b84a00", "#5c2500"]}, "mark": {"color": "#fa6400"}}, "layer": [{"data": {"name": "data-3f0922983f3f1de276f656a719b2f673"}, "mark": {"type": "rule", "color": "#d9d9d9", "strokeWidth": 3}, "encoding": {"x": {"field": "population_exposure", "scale": {"type": "log"}, "title": "People", "type": "quantitative"}, "x2": {"field": "pager"}, "y": {"field": "level", "sort": ["II", "III", "IV", "V", "VI", "VII", "VIII"], "title": "Shaking (MMI)", "type": "nominal"}}}, {"data": {"name": "data-6690df495e7b8fb053654faf1d5bca15"}, "mark": {"type": "circle", "opacity": 1, "size": 170}, "encoding": {"color": {"field": "source", "legend": {"orient": "top", "title": null}, "scale": {"domain": ["population-exposure", "USGS PAGER"], "range": ["#fa6400", "#222222"]}, "type": "nominal"}, "tooltip": [{"field": "source", "title": "Source", "type": "nominal"}, {"field": "level", "title": "Shaking (MMI)", "type": "nominal"}, {"field": "people", "format": ",.0f", "title": "People", "type": "quantitative"}], "x": {"axis": {"format": "~s", "tickCount": 6}, "field": "people", "scale": {"type": "log"}, "type": "quantitative"}, "y": {"field": "level", "sort": ["II", "III", "IV", "V", "VI", "VII", "VIII"], "type": "nominal"}}}], "height": 320, "title": {"text": "People at each level of shaking, Ridgecrest earthquake", "subtitle": "Our count against the USGS PAGER estimate, LandScan 2017 ambient population"}, "width": 520, "$schema": "https://vega.github.io/schema/vega-lite/v6.4.1.json", "datasets": {"data-3f0922983f3f1de276f656a719b2f673": [{"level": "II", "population_exposure": 9563802.00000631, "pager": 10642442, "difference": -1078639.9999936894}, {"level": "III", "population_exposure": 18453472.00001095, "pager": 17902502, "difference": 550970.0000109486}, {"level": "IV", "population_exposure": 21912128.99998242, "pager": 21545813, "difference": 366315.99998242036}, {"level": "V", "population_exposure": 672225.9999984356, "pager": 601968, "difference": 70257.99999843561}, {"level": "VI", "population_exposure": 8887.999999788652, "pager": 1721, "difference": 7166.999999788652}, {"level": "VII", "population_exposure": 33040.9999999956, "pager": 44915, "difference": -11874.000000004402}, {"level": "VIII", "population_exposure": 259.99999999799996, "pager": 200, "difference": 59.999999997999964}], "data-6690df495e7b8fb053654faf1d5bca15": [{"level": "II", "source": "population-exposure", "people": 9563802.00000631}, {"level": "III", "source": "population-exposure", "people": 18453472.00001095}, {"level": "IV", "source": "population-exposure", "people": 21912128.99998242}, {"level": "V", "source": "population-exposure", "people": 672225.9999984356}, {"level": "VI", "source": "population-exposure", "people": 8887.999999788652}, {"level": "VII", "source": "population-exposure", "people": 33040.9999999956}, {"level": "VIII", "source": "population-exposure", "people": 259.99999999799996}, {"level": "II", "source": "USGS PAGER", "people": 10642442.0}, {"level": "III", "source": "USGS PAGER", "people": 17902502.0}, {"level": "IV", "source": "USGS PAGER", "people": 21545813.0}, {"level": "V", "source": "USGS PAGER", "people": 601968.0}, {"level": "VI", "source": "USGS PAGER", "people": 1721.0}, {"level": "VII", "source": "USGS PAGER", "people": 44915.0}, {"level": "VIII", "source": "USGS PAGER", "people": 200.0}]}};
+      var embedOpt = {"mode": "vega-lite"};
+
+      function showError(el, error){
+          el.innerHTML = ('<div style="color:red;">'
+                          + '<p>JavaScript Error: ' + error.message + '</p>'
+                          + "<p>This usually means there's a typo in your chart specification. "
+                          + "See the javascript console for the full traceback.</p>"
+                          + '</div>');
+          throw error;
+      }
+      const el = document.getElementById('vis');
+      vegaEmbed("#vis", spec, embedOpt)
+        .catch(error => showError(el, error));
+    })(vegaEmbed);
+
+  </script>
+</body>
+</html>
