@@ -67,12 +67,16 @@ winds[["RADII"]].assign(area_square_degrees=winds.geometry.area.round(1))
 
 # %% [markdown]
 # Each polygon is one wind speed: 34, 50 or 64 knots, where a knot is about
-# 1.15 miles per hour. The 64-knot shapes are the hurricane-force winds. A
-# swath can be several pieces, so we merge each wind speed into one shape.
+# 1.15 miles per hour. The 64-knot shapes are the hurricane-force winds.
+#
+# Watch out: each shape is a ring that leaves out the faster winds inside it.
+# The 34-knot shape has a hole where the 50- and 64-knot winds blew. To count
+# everyone in tropical-storm-force winds (34 knots **or more**) we have to merge
+# all the shapes. Using only the 34-knot ring would skip Tampa and Orlando.
 
 # %%
 hurricane_force = winds[winds["RADII"] == 64].dissolve()
-tropical_storm_force = winds[winds["RADII"] == 34].dissolve()
+tropical_storm_force = winds.dissolve()
 
 # %% [markdown]
 # ## Add the people
@@ -109,20 +113,20 @@ results.round({"people": 0, "difference": 3})
 # %% [markdown]
 # ## Compare with Census
 #
-# **Hurricane-force winds.** Every source lands within about 11 percent of the
-# Census count, and LandScan 2024 is within 1 percent. That is the kind of
-# agreement we hoped for, since these are different population estimates
-# computed on different grids. The sources differ among themselves by about as
-# much as they differ from Census.
+# **Hurricane-force winds.** The four sources run from 11 percent below to 1
+# percent below the Census count. LandScan 2024 is the closest.
 #
-# **Tropical-storm-force winds.** We count 13 to 14 million people. Census
-# counts 21.5 million, so we are about 40 percent low and no choice of source
-# closes that. We do not know why. The two analyses may have used differently
-# shaped 34-knot areas (Census used the swath as of October 10, we use the
-# final one), or Census may have counted people differently in the wide
-# outer band. We have not found the cause, and it should be run down before
-# anyone cites this number. The hurricane-force match should not be read as
-# proof that the whole method matches Census.
+# **Tropical-storm-force winds.** Now that every wind band is counted, the
+# sources run from 8 percent to 18 percent above the Census count.
+#
+# These are different population estimates computed on different grids, so they
+# should not agree exactly, and the gaps are about as big as the differences
+# among the sources themselves. We cannot close the gap further because Census
+# used its own population grid, the Gridded Environmental Impacts Frame, which
+# we do not have. We also used the final swath published after the season. Census
+# used the version NHC issued on October 10, 2024, which covers a smaller area.
+# We checked that version from a web archive copy. It lowers every count by 2 to
+# 5 percent, which helps the tropical-storm number and hurts the hurricane one.
 
 # %% [markdown]
 # ## Chart
@@ -193,4 +197,5 @@ style.save(chart, "hurricane-milton")
 #   evacuated.
 # - The swath is the NHC's best reconstruction. It is not a measurement at
 #   every address.
-# - The tropical-storm-force gap with Census is unexplained.
+# - The gaps with Census come from different population grids and a different
+#   version of the swath. We cannot remove them.
