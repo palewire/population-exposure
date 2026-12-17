@@ -56,6 +56,7 @@ install-docs: ## Install dependencies for documentation
 
 notebooks: ## Launch JupyterLab with a generated token for assistant collaboration
 	@token="$${JUPYTER_TOKEN:-$$(openssl rand -hex 24)}"; \
+	if [ -z "$$token" ]; then echo "Could not generate a Jupyter token; set JUPYTER_TOKEN or install openssl." >&2; exit 1; fi; \
 	echo "JUPYTER_TOKEN=$$token"; \
 	JUPYTER_TOKEN="$$token" $(RUN) --group notebooks jupyter lab --port 8888 --IdentityProvider.token "$$token"
 
