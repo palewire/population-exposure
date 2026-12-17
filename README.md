@@ -21,22 +21,24 @@ Python 3.11 or newer is required.
 ## Quick start
 
 ```python
-import pandas as pd
+import geopandas as gpd
 
 import population_exposure as pe
 
-population_source = "illustrative counts"
-population_year = "not applicable"
-footprint = pd.DataFrame({"cell": ["A", "B"], "risk": ["high", "low"]})
-population = pd.DataFrame({"cell": ["A", "B"], "population": [100, 200]})
-
-exposed = pe.assign_population(footprint, population, cell_columns="cell")
-print(f"{population_source} ({population_year}):")
-print(exposed)
+population_selection = "worldpop-global-1km:2020"
+url = "zip+https://www.nhc.noaa.gov/gis/best_track/al092024_best_track.zip"
+winds = gpd.read_file(url, layer="AL092024_windswath")
+hurricane_force = winds[winds["RADII"] == 64].dissolve()
+exposed = pe.assign_population(hurricane_force, population_selection)
+print(
+    f"{population_selection} residential baseline: {exposed['population'].sum():,.1f}"
+)
 ```
 
-This tiny table is made up. It has no real population source or year. For a
-real story, use a documented source and say which year it describes.
+This counts the people living inside the area hurricane-force winds crossed
+during 2024 Hurricane Helene, using a 2020 WorldPop baseline. If there is no
+checked copy of that population file, Python warns before it downloads one. Say
+which population source and year you used when you report a result.
 
 ## Documentation
 
