@@ -1036,6 +1036,136 @@ print(f"People in cells at or above 38 C: {hot_population:,.1f}")
 adds a new `population` column. With real data, report the population source
 and year with the result.
 
+### Recipe: people in each square, and inside one outline
+
+A common job is to start with a table of grid squares, add the people who live
+in each square, and then add the people who live in each square *and* inside
+one country's outline. The numbers below are made up so you can check every
+step. The world has 1 degree cells with 10 people in each, so it holds
+360 × 180 × 10 = 648,000 people. The squares are 2 degrees wide, and the
+outline is a box from 76.5 to 70.5 degrees west and from 37.5 to 43.5 degrees
+north, which holds 6 × 6 cells, or 360 people.
+
+```python
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import rasterio
+import shapely
+from rasterio.transform import from_origin
+
+import population_exposure as pe
+
+# A made-up world of 1 degree cells with 10 people in every cell.
+with rasterio.open(
+    "toy-world.tif",
+    "w",
+    driver="GTiff",
+    height=180,
+    width=360,
+    count=1,
+    dtype="int32",
+    crs="EPSG:4326",
+    transform=from_origin(-180, 90, 1, 1),
+    nodata=-1,
+) as out:
+    out.write(np.full((180, 360), 10, dtype="int32"), 1)
+
+# Step 1. A table of 2 degree squares, like a climate table.
+people = pe.sum_population_to_grid("toy-world.tif", cell_size=2.0)
+squares = people[["longitude", "latitude"]].copy()
+squares["heat_days"] = 12.0
+
+# Step 2. Add the people in each square.
+squares = pe.assign_population(squares, people)
+print(f"{len(squares):,} squares, {squares['population'].sum():,.0f} people")
+
+# Step 3. Add the people inside one outline.
+outline = shapely.box(-76.5, 37.5, -70.5, 43.5)
+half = 1.0
+shapes = gpd.GeoDataFrame(
+    squares[["longitude", "latitude"]],
+    geometry=[
+        shapely.box(lon - half, lat - half, lon + half, lat + half)
+        for lon, lat in zip(squares["longitude"], squares["latitude"])
+    ],
+    crs="EPSG:4326",
+)
+pieces = shapes[shapes.intersects(outline)].clip(outline).explode(index_parts=False)
+pieces = pieces[pieces.geom_type == "Polygon"]
+pieces = pe.assign_population(pieces, "toy-world.tif")
+inside = (
+    pieces.groupby(["longitude", "latitude"])["population"]
+    .sum()
+    .rename("people_inside")
+    .reset_index()
+)
+squares = squares.merge(
+    inside, on=["longitude", "latitude"], how="left", validate="1:1"
+)
+squares["people_inside"] = squares["people_inside"].fillna(0.0)
+
+# Step 4. Check the numbers.
+print(f"People inside the outline: {squares['people_inside'].sum():,.0f}")
+whole = squares[squares["people_inside"] == squares["population"]]
+print(whole[whole["people_inside"] > 0].shape[0], "squares are wholly inside")
+cut = squares[
+    (squares["people_inside"] > 0) & (squares["people_inside"] < squares["population"])
+]
+print(len(cut), "squares are cut by the border")
+```
+
+It prints:
+
+```text
+16,380 squares, 648,000 people
+People inside the outline: 360
+4 squares are wholly inside
+12 squares are cut by the border
+```
+
+What each step does, and what to check:
+
+1. **The squares.** `sum_population_to_grid()` makes one row for each square
+   in the world: 91 rows of latitude by 180 columns of longitude, or 16,380
+   squares. Use its `longitude` and `latitude` as the table, or join the people
+   to a table you already have.
+2. **People in each square.** `assign_population()` matches squares by their
+   center. The people in all squares add up to the raster's total, 648,000. If
+   they do not, a square found the wrong match or none.
+3. **People inside the outline.** A border square holds people on both sides
+   of the line, so the square's total cannot tell you how many are inside. Cut
+   each square at the outline, count the people in each piece, and add the
+   pieces back up by square. Clipping can leave a line or a point where a square only touches the
+   outline, even inside a shape that also has a polygon. The library only
+   accepts shapes with area, so the recipe splits each result into its parts
+   and keeps the polygons.
+4. **Checks.** The people inside add up to 360, which is the 6 × 6 cells of the
+   outline. A square wholly inside has the same number in both columns. A square
+   the border cuts has fewer in `people_inside`. For example, the square centered
+   at 76 degrees west and 44 degrees north has 40 people, and the part of it
+   inside the outline has 7.5: 1.5 cells wide by 0.5 cells tall is 0.75 of a
+   cell, or 7.5 people.
+
+Three things to watch with a real world grid:
+
+- **Squares near the date line.** The recipe is for outlines more than one
+  square away from the date line. By default, the column of squares on the line
+  is centered on -180, but the raster holds that column in two halves, one at
+  each end. A box drawn around -180 reaches only the half at the western end, so
+  an outline near 180 degrees east would find no people. Count such an outline
+  as two pieces, one on each side of the line.
+- **The longitude range.** The squares' shapes must use the same numbers as the
+  raster and your outline, which run from -180 to 180. If you choose
+  `longitude_range="starts_at_zero"`, the square at 76 degrees west is labeled
+  284, and a box built from 284 reaches nowhere near the outline. Build the
+  shapes from the default numbers, and keep your table's own `longitude` for
+  the final merge. Pick the range that matches your table, as in "Choosing the
+  longitude range" above.
+- **The square's shape.** A square is its center plus or minus half its width.
+  If your table gives only centers, build the shapes the way the recipe does, so
+  the pieces line up with the squares.
+
 ## Reporting checklist
 
 With each result, report:
