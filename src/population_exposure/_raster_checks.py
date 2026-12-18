@@ -73,6 +73,36 @@ class RasterChecks:
         if self.dataset.bounds.bottom >= self.dataset.bounds.top:  # pragma: no cover
             raise ValueError(f"The {name} raster must have a height greater than zero.")
 
+    def require_north_up(self, *, name: str) -> None:
+        """Check that a raster has north at the top, with no rotation or shear.
+
+        A raster result labels its cells with one ``x`` value for each column
+        and one ``y`` value for each row. That only works when the grid is not
+        tilted.
+
+        Args:
+            name: The name of the input, used in error messages, such as
+                ``"footprint"``.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: If the raster is rotated or sheared.
+
+        Examples:
+            >>> import rasterio
+            >>> with rasterio.open("footprint.tif") as raster:  # doctest: +SKIP
+            ...     RasterChecks(raster).require_north_up(name="footprint")
+        """
+        transform = self.dataset.transform
+        if transform.b != 0 or transform.d != 0:
+            raise ValueError(
+                f"The {name} raster is rotated or sheared. Its grid must have north "
+                "at the top. Warp it to a north-up grid first, for example with "
+                "gdalwarp or rasterio.warp.reproject."
+            )
+
     def check_structure(self) -> None:
         """Check the parts of a population raster that can be read without its cells.
 

@@ -103,6 +103,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- A raster footprint now gives back an xarray `Dataset` instead of a
+  `RasterAssignment`. It holds a `footprint` layer and a population layer on
+  the footprint grid, with `x` and `y` cell centers and the coordinate system
+  in `spatial_ref`. No-data cells hold `NaN`. The whole result is worked out
+  during the call, so the population is warped once instead of twice (the
+  Ridgecrest example takes about half the time) and no file stays open, so a
+  `PopulationGrid` or footprint reader can be closed right away.
+  `RasterAssignment`, `read()` and `iter_blocks()` are removed. xarray is now
+  a required dependency. See #153.
+- `population_column` now names the population layer of a raster result. It
+  used to be stored in `attrs` and did nothing else. It cannot be
+  `"footprint"`.
+- Raster results now lay out `attrs` the same way as map-shape results: an
+  `attrs["population_assignment"]` dictionary with `method`, the options used,
+  the coverage and data-support facts and the conservation totals, plus
+  `attrs["population_source"]`. The old flat keys such as
+  `population_aligned_total` are now `attrs["population_assignment"]["aligned_total"]`.
+- A rotated or sheared footprint raster is now refused, because its cells
+  cannot be labeled with one `x` for each column and one `y` for each row.
 - Stop accepting the path of a map-shape file as a footprint, and stop guessing
   how to open a file from its ending. Load the file yourself, for example with
   `geopandas.read_file`, and pass the GeoDataFrame. A footprint path must now be

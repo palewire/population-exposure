@@ -109,7 +109,7 @@ def count(selection: str, cache: Path) -> Totals:
         method = "sum_population_to_grid"
     else:
         assignment = pe.assign_population(path, path)
-        world = float(assignment.attrs["population_aligned_total"])
+        world = float(assignment.attrs["population_assignment"]["aligned_total"])
         method = "raster footprint"
     with pe.PopulationGrid(path) as grid:
         united_states = pe.assign_population(

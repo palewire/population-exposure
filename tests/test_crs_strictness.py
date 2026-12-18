@@ -254,8 +254,10 @@ def test_matching_coordinate_systems_need_no_flag(tmp_path: Path) -> None:
 
     assert vector_result["population"].item() == pytest.approx(10.0)
     assert vector_result.attrs["population_assignment"]["reprojected"] is False
-    assert raster_result.attrs["population_reprojected"] is False
-    assert raster_result.attrs["population_conservation_tolerance"] == 1e-6
+    assert raster_result.attrs["population_assignment"]["reprojected"] is False
+    assert (
+        raster_result.attrs["population_assignment"]["conservation_tolerance"] == 1e-6
+    )
 
 
 def test_manual_transformation_is_an_equal_alternative(tmp_path: Path) -> None:
@@ -407,15 +409,15 @@ def test_opted_in_raster_reprojection_uses_the_transformed_footprint(
 
     result = pe.assign_population(footprint, population, allow_reprojection=True)
 
-    covered = result.attrs["population_covered_total"]
-    relative = result.attrs["population_conservation_relative_difference"]
+    covered = result.attrs["population_assignment"]["covered_total"]
+    relative = result.attrs["population_assignment"]["conservation_relative_difference"]
     assert covered == pytest.approx(expected, rel=REPROJECTION_TOLERANCE)
-    assert result.attrs["population_reprojected"] is True
-    assert result.attrs["population_conservation_tolerance"] == (
+    assert result.attrs["population_assignment"]["reprojected"] is True
+    assert result.attrs["population_assignment"]["conservation_tolerance"] == (
         CROSS_CRS_CONSERVATION_TOLERANCE
     )
     assert 0 < relative <= CROSS_CRS_CONSERVATION_TOLERANCE
-    assert result.attrs["population_aligned_total"] == pytest.approx(
+    assert result.attrs["population_assignment"]["aligned_total"] == pytest.approx(
         covered, rel=CROSS_CRS_CONSERVATION_TOLERANCE
     )
 
@@ -496,7 +498,7 @@ def test_dispatch_forwards_the_flag_for_vector_frames_and_raster_paths(
             raster_path,
             population,
             allow_reprojection=True,
-        ).attrs["population_reprojected"]
+        ).attrs["population_assignment"]["reprojected"]
         is True
     )
 

@@ -42,12 +42,11 @@ with TemporaryDirectory() as directory:
 
     print("illustrative population raster (reference year: not applicable):")
     exposed = pe.assign_population(footprint_path, population_path)
-    footprint_values, population_values = exposed.read()
-    print(footprint_values)
-    print(population_values)
+    print(exposed.footprint.values)
+    print(exposed.population.values)
 
     # The result also says two things. First, whether the population raster
     # reaches over the whole footprint grid. Second, whether it has real values
     # there, instead of no-data (cells with no answer).
-    print(exposed.attrs["population_coverage_complete"])
-    print(exposed.attrs["population_data_complete"])
+    print(exposed.attrs["population_assignment"]["coverage_complete"])
+    print(exposed.attrs["population_assignment"]["data_complete"])

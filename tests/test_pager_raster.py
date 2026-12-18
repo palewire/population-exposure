@@ -90,7 +90,7 @@ def test_pager_bands_use_half_open_boundaries_and_sum_resampling(
     assert aggregate_pager_exposure(result) == pytest.approx(
         (26, 34, 42, 50, 58, 106, 114, 122, 130, 138)
     )
-    assert result.attrs["population_aligned_total"] == pytest.approx(820)
+    assert result.attrs["population_assignment"]["aligned_total"] == pytest.approx(820)
 
 
 def test_pager_xml_parser_preserves_center_coordinates_and_row_order(

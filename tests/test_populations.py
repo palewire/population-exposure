@@ -19,11 +19,12 @@ import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
+import xarray as xr
 from filelock import Timeout
 from rasterio.transform import from_origin
 from shapely.geometry import box
 
-from population_exposure import RasterAssignment, assign_population, populations
+from population_exposure import assign_population, populations
 from population_exposure.populations import (
     _api,
     _cache,
@@ -34,6 +35,7 @@ from population_exposure.populations import (
     _sources,
 )
 from population_exposure.populations._http import DownloadResult, sha256_file
+from tests.raster_arrays import raster_arrays
 
 
 def write_population(
@@ -1263,10 +1265,12 @@ def test_shorthand_warns_before_first_request_and_reuses_cache(
 
     assert len(download_warnings()) == len(calls) == 1
     if footprint_kind == "raster":
-        assert isinstance(result, RasterAssignment)
-        assert isinstance(cached, RasterAssignment)
-        np.testing.assert_array_equal(result.read()[1], [[1, 2], [3, 4]])
-        np.testing.assert_array_equal(cached.read()[1], result.read()[1])
+        assert isinstance(result, xr.Dataset)
+        assert isinstance(cached, xr.Dataset)
+        np.testing.assert_array_equal(raster_arrays(result)[1], [[1, 2], [3, 4]])
+        np.testing.assert_array_equal(
+            raster_arrays(cached)[1], raster_arrays(result)[1]
+        )
     else:
         assert isinstance(result, gpd.GeoDataFrame)
         assert isinstance(cached, gpd.GeoDataFrame)

@@ -13,6 +13,7 @@ from shapely.geometry import box
 
 import population_exposure as pe
 from population_exposure import _blocks
+from tests.raster_arrays import raster_arrays
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -175,7 +176,7 @@ def test_footprint_raster_outside_the_grid_with_partial_coverage(
     def fail(*args: object, **kwargs: object) -> float:
         raise AssertionError("A footprint outside the grid should not be warped.")
 
-    monkeypatch.setattr(_blocks.AlignedPopulation, "total", fail)
+    monkeypatch.setattr(_blocks.AlignedPopulation, "read_grid", fail)
     population = write_grid(tmp_path / "p.tif", GRID, nodata=NODATA)
     footprint = write_grid(
         tmp_path / "h.tif",
@@ -187,13 +188,13 @@ def test_footprint_raster_outside_the_grid_with_partial_coverage(
 
     result = pe.assign_population(footprint, population, allow_partial_coverage=True)
 
-    assert result.attrs["population_coverage_fraction"] == 0.0
-    assert result.attrs["population_aligned_total"] == 0.0
-    assert result.attrs["population_covered_total"] == 0.0
-    assert result.attrs["population_coverage_complete"] is False
-    assert result.attrs["population_data_fraction"] == 0.0
-    assert result.attrs["population_data_complete"] is False
-    _, aligned = result.read()
+    assert result.attrs["population_assignment"]["coverage_fraction"] == 0.0
+    assert result.attrs["population_assignment"]["aligned_total"] == 0.0
+    assert result.attrs["population_assignment"]["covered_total"] == 0.0
+    assert result.attrs["population_assignment"]["coverage_complete"] is False
+    assert result.attrs["population_assignment"]["data_fraction"] == 0.0
+    assert result.attrs["population_assignment"]["data_complete"] is False
+    _, aligned = raster_arrays(result)
     assert aligned.mask.all()
 
 

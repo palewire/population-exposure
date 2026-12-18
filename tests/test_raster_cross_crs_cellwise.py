@@ -13,6 +13,7 @@ from shapely.geometry import box
 from shapely.ops import transform as transform_geometry
 
 import population_exposure as pe
+from tests.raster_arrays import raster_arrays
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -212,10 +213,10 @@ def test_cross_crs_cells_match_independent_area_oracle(tmp_path: Path) -> None:
         # and changes no calculated value.
         allow_partial_coverage=True,
     )
-    _, assigned_counts = result.read()
+    _, assigned_counts = raster_arrays(result)
 
-    assert result.attrs["population_reprojected"] is True
-    assert result.attrs["population_coverage_complete"] is False
+    assert result.attrs["population_assignment"]["reprojected"] is True
+    assert result.attrs["population_assignment"]["coverage_complete"] is False
     assert not np.ma.getmaskarray(assigned_counts).any()
     np.testing.assert_allclose(
         assigned_counts,

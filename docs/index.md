@@ -242,9 +242,10 @@ with rasterio.open(footprint_directory / "mmi_mean.flt") as source:
     with rasterio.open("ridgecrest-mmi.tif", "w", **profile) as destination:
         destination.write(source.read(1), 1)
 
-assignment = pe.assign_population("ridgecrest-mmi.tif", landscan_population)
-mmi, people = assignment.read()
-pager_vi_or_greater_population = people[mmi >= 5.5].sum()
+exposed = pe.assign_population("ridgecrest-mmi.tif", landscan_population)
+pager_vi_or_greater_population = float(
+    exposed.population.where(exposed.footprint >= 5.5).sum()
+)
 print(
     "LandScan 2019 ambient population represented at MMI VI or greater: "
     f"{pager_vi_or_greater_population:,.1f}"
@@ -701,15 +702,63 @@ place with no data.
 
 ## Raster results
 
-`pe.RasterAssignment` records the footprint grid in `shape`, `crs`, `transform`,
-`bounds`, and `footprint_band`. Its `attrs` dictionary records the method used, the
-population totals, the tolerance, and registry facts when they apply.
+A raster footprint comes back as an [xarray](https://docs.xarray.dev/)
+`Dataset`: two layers of numbers on the footprint grid, with the map position of
+every cell. It is the raster version of what the other footprints give back,
+your footprint with the population added.
 
-- `read(window=None)` returns `(footprint, population)`. These are two masked NumPy
-  arrays (arrays that can mark some cells as missing) covering the same cells.
-  You can limit them to part of the raster with a Rasterio window.
-- `iter_blocks()` returns `(window, footprint, population)` one block at a time. A
-  large raster does not need to be loaded all at once.
+- `footprint` holds the footprint values from the band you chose.
+- `population` holds the estimated people in each cell. `population_column`
+  changes this name. It cannot be `"footprint"`.
+- `x` and `y` are the map positions of the cell centers, in the footprint's
+  coordinate system.
+- `spatial_ref` holds the coordinate system and the cell layout, in the form
+  [rioxarray](https://corteva.github.io/rioxarray/) and GDAL read. With
+  rioxarray installed, `exposed.rio.crs` gives the coordinate system back.
+- `attrs` holds two dictionaries, `population_assignment` and
+  `population_source`, laid out the same way as for map shapes. The keys are
+  listed below.
+
+Cells with no data hold `NaN` in both layers. Footprint values stored as whole
+numbers come back as decimal numbers so they can hold `NaN`; no value changes.
+xarray skips `NaN` when it adds up, so you can select and sum directly:
+
+```python
+import population_exposure as pe
+
+exposed = pe.assign_population("ridgecrest-mmi.tif", "population-counts.tif")
+strong = exposed.population.where(exposed.footprint >= 5.5).sum()
+corner = exposed.isel(y=slice(0, 100), x=slice(0, 100))
+```
+
+The whole result is worked out before `assign_population` returns. The
+population is moved onto the footprint grid once, and the same numbers are
+used for the conservation check below. No file stays open afterward. The
+result holds about 14 bytes per cell, so a grid of 10,000 by 10,000 cells
+needs about 1.4 GB of memory. For a world grid, use
+`sum_population_to_grid` and match the table to your data instead.
+
+The footprint must have north at the top. A rotated or sheared footprint
+raster is refused; warp it to a north-up grid first.
+
+To save the result, Zarr keeps everything, including `attrs`:
+
+```python
+exposed.to_zarr("ridgecrest-population.zarr")
+```
+
+NetCDF stores only text and numbers as attributes, so turn the two
+dictionaries into JSON text first:
+
+```python
+import json
+
+saved = exposed.copy()
+saved.attrs = {
+    key: json.dumps(value, default=str) for key, value in exposed.attrs.items()
+}
+saved.to_netcdf("ridgecrest-population.nc")
+```
 
 The package lines the population up with the footprint's coordinate system and grid
 using coverage-weighted sum resampling. This adds up counts. It does not
@@ -727,8 +776,8 @@ This check is about arithmetic. It asks whether moving the counts onto the new
 grid created or lost people. It uses only the population that the two rasters
 could provide in the first place. It cannot tell you whether the population
 raster reached over the whole footprint, or whether it had values there. For that,
-read `population_coverage_complete` and `population_data_complete`. This
-difference is not a margin of error.
+read `coverage_complete` and `data_complete` in
+`attrs["population_assignment"]`. This difference is not a margin of error.
 
 When two rasters already share a coordinate system, the package only has to move
 counts to a new grid. That is simple arithmetic, so the allowed difference is
@@ -741,32 +790,42 @@ from using the wrong footprint. Very coarse population grids, only a few hundred
 cells across, can go over the limit. For those, raise `conservation_tolerance`
 yourself. The error message tells you this.
 
-`attrs` reports what really happened, so nothing is hidden:
+`attrs["population_assignment"]` reports what really happened, so nothing is
+hidden:
 
 | Key | Meaning |
 | --- | --- |
-| `population_source_total` | The total of the valid population counts in the source raster. |
-| `population_covered_total` | The source population counted inside the footprint, using coverage-weighted allocation. |
-| `population_aligned_total` | The population total after it was lined up with the footprint grid. |
-| `population_conservation_relative_difference` | The difference between the two totals caused by moving the counts to the new grid, as a share of the covered total. It is a check on the math. It does not measure completeness or margin of error. A value around `1e-10` is ordinary rounding from adding billions of numbers: on the LandScan 2024 world file moved onto a 0.25 degree world grid, the totals differ by about 1.5 people out of 8.06 billion. |
-| `population_conservation_tolerance` | The difference that was allowed. |
-| `population_coverage_fraction` | The share of the footprint grid that sits inside the population raster's outer edge, from 0 to 1. It is measured on the flat coordinate grid the population raster uses. |
-| `population_coverage_complete` | `True` when the whole footprint grid sits inside that edge. |
-| `population_data_fraction` | The share of the footprint's area that has real population values, from 0 to 1. It is measured by adding up the area of the valid source cells on the flat coordinate grid the population raster uses. It is not physical surface area on Earth, and it is not a share of the population. No-data cells and area past the raster's edge both count against it. Map-shape features report the same measure. It counts as complete unless the gap is larger than about a billionth (`1e-9`) of one population cell. The test is against one cell, not against the whole footprint. |
-| `population_data_complete` | `True` when the population raster has values under the whole footprint. |
-| `population_reprojected` | `True` when the population was reshaped from a different coordinate system. |
-| `population_partial_coverage_allowed` | `True` when you chose to allow a footprint that reaches past the population raster. |
-| `population_missing_data_allowed` | `True` when you chose to allow missing population data. |
+| `method` | `"raster_sum_resampling"`. Map shapes say `"exactextract_sum"`. |
+| `population_crs` | The coordinate system of the population raster. |
+| `population_band` | The population band that was read. It is always `1`. |
+| `footprint_band` | The footprint band that was read, starting at 1. |
+| `reprojected` | `True` when the population was reshaped from a different coordinate system. |
+| `partial_coverage_allowed` | `True` when you chose to allow a footprint that reaches past the population raster. |
+| `missing_population_data_allowed` | `True` when you chose to allow missing population data. |
+| `coverage_fraction` | The share of the footprint grid that sits inside the population raster's outer edge, from 0 to 1. It is measured on the flat coordinate grid the population raster uses. |
+| `coverage_complete` | `True` when the whole footprint grid sits inside that edge. |
+| `data_fraction` | The share of the footprint's area that has real population values, from 0 to 1. It is measured by adding up the area of the valid source cells on the flat coordinate grid the population raster uses. It is not physical surface area on Earth, and it is not a share of the population. No-data cells and area past the raster's edge both count against it. Map-shape features report the same measure. It counts as complete unless the gap is larger than about a billionth (`1e-9`) of one population cell. The test is against one cell, not against the whole footprint. |
+| `data_complete` | `True` when the population raster has values under the whole footprint. |
+| `source_total` | The total of the valid population counts in the source raster. |
+| `covered_total` | The source population counted inside the footprint, using coverage-weighted allocation. |
+| `aligned_total` | The population total after it was lined up with the footprint grid. It is the sum of the `population` layer. |
+| `conservation_tolerance` | The difference that was allowed. |
+| `conservation_relative_difference` | The difference between the two totals caused by moving the counts to the new grid, as a share of the covered total. It is a check on the math. It does not measure completeness or margin of error. A value around `1e-10` is ordinary rounding from adding billions of numbers: on the LandScan 2024 world file moved onto a 0.25 degree world grid, the totals differ by about 1.5 people out of 8.06 billion. |
+
+The first seven keys are the same ones map shapes record. Map shapes report
+coverage and data support for each feature in columns instead, because each
+feature has its own answer. `attrs["population_source"]` describes the
+population source, the same way for both.
 
 The same two rules apply as for map-shape footprints. By default, the footprint raster
-must sit entirely inside the population raster. Cells past its edge come back
-masked, which hides them instead of reporting them as unknown:
+must sit entirely inside the population raster. Cells past its edge would come
+back as `NaN`, the same as cells with no data, so the default stops instead:
 
 ```text
-footprint raster reaches outside the population raster: 50.0% of its grid sits
-inside. Complete coverage is required by default because cells beyond the
-population raster are returned masked, which hides them rather than reporting
-them as unknown.
+The footprint raster reaches outside the population raster. Only 50% of its
+grid sits inside. ... By default, coverage must be complete, because cells
+beyond the population raster would come back as NaN, the same as cells with
+no data.
 ```
 
 Use `allow_partial_coverage=True` to accept this and read the two coverage keys.
@@ -780,7 +839,7 @@ unless you pass `allow_missing_population_data=True`.
 
 Population outside the footprint is not part of the covered total, and
 neither are population no-data cells. Cells that really record zero people come
-back as `0`. Cells with no population data under them at all come back masked.
+back as `0`. Cells with no population data under them at all come back as `NaN`.
 So a truly empty place and a place with no data stay apart.
 
 Data support is measured on the population raster's own cells, not on the lined-up
@@ -798,8 +857,8 @@ package will not quietly treat them as counts.
 
 When you give the package a file path, it opens and closes the file for each
 step. A footprint can also be an open Rasterio reader. If you give it one, you
-own that reader and the package never closes it. Keep your footprint reader open
-for as long as you use any `RasterAssignment` that refers to it. A population
+own that reader and the package never closes it. The result does not need the
+reader afterward, so you can close it as soon as the call returns. A population
 raster is never accepted as an open reader, only as a path, a catalog choice or
 a `pe.PopulationGrid`, so the package always knows which file it is checking.
 
@@ -828,13 +887,9 @@ with pe.PopulationGrid("landscan-global-2024.tif") as grid:
 ```
 
 Close the grid when you finish (the `with` block does it). Do not replace the
-file while the grid is open. A raster footprint gives back a `RasterAssignment`
-that keeps using the grid's open reader. Keep the grid open until you have
-finished calling `read()` or `iter_blocks()` on every raster result, not just
-until the `assign_population` calls return. After the grid closes, those calls
-raise a "population raster reader is closed" error, unlike a result made from
-a file path. A grid takes a file path or a catalog choice, not
-an open reader.
+file while the grid is open. Every result is finished before the call
+returns, so raster results keep working after the grid closes. A grid takes a
+file path or a catalog choice, not an open reader.
 
 ### World grids and the date line
 
@@ -852,7 +907,7 @@ the footprint grid covers the whole world.
 - **With `allow_partial_coverage=True`, it runs, and it says what it left out.**
   The first column holds only the people on the raster's side of the edge. A
   grid that stops short of 180 degrees leaves out the people in the sliver
-  after its last column. `population_coverage_fraction` in `attrs` records the
+  after its last column. `coverage_fraction` in `attrs["population_assignment"]` records the
   share of the grid that sits inside the raster. The package does not fold the
   two ends of the date line into one column.
 
@@ -1152,7 +1207,10 @@ With each result, report:
   data-support facts the result carries. `population_coverage_fraction` and
   `population_coverage_complete` show how much of the footprint the grid reached
   over. `population_data_fraction` and `population_data_complete` show how much
-  of it the grid had values for. Name any option you turned on to allow gaps;
+  of it the grid had values for. Raster results keep the same facts in
+  `attrs["population_assignment"]` as `coverage_fraction`,
+  `coverage_complete`, `data_fraction` and `data_complete`. Name any option
+  you turned on to allow gaps;
   and
 - for rasters, the conservation difference, described as a check on the math of
   lining up the grids. It does not validate the source and is not a margin of
@@ -1171,9 +1229,6 @@ The public API is kept small on purpose.
 .. autofunction:: population_exposure.sum_population_to_grid
 
 .. autoclass:: population_exposure.LongitudeRange
-
-.. autoclass:: population_exposure.RasterAssignment
-   :members: read, iter_blocks
 
 .. autoexception:: population_exposure.CrsMismatchError
 

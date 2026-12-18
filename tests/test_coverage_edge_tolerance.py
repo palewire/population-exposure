@@ -116,9 +116,9 @@ def test_raster_at_the_world_edge_is_covered(tmp_path: Path) -> None:
 
     result = pe.assign_population(footprint, population)
 
-    assert result.attrs[COMPLETE]
-    assert result.attrs[FRACTION] == 1.0
-    assert result.attrs["population_data_complete"]
+    assert result.attrs["population_assignment"]["coverage_complete"]
+    assert result.attrs["population_assignment"]["coverage_fraction"] == 1.0
+    assert result.attrs["population_assignment"]["data_complete"]
 
 
 def test_vector_past_the_edge_by_a_real_amount_is_refused(tmp_path: Path) -> None:
@@ -168,8 +168,8 @@ def test_raster_past_the_edge_by_a_real_amount_is_refused(tmp_path: Path) -> Non
         population,
         allow_partial_coverage=True,
     )
-    assert not allowed.attrs[COMPLETE]
-    assert allowed.attrs[FRACTION] < 1.0
+    assert not allowed.attrs["population_assignment"]["coverage_complete"]
+    assert allowed.attrs["population_assignment"]["coverage_fraction"] < 1.0
 
 
 def test_format_percent_never_shows_a_refused_share_as_one_hundred() -> None:

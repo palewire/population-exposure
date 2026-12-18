@@ -50,7 +50,6 @@ def test_public_api_is_limited_to_documented_symbols() -> None:
         "MissingPopulationDataError",
         "PartialCoverageError",
         "PopulationGrid",
-        "RasterAssignment",
         "assign_population",
         "populations",
         "sum_population_to_grid",

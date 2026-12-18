@@ -41,11 +41,13 @@ from population_exposure._validation import (
     require_complete_keys,
     require_unique_keys,
 )
-from population_exposure.raster import RasterAssignment, assign_raster_population
+from population_exposure.raster import assign_raster_population
 from population_exposure.vector import assign_vector_population
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+
+    import xarray as xr
 
     from population_exposure.grid import PopulationSource
 
@@ -372,7 +374,7 @@ class _Kind(ABC):
         self,
         population: pd.DataFrame | PopulationSource,
         options: AssignmentOptions,
-    ) -> pd.DataFrame | gpd.GeoDataFrame | RasterAssignment:
+    ) -> pd.DataFrame | gpd.GeoDataFrame | xr.Dataset:
         """Check the population and the options, then add population.
 
         Args:
@@ -458,7 +460,7 @@ class _Kind(ABC):
         self,
         population: pd.DataFrame | PopulationSource,
         options: AssignmentOptions,
-    ) -> pd.DataFrame | gpd.GeoDataFrame | RasterAssignment:
+    ) -> pd.DataFrame | gpd.GeoDataFrame | xr.Dataset:
         """Add population to the footprint, after the checks have passed.
 
         Args:
@@ -575,7 +577,7 @@ class _RasterKind(_Kind):
         self,
         population: pd.DataFrame | PopulationSource,
         options: AssignmentOptions,
-    ) -> RasterAssignment:
+    ) -> xr.Dataset:
         """Add population to the cells of a raster.
 
         Args:
@@ -583,7 +585,8 @@ class _RasterKind(_Kind):
             options: The options given to ``assign_population``.
 
         Returns:
-            A ``RasterAssignment`` with the population on the footprint grid.
+            An xarray ``Dataset`` with the footprint and the population on the
+            footprint grid.
 
         Examples:
             >>> ".tif" in _RasterKind.suffixes
