@@ -159,14 +159,37 @@ plt.show()
 
 ## Gridded footprints
 
-Add population estimates to climate data stored in a table:
+Open and plot a simulated climate grid
+({download}`download the sample generator <examples/generate_climate.py>`):
 
 ```python
+import numpy as np
 import pandas as pd
 
 # Open climate data in quarter-degree cells.
 footprints = pd.read_csv("climate.csv")
 
+# Plot simulated temperatures on a world map.
+temperatures = footprints.pivot(
+    index="latitude", columns="longitude", values="temperature"
+)
+fig, ax = plt.subplots(subplot_kw={"projection": "mollweide"})
+image = ax.pcolormesh(
+    np.radians(temperatures.columns),
+    np.radians(temperatures.index),
+    temperatures,
+    cmap="Blues",
+    shading="nearest",
+)
+ax.grid(color="white", alpha=0.4)
+ax.tick_params(labelbottom=False, labelleft=False)
+fig.colorbar(image, ax=ax, orientation="horizontal", label="Simulated temperature (°C)")
+plt.show()
+```
+
+![Simulated temperatures on a quarter-degree world grid.](images/simulated-climate.png)
+
+```python
 # Sum a population raster in longitude and latitude degrees.
 population = pe.sum_population_to_grid("population.tif", cell_size=0.25)
 
