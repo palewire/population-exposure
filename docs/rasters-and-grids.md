@@ -290,15 +290,17 @@ too. The package treats no-data as a missing answer, never as zero people.
 
 ## Plot the grid points
 
-This code creates the globe shown on the homepage:
+This code creates the globe shown on the homepage. Coastlines come from
+Natural Earth's public-domain 1:110m data.
 
 ```python
+import geopandas as gpd
 import matplotlib.pyplot as plt
 import numpy as np
 
 longitude, latitude = np.meshgrid(
-    np.radians(np.arange(-180, 180, 15)),
-    np.radians(np.arange(-75, 90, 15)),
+    np.radians(np.arange(-180, 180, 5)),
+    np.radians(np.arange(-85, 90, 5)),
 )
 x = np.cos(latitude) * np.cos(longitude)
 y = np.cos(latitude) * np.sin(longitude)
@@ -318,16 +320,49 @@ ax.plot_surface(
     color="#d9e7f2",
     edgecolor="none",
     shade=False,
+    zorder=1,
 )
+
+# Draw only the coastlines on the side facing the viewer.
+coastlines = (
+    gpd.read_file(
+        "https://naturalearth.s3.amazonaws.com/110m_physical/ne_110m_coastline.zip"
+    )
+    .geometry.explode(index_parts=False)
+    .segmentize(1)
+)
+for coast in coastlines:
+    coords = np.radians(np.asarray(coast.coords))
+    coast_x = np.cos(coords[:, 1]) * np.cos(coords[:, 0])
+    coast_y = np.cos(coords[:, 1]) * np.sin(coords[:, 0])
+    coast_z = np.sin(coords[:, 1])
+    front = coast_x * np.cos(np.radians(20)) + coast_z * np.sin(np.radians(20)) > 0
+    ax.plot(
+        np.where(front, coast_x, np.nan),
+        np.where(front, coast_y, np.nan),
+        np.where(front, coast_z, np.nan),
+        color="#8ba4b5",
+        linewidth=0.5,
+        zorder=2,
+    )
 
 # Only draw the points on the side facing the viewer.
 visible = x * np.cos(np.radians(20)) + z * np.sin(np.radians(20)) > 0
-ax.scatter(x[visible], y[visible], z[visible], color="#175a96", depthshade=False)
+ax.scatter(
+    x[visible],
+    y[visible],
+    z[visible],
+    color="#175a96",
+    s=2,
+    linewidths=0,
+    depthshade=False,
+    zorder=3,
+)
 ax.set_proj_type("ortho")
 ax.view_init(elev=20, azim=0)
-ax.set_box_aspect((1, 1, 1), zoom=1.4)
+ax.set_box_aspect((1, 1, 1), zoom=1.8)
 ax.set_axis_off()
-plt.savefig("grid-points.png", dpi=150, bbox_inches="tight")
+plt.savefig("grid-points.png", dpi=150, bbox_inches="tight", pad_inches=0)
 ```
 
 ## Sum population onto a grid
