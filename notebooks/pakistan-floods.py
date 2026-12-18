@@ -30,9 +30,12 @@
 #
 # - UNOSAT calls its counts preliminary. One is rounded ("about 33 million").
 # - The package's `worldpop-global-1km:2020` is the older WorldPop 2020 release
-#   UNOSAT used, not the newer R2025A files. That matters: other population
-#   grids put far fewer people in these flood shapes, because most of the land
-#   is farmland that WorldPop spreads people across.
+#   UNOSAT used, not the newer R2025A files. That matters: in our own
+#   earlier tests, which this notebook does not repeat, other grids gave quite
+#   different totals for the July-August shape (about 21 to 24 million for
+#   LandScan and GHSL, about 39 million for GPWv4, against 33.6 million here).
+#   Most of the flooded land is farmland, which grids place people on very
+#   differently.
 # - We did not tune anything to fit. The footprints are UNOSAT's own files,
 #   with invalid geometry repaired.
 #
