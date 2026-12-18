@@ -374,7 +374,7 @@ code plots its `population` table. Coastlines come from Natural Earth.
 import geopandas as gpd
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import LogNorm
+from matplotlib.colors import LinearSegmentedColormap, LogNorm
 
 cells = np.full((721, 1440), np.nan)
 columns = (np.rint(population.longitude.to_numpy() * 4).astype(int) + 720) % 1440
@@ -395,7 +395,9 @@ lon_index = (np.rint(longitude * 4).astype(int) + 720) % 1440
 lat_index = 360 - np.rint(latitude * 4).astype(int)
 people = cells[lat_index, lon_index]
 
-cmap = plt.get_cmap("turbo")
+cmap = LinearSegmentedColormap.from_list(
+    "population", ["#ffeda0", "#fd8d3c", "#bd0026"]
+)
 norm = LogNorm(vmin=1, vmax=10_000_001, clip=True)
 rgba = cmap(norm(np.nan_to_num(people, nan=0) + 1))
 rgba[np.isnan(people)] = (244 / 255, 246 / 255, 247 / 255, 1)
