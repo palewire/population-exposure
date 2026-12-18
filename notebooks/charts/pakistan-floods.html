@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <style>
+    #vis.vega-embed {
+      width: 100%;
+      display: flex;
+    }
+
+    #vis.vega-embed details,
+    #vis.vega-embed details summary {
+      position: relative;
+    }
+  </style>
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/vega@6"></script>
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/vega-lite@6.4.1"></script>
+  <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/vega-embed@7"></script>
+</head>
+<body>
+  <div id="vis"></div>
+  <script>
+    (function(vegaEmbed) {
+      var spec = {"config": {"background": "#ffffff", "font": "Arial, Helvetica, sans-serif", "view": {"stroke": "transparent"}, "title": {"anchor": "start", "color": "#222222", "fontSize": 20, "fontWeight": "bold", "subtitleColor": "#757575", "subtitleFontSize": 14, "offset": 12}, "axis": {"domain": false, "gridColor": "#d9d9d9", "labelColor": "#757575", "labelFontSize": 12, "tickColor": "#d9d9d9", "titleColor": "#757575", "titleFontSize": 12, "titleFontWeight": "normal"}, "legend": {"labelColor": "#757575", "labelFontSize": 12, "titleColor": "#757575", "titleFontSize": 12, "titleFontWeight": "normal"}, "range": {"category": ["#fa6400", "#222222", "#757575", "#d9d9d9"], "ramp": ["#fff1e6", "#fed1a8", "#fda265", "#fa6400", "#b84a00", "#5c2500"]}, "mark": {"color": "#fa6400"}}, "layer": [{"data": {"name": "data-d285a7403ed98ae579761d64a864032b"}, "mark": {"type": "rule", "color": "#222222", "strokeDash": [6, 4], "strokeWidth": 1.5}, "encoding": {"x": {"field": "x", "scale": {"domain": [-0.02, 0.08]}, "type": "quantitative"}}}, {"data": {"name": "data-22e07a0aa65627f6475596550227edca"}, "mark": {"type": "circle", "opacity": 1, "size": 200}, "encoding": {"color": {"field": "group", "legend": {"orient": "bottom", "title": null}, "scale": {"domain": ["Whole country", "3-23 Aug, by province"], "range": ["#fa6400", "#757575"]}, "type": "nominal"}, "tooltip": [{"field": "comparison", "title": "Comparison", "type": "nominal"}, {"field": "published", "format": ",.0f", "title": "UNOSAT", "type": "quantitative"}, {"field": "people", "format": ",.0f", "title": "Our count", "type": "quantitative"}, {"field": "difference", "format": "+.1%", "title": "Difference", "type": "quantitative"}], "x": {"axis": {"labelExpr": "datum.value == 0 ? '0%' : format(datum.value, '+.0%')", "tickCount": 6}, "field": "difference", "scale": {"domain": [-0.02, 0.08]}, "title": "Our count compared with UNOSAT's", "type": "quantitative"}, "y": {"field": "comparison", "sort": ["3-23 Aug", "25-31 Aug", "1-7 Sep", "1 Jul-31 Aug", "Balochistan", "Islamabad", "Khyber Pakhtunkhwa", "Punjab", "Sindh"], "title": null, "type": "nominal"}}}], "height": 300, "title": {"text": "People in Pakistan's 2022 flood zones", "subtitle": "Our WorldPop count against UNOSAT's published counts"}, "width": 520, "$schema": "https://vega.github.io/schema/vega-lite/v6.4.1.json", "datasets": {"data-d285a7403ed98ae579761d64a864032b": [{"x": 0}], "data-22e07a0aa65627f6475596550227edca": [{"comparison": "3-23 Aug", "published": 19368010, "people": 19623231.434914634, "difference": 0.013177473313708221, "group": "Whole country"}, {"comparison": "25-31 Aug", "published": 23717896, "people": 23934430.238155954, "difference": 0.009129571955115878, "group": "Whole country"}, {"comparison": "1-7 Sep", "published": 21814554, "people": 22001098.27618521, "difference": 0.008551367870514914, "group": "Whole country"}, {"comparison": "1 Jul-31 Aug", "published": 33000000, "people": 33632504.27308398, "difference": 0.01916679615406003, "group": "Whole country"}, {"comparison": "Balochistan", "published": 734410, "people": 750126.1101835165, "difference": 0.02139964077765355, "group": "3-23 Aug, by province"}, {"comparison": "Islamabad", "published": 8940, "people": 9429.229793852295, "difference": 0.054723690587505036, "group": "3-23 Aug, by province"}, {"comparison": "Khyber Pakhtunkhwa", "published": 690330, "people": 697893.1228659055, "difference": 0.010955807897535363, "group": "3-23 Aug, by province"}, {"comparison": "Punjab", "published": 7198590, "people": 7332499.913323722, "difference": 0.01860224201179972, "group": "3-23 Aug, by province"}, {"comparison": "Sindh", "published": 10735750, "people": 10819341.157697074, "difference": 0.007786242945027055, "group": "3-23 Aug, by province"}]}};
+      var embedOpt = {"mode": "vega-lite"};
+
+      function showError(el, error){
+          el.innerHTML = ('<div style="color:red;">'
+                          + '<p>JavaScript Error: ' + error.message + '</p>'
+                          + "<p>This usually means there's a typo in your chart specification. "
+                          + "See the javascript console for the full traceback.</p>"
+                          + '</div>');
+          throw error;
+      }
+      const el = document.getElementById('vis');
+      vegaEmbed("#vis", spec, embedOpt)
+        .catch(error => showError(el, error));
+    })(vegaEmbed);
+
+  </script>
+</body>
+</html>
