@@ -19,13 +19,13 @@ footprints = gpd.read_file("footprints.geojson")
 exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 
 # Show the results
-exposed[["name", "population"]].head(2)
+exposed.set_index("name")[["population"]].head(2)
 ```
 
-| | name | population |
-| --- | --- | ---: |
-| 0 | A | 1234.0 |
-| 1 | B | 5678.0 |
+| name | population |
+| --- | ---: |
+| A | 1234.0 |
+| B | 5678.0 |
 
 ## Installation
 
@@ -99,6 +99,7 @@ exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 (
     exposed.sort_values("population", ascending=False)
     .loc[:, ["name", "population"]]
+    .set_index("name")
     .head(5)
     .round({"population": -3})
     .astype({"population": int})
@@ -107,13 +108,13 @@ exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 
 WorldPop's 2020 estimates of residents, rounded to the nearest 1,000 people:
 
-| | name | population |
-| --- | --- | ---: |
-| 1 | California | 41194000 |
-| 0 | Texas | 30917000 |
-| 12 | Florida | 22284000 |
-| 10 | New York | 19762000 |
-| 13 | Illinois | 13398000 |
+| name | population |
+| --- | ---: |
+| California | 41194000 |
+| Texas | 30917000 |
+| Florida | 22284000 |
+| New York | 19762000 |
+| Illinois | 13398000 |
 
 ## Raster band footprints
 
