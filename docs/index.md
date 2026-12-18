@@ -181,10 +181,10 @@ degrees. This example uses quarter-degree cells:
 population = pe.sum_population_to_grid("worldpop-global-1km:2020", cell_size=0.25)
 ```
 
-The map shows WorldPop's 2020 estimates. Light gray means there is no population
-data. The color scale uses increasingly larger steps.
-
-![WorldPop 2020 population estimates in quarter-degree cells on a globe.](images/worldpop-quarter-degree.png)
+```{image} images/worldpop-quarter-degree.png
+:alt: WorldPop 2020 population estimates in quarter-degree cells on a globe.
+:width: 577px
+```
 
 Open and plot a simulated climate grid
 ({download}`download the sample generator <examples/generate_climate.py>`):

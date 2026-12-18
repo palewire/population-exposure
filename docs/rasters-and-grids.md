@@ -368,7 +368,9 @@ plt.savefig("grid-points.png", dpi=150, bbox_inches="tight", pad_inches=0)
 ## Plot the population globe
 
 After running the quarter-degree population example on the homepage, this
-code plots its `population` table. Coastlines come from Natural Earth.
+code plots its `population` table. Coastlines come from Natural Earth. Gray
+areas have no population data. Some abrupt changes follow country borders in
+the source data, including in Egypt's Western Desert.
 
 ```python
 import geopandas as gpd
@@ -438,7 +440,7 @@ bar.set_ticks([1, 101, 10_001, 1_000_001, 10_000_001])
 bar.set_ticklabels(["0", "100", "10k", "1m", "10m+"])
 bar.ax.tick_params(labelsize=8, length=2)
 bar.set_label("Estimated people per cell", fontsize=9, labelpad=2)
-plt.savefig("worldpop-quarter-degree.png", dpi=100, facecolor="white")
+plt.savefig("worldpop-quarter-degree.png", dpi=300, facecolor="white")
 ```
 
 ## Sum population onto a grid
