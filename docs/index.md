@@ -8,7 +8,7 @@ Add population counts to footprint tables, map shapes (polygons), and raster cel
 pip install population-exposure
 ```
 
-Python 3.11 or newer is required.
+Python 3.12 or newer is required.
 
 ## Quick start with a registry source
 

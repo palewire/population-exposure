@@ -109,7 +109,7 @@ release-check: ## Check world and US population totals in real files (CACHE=fold
 minimum-dependency-check: ## Run tests with the lowest compatible direct dependencies
 	@set -eu; \
 	temp_dir=$$(mktemp -d); trap 'rm -rf "$$temp_dir"' EXIT; \
-	python_version="$(if $(UV_PYTHON),$(UV_PYTHON),3.11)"; \
+	python_version="$(if $(UV_PYTHON),$(UV_PYTHON),3.12)"; \
 	$(UV) venv --python "$$python_version" "$$temp_dir/venv"; \
 	$(UV) pip install --python "$$temp_dir/venv/bin/python" --resolution lowest-direct --editable .; \
 	$(UV) pip install --python "$$temp_dir/venv/bin/python" --group test --resolution highest; \

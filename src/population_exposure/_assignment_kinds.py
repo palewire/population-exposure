@@ -27,7 +27,7 @@ from enum import Flag, auto
 from functools import singledispatch
 from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, ClassVar, Literal, cast
 
 import geopandas as gpd
 import numpy as np
@@ -48,8 +48,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from population_exposure.grid import PopulationSource
-
-_Value = TypeVar("_Value")
 
 
 class Scope(Flag):
@@ -203,13 +201,13 @@ def _check_tolerance(name: str, value: object) -> None:
         raise ValueError(f"{name} must be a real number of zero or more.")
 
 
-def _option(
-    default: _Value,
+def _option[Value](
+    default: Value,
     scope: Scope,
     check: Callable[[str, object], None] | None = None,
     *,
     rejected_late: bool = False,
-) -> _Value:
+) -> Value:
     """Declare one option of ``AssignmentOptions`` in a single place.
 
     Args:

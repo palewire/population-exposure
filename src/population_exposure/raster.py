@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, TypeAlias
+from typing import TYPE_CHECKING
 
 import numpy as np
 import rasterio
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
     from population_exposure.grid import PopulationSource
 
-RasterSource: TypeAlias = str | PathLike[str] | DatasetReader
+type RasterSource = str | PathLike[str] | DatasetReader
 
 
 @dataclass(frozen=True, slots=True)

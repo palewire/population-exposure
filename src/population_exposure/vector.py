@@ -6,7 +6,7 @@ zone or a wildfire boundary.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, TypeAlias, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import geopandas as gpd
 import numpy as np
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
     from population_exposure.grid import PopulationSource
 
 _POLYGON_TYPES = frozenset({"Polygon", "MultiPolygon"})
-AntimeridianMode: TypeAlias = Literal["error", "split"]
+type AntimeridianMode = Literal["error", "split"]
 
 _COVERAGE_COLUMNS = (COVERAGE_FRACTION_COLUMN, COVERAGE_COMPLETE_COLUMN)
 _DATA_COLUMNS = (DATA_FRACTION_COLUMN, DATA_COMPLETE_COLUMN)
