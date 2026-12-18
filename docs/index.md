@@ -18,14 +18,14 @@ footprints = gpd.read_file("footprints.geojson")
 # Add population estimates from a supported dataset.
 exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 
-# Show the results
-exposed.set_index("name")[["population"]].head(2)
+# Format and show the results
+exposed.set_index("name")[["population"]].head(2).map("{:,}".format)
 ```
 
 | name | population |
 | --- | ---: |
-| A | 1234.0 |
-| B | 5678.0 |
+| A | 1,234.0 |
+| B | 5,678.0 |
 
 ## Installation
 
@@ -80,41 +80,36 @@ exposed = pe.assign_population(footprints, "/path/to/your/population.tif")
 ## Vector geometry footprints
 
 The assignment function accepts GeoPandas dataframes with a geometry column.
+This example uses a local file of state boundaries with a `name` column.
 
 ```python
-# Open the state boundaries from the U.S. Census Bureau.
-footprints = (
-    gpd.read_file(
-        "https://www2.census.gov/geo/tiger/GENZ2023/shp/cb_2023_us_state_20m.zip"
-    )
-    .query("STUSPS not in ['DC', 'PR']")
-    .rename(columns={"NAME": "name"})
-    .to_crs("EPSG:4326")
-)
+# Open the state boundaries.
+footprints = gpd.read_file("states.geojson")
 
 # Add population estimates from WorldPop.
 exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 
-# Show the five most populous states.
+# Format and show the five most populous states.
 (
     exposed.sort_values("population", ascending=False)
     .loc[:, ["name", "population"]]
     .set_index("name")
     .head(5)
     .round({"population": -3})
-    .astype({"population": int})
+    .map("{:,.0f}".format)
 )
 ```
 
-WorldPop's 2020 estimates of residents, rounded to the nearest 1,000 people:
+WorldPop's 2020 estimates of residents using U.S. Census Bureau state
+boundaries, rounded to the nearest 1,000 people:
 
 | name | population |
 | --- | ---: |
-| California | 41194000 |
-| Texas | 30917000 |
-| Florida | 22284000 |
-| New York | 19762000 |
-| Illinois | 13398000 |
+| California | 41,194,000 |
+| Texas | 30,917,000 |
+| Florida | 22,284,000 |
+| New York | 19,762,000 |
+| Illinois | 13,398,000 |
 
 ## Raster band footprints
 
@@ -124,6 +119,10 @@ data as GeoTIFF files.
 ```python
 import matplotlib.pyplot as plt
 import rasterio
+from rasterio.plot import plotting_extent
+
+# Use Louisiana's boundary from the state example above.
+louisiana = footprints.query("name == 'Louisiana'")
 
 # The path to a raster data file.
 footprints = "louisiana-flood-depth.tif"
@@ -131,11 +130,16 @@ footprints = "louisiana-flood-depth.tif"
 # Plotted here is a simulated example.
 with rasterio.open(footprints) as raster:
     depth = raster.read(1, masked=True)
+    extent = plotting_extent(raster)
+    louisiana = louisiana.to_crs(raster.crs)
 
 plt.colorbar(
-    plt.imshow(depth, cmap="Blues", vmin=0),
+    plt.imshow(depth, extent=extent, cmap="Blues", vmin=0),
     label="Flood depth (inches)",
+    orientation="horizontal",
 )
+louisiana.boundary.plot(ax=plt.gca(), color="#555555", linewidth=0.5, aspect=None)
+plt.axis("off")
 plt.show()
 ```
 
@@ -171,7 +175,6 @@ exposed.population.where(exposed.footprint > 6).plot(
     add_colorbar=False,
 )
 plt.axis("off")
-plt.title("Estimated population")
 plt.show()
 ```
 
