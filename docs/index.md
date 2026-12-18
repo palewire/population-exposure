@@ -157,6 +157,26 @@ plt.show()
 
 ![WorldPop 2020 population estimates, with those in the simulated flood area in blue.](images/louisiana-population.png)
 
+## Gridded footprints
+
+Add population estimates to climate data stored in a table:
+
+```python
+import pandas as pd
+
+# Open climate data in quarter-degree cells.
+footprints = pd.read_csv("climate.csv")
+
+# Sum a population raster in longitude and latitude degrees.
+population = pe.sum_population_to_grid("population.tif", cell_size=0.25)
+
+# Add population estimates to the climate data.
+exposed = pe.assign_population(footprints, population)
+```
+
+The tables must use the same quarter-degree cell centers and matching
+`longitude` and `latitude` values.
+
 ## More information
 
 - [Assignment and data coverage](assignment.md)
