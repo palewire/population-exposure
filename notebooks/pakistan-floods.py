@@ -135,9 +135,11 @@ areas = pd.DataFrame(
 areas.round(0)
 
 # %% [markdown]
-# The first three areas agree with UNOSAT's printed areas to within 0.2 percent,
-# so these are the same shapes. UNOSAT's July-August total is printed only as
-# "about 85,000 square km", and ours is within 2 percent of that.
+# This is a check that the total area is consistent, not proof that the shapes
+# are identical. Equal areas could still cover different ground. The first three
+# areas agree with UNOSAT's printed areas to within 0.2 percent. UNOSAT's
+# July-August total is printed only as "about 85,000 square km", and ours is
+# within 2 percent of that.
 #
 # Two other UNOSAT files did not pass this check, so we leave them out.
 # UNOSAT's full package holds a 1-31 August extent of about 83,900 square km,
@@ -226,8 +228,9 @@ provinces.round({"people": 0, "difference": 3})
 # **Why a little high?** We cannot say. UNOSAT counted only its cloud-free
 # analysis area and used the boundary files of Pakistan's census office. We
 # used OCHA's boundaries and did not clip to the cloud-free area. Either could
-# add up to a percent or two. UNOSAT's "about 33 million" is also rounded, so
-# the July-August gap is within what the rounding allows.
+# add up to a percent or two. UNOSAT's July-August count is printed only as
+# "about 33 million" with no stated rounding rule, so we do not read the +1.9
+# percent for that period as inside or outside any rounding range.
 
 # %% [markdown]
 # ## Chart
