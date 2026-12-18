@@ -47,6 +47,15 @@ a large download. Some sources require a key or token to access.
 exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 ```
 
+The complete list of supported sources:
+
+| Name | Slug | Years | Source |
+| --- | --- | --- | --- |
+| [WorldPop Global](https://hub.worldpop.org/geodata/listing?id=64) | `worldpop-global-1km` | 2000-2020, yearly | WorldPop and CIESIN |
+| [GHS-POP](https://data.jrc.ec.europa.eu/dataset/2ff68a52-5b5b-4a22-8f40-c41da8332cfe) | `ghsl-r2023a-mollweide-1km` | 1975-2020, every five years | European Commission Joint Research Centre |
+| [Gridded Population of the World](https://sedac.ciesin.columbia.edu/data/set/gpw-v4-population-count-rev11) | `gpwv4-r11-count` | 2000, 2005, 2010, 2015, 2020 | CIESIN, Columbia University and NASA SEDAC |
+| [LandScan Global](https://landscan.ornl.gov/) | `landscan-global` | 2000-2024, yearly; 2026 | Oak Ridge National Laboratory |
+
 Or download the data once and reuse the saved file to avoid waiting for
 another download:
 
@@ -57,19 +66,6 @@ population = pe.populations.download("worldpop-global-1km:2020")
 # Add population estimates to the footprints.
 exposed = pe.assign_population(footprints, population)
 ```
-
-The complete list of supported sources:
-
-| Name | Slug | Years | Source |
-| --- | --- | --- | --- |
-| [WorldPop Global](https://hub.worldpop.org/geodata/listing?id=64) | `worldpop-global-1km` | 2000-2020, yearly | WorldPop and CIESIN |
-| [GHS-POP](https://data.jrc.ec.europa.eu/dataset/2ff68a52-5b5b-4a22-8f40-c41da8332cfe) | `ghsl-r2023a-mollweide-1km` | 1975-2020, every five years | European Commission Joint Research Centre |
-| [Gridded Population of the World](https://sedac.ciesin.columbia.edu/data/set/gpw-v4-population-count-rev11) | `gpwv4-r11-count` | 2000, 2005, 2010, 2015, 2020 | CIESIN, Columbia University and NASA SEDAC |
-| [LandScan Global](https://landscan.ornl.gov/) | `landscan-global` | 2000-2024, yearly; 2026 | Oak Ridge National Laboratory |
-
-WorldPop estimates where people live. LandScan estimates the average number
-present over a day, not who was there at a particular moment. Use
-`populations.info()` for details about a source.
 
 You can use your own population data by passing a population-count GeoTIFF
 path to `assign_population()`.
