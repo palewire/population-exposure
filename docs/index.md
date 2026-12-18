@@ -159,32 +159,24 @@ inches:
 ```python
 from matplotlib.colors import LinearSegmentedColormap
 
-flooded = (exposed.footprint > 6) & exposed.population.notnull()
-
 exposed.population.plot(
     cmap=LinearSegmentedColormap.from_list("population", ["#e5e5e5", "#999999"]),
     robust=True,
     add_labels=False,
-    cbar_kwargs={"label": "Estimated people per cell"},
+    add_colorbar=False,
 )
-plt.pcolormesh(
-    exposed.x,
-    exposed.y,
-    flooded.where(flooded),
-    cmap="Blues",
-    vmin=0,
-    vmax=1,
-    alpha=0.6,
+exposed.population.where(exposed.footprint > 6).plot(
+    cmap=LinearSegmentedColormap.from_list("flooded", ["#c6dbef", "#08306b"]),
+    robust=True,
+    add_labels=False,
+    add_colorbar=False,
 )
 plt.axis("off")
 plt.title("Estimated population")
 plt.show()
 ```
 
-![WorldPop 2020 population estimates with simulated flooding highlighted.](images/louisiana-population.png)
-
-Blue marks the simulated flood. White areas have no population estimate. The
-darkest shade includes cells above the top of the scale.
+![WorldPop 2020 population estimates, with those in the simulated flood area in blue.](images/louisiana-population.png)
 
 ## More information
 
