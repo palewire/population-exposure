@@ -8,8 +8,11 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from rasterio.enums import Resampling
+from rasterio.errors import CRSError
 from rasterio.vrt import WarpedVRT
+from rasterio.warp import transform_bounds
 from rasterio.windows import Window
+from rasterio.windows import bounds as window_bounds
 from rasterio.windows import transform as window_transform
 
 if TYPE_CHECKING:
@@ -23,6 +26,13 @@ _DEFAULT_BLOCK_SHAPE = (256, 256)
 # Reading in blocks smaller than this costs more in set-up than it saves. A file
 # stored one row at a time (such as GPW) would otherwise get millions of blocks.
 _SMALLEST_BLOCK_SHAPE = (64, 64)
+# The most population cells one warped view may reach over. GDAL holds every
+# source cell under a view in memory while it adds them up, so a block of coarse
+# footprint cells over a fine population file is cut in half until it fits. On
+# world files this kept peak memory near 5 GB, against 24 GB without a limit,
+# and was no slower. Smaller limits saved more memory but took up to twice as
+# long, because each view has its own set-up cost (measured in #158).
+_MOST_SOURCE_CELLS = 4096 * 4096
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,29 +107,6 @@ class BlockGrid:
                     (column, min(column + block_width, width)),
                 )
 
-    def split(self, window: Window) -> Iterator[Window]:
-        """Cut a window into blocks no larger than the block size.
-
-        Args:
-            window: The window to cut. Its offsets and sizes are whole numbers.
-
-        Yields:
-            Blocks that together cover the window.
-
-        Examples:
-            >>> len(list(BlockGrid((9, 9), (3, 3)).split(Window(2, 2, 5, 5))))
-            4
-        """
-        (row_start, row_stop), (col_start, col_stop) = window.toranges()
-        row_start, row_stop = int(row_start), int(row_stop)
-        col_start, col_stop = int(col_start), int(col_stop)
-        for row in range(row_start, row_stop, self.block_shape[0]):
-            for column in range(col_start, col_stop, self.block_shape[1]):
-                yield Window.from_slices(
-                    (row, min(row + self.block_shape[0], row_stop)),
-                    (column, min(column + self.block_shape[1], col_stop)),
-                )
-
 
 @dataclass(frozen=True, slots=True)
 class AlignedPopulation:
@@ -141,9 +128,10 @@ class AlignedPopulation:
         """Yield a view of the population raster on one block of the footprint grid.
 
         The view is virtual. Nothing is copied to disk. Values are worked out
-        as they are read. Each view covers only one small block, so memory
-        use stays small on large grids. Bigger views were measured and were
-        not faster. The GDAL inside Rasterio 1.4.x also lost part of the last
+        as they are read. Each view covers one small block, so memory use
+        stays small on large grids. Bigger views were measured and were not
+        faster. A block of coarse footprint cells is cut smaller first, by
+        ``pieces``, so no view reaches over too much of the population file. The GDAL inside Rasterio 1.4.x also lost part of the last
         source column when one large view was warped in a single step. The
         package now requires Rasterio 1.5, which fixes that. Block windows
         hold whole numbers, so their sizes are converted with ``int``.
@@ -170,6 +158,88 @@ class AlignedPopulation:
             warp_mem_limit=64,
         ) as view:
             yield view
+
+    def source_cells(self, window: Window) -> float:
+        """Estimate how many population cells a block of footprint cells reaches over.
+
+        The block's edges are moved into the population coordinate system and
+        cut to the population raster, then measured in population cells.
+
+        Args:
+            window: A block of footprint cells.
+
+        Returns:
+            About how many population cells sit under the block. Zero if the
+            block is entirely off the population raster. Infinity is never
+            returned: if the edges cannot be moved into the population
+            coordinate system, the whole population raster is counted.
+
+        Examples:
+            >>> aligned.source_cells(Window(0, 0, 10, 10))  # doctest: +SKIP
+            400.0
+        """
+        left, bottom, right, top = window_bounds(window, self.transform)
+        if self.population.crs != self.crs:
+            try:
+                left, bottom, right, top = transform_bounds(
+                    self.crs,
+                    self.population.crs,
+                    left,
+                    bottom,
+                    right,
+                    top,
+                    densify_pts=21,
+                )
+            except CRSError:  # pragma: no cover
+                return float(self.population.width * self.population.height)
+        edges = self.population.bounds
+        width = min(right, edges.right) - max(left, edges.left)
+        height = min(top, edges.top) - max(bottom, edges.bottom)
+        if not (np.isfinite(width) and np.isfinite(height)):  # pragma: no cover
+            return float(self.population.width * self.population.height)
+        if width <= 0 or height <= 0:
+            return 0.0
+        cell_width, cell_height = (float(size) for size in self.population.res)
+        return float(width / cell_width) * float(height / cell_height)
+
+    def pieces(self, window: Window) -> Iterator[Window]:
+        """Cut a block into halves until each one reaches over few enough population cells.
+
+        Each cut halves the longer side. A single footprint cell is never cut,
+        even if it covers more population cells than the limit.
+
+        Args:
+            window: A block of footprint cells.
+
+        Yields:
+            Blocks that together cover the window, each reaching over at most
+            ``_MOST_SOURCE_CELLS`` population cells, except single cells.
+
+        Examples:
+            >>> len(list(aligned.pieces(Window(0, 0, 10, 10))))  # doctest: +SKIP
+            1
+        """
+        height, width = int(window.height), int(window.width)
+        if (height == 1 and width == 1) or self.source_cells(
+            window
+        ) <= _MOST_SOURCE_CELLS:
+            yield window
+            return
+        row, column = int(window.row_off), int(window.col_off)
+        if height >= width:
+            half = height // 2
+            first = Window.from_slices((row, row + half), (column, column + width))
+            second = Window.from_slices(
+                (row + half, row + height), (column, column + width)
+            )
+        else:
+            half = width // 2
+            first = Window.from_slices((row, row + height), (column, column + half))
+            second = Window.from_slices(
+                (row, row + height), (column + half, column + width)
+            )
+        yield from self.pieces(first)
+        yield from self.pieces(second)
 
     def read(self, window: Window) -> np.ma.MaskedArray:
         """Read the population values on one block of cells.
@@ -208,7 +278,9 @@ class AlignedPopulation:
             (10, 10)
         """
         values = np.full(grid.shape, np.nan, dtype="float64")
-        for window in grid.windows():
+        for window in (
+            piece for block in grid.windows() for piece in self.pieces(block)
+        ):
             block = self.read(window)
             valid = np.asarray(block.compressed(), dtype=float)
             if not np.isfinite(valid).all():  # pragma: no cover

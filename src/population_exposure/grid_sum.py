@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from pyproj import CRS
 from shapely.geometry import MultiPolygon, box
 
+from population_exposure._coverage import MAX_CELLS_IN_MEMORY
 from population_exposure._crs import LongitudeCircle
 from population_exposure._raster_checks import (
     SAME_CRS_CONSERVATION_TOLERANCE,
@@ -43,8 +44,6 @@ if TYPE_CHECKING:
 # Rounding noise allowed when deciding where a raster edge falls on the grid.
 _EDGE_ROUNDING = 1e-9
 
-# Most of the map cells exactextract may hold in memory at one time.
-_MAX_CELLS_IN_MEMORY = 1_000_000
 
 # How close to the end of a longitude range a longitude may be, in degrees, and
 # still count as sitting on it.
@@ -589,7 +588,7 @@ class GridSums:
             targets,
             ["sum", "count"],
             strategy="feature-sequential",
-            max_cells_in_memory=_MAX_CELLS_IN_MEMORY,
+            max_cells_in_memory=MAX_CELLS_IN_MEMORY,
             output="pandas",
         )
         counted = np.zeros(len(footprints))

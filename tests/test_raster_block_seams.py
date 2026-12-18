@@ -140,3 +140,113 @@ def test_a_file_stored_one_row_at_a_time_is_not_read_one_row_at_a_time(
     assert strip_total == pytest.approx(float(values.sum()))
     assert strip_total == pytest.approx(tile_total)
     assert strip_reads <= 4 * len(reads)
+
+
+@pytest.mark.parametrize("factor", [3, 5, 10])
+def test_coarse_footprint_cells_match_a_block_sum_when_blocks_are_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, factor: int
+) -> None:
+    """Cutting blocks to limit memory keeps every cell's count exact."""
+    import population_exposure as pe
+    from population_exposure import _blocks
+
+    rng = np.random.default_rng(158)
+    values = rng.integers(1, 1000, size=(600, 1200))
+    population = write_tiled(tmp_path / "population.tif", values, 0.3, 512, "int32")
+    shape = (600 // factor, 1200 // factor)
+    footprint = write_tiled(
+        tmp_path / "footprint.tif", np.ones(shape), 0.3 * factor, 256, "float32"
+    )
+
+    views: list[int] = []
+    original = _blocks.AlignedPopulation.view
+
+    def counting_view(*args, **kwargs):
+        views.append(1)
+        return original(*args, **kwargs)
+
+    # A tiny limit forces many cuts on a small test file.
+    monkeypatch.setattr(_blocks, "_MOST_SOURCE_CELLS", 400)
+    monkeypatch.setattr(_blocks.AlignedPopulation, "view", counting_view)
+    result = pe.assign_population(footprint, population)
+
+    expected = values.reshape(shape[0], factor, shape[1], factor).sum(axis=(1, 3))
+    np.testing.assert_allclose(result["population"].to_numpy(), expected, atol=1e-6)
+    assert len(views) > 1
+
+
+def test_cut_blocks_stay_within_the_reprojection_allowance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cut blocks still count within the allowed difference when reprojecting.
+
+    Each view edge adds a little of GDAL's approximation when the coordinate
+    systems differ, so many small views drift a little further from the
+    covered total than a few large ones. They must stay inside the allowance.
+    """
+    import population_exposure as pe
+    from population_exposure import _blocks
+
+    rng = np.random.default_rng(159)
+    values = rng.integers(1, 1000, size=(600, 1200))
+    population = write_tiled(tmp_path / "population.tif", values, 0.3, 512, "int32")
+    footprint = tmp_path / "footprint.tif"
+    with rasterio.open(
+        footprint,
+        "w",
+        driver="GTiff",
+        height=40,
+        width=60,
+        count=1,
+        dtype="uint8",
+        crs="EPSG:3857",
+        transform=from_origin(-3_000_000, 6_000_000, 100_000, 100_000),
+    ) as dataset:
+        dataset.write(np.ones((40, 60), dtype="uint8"), 1)
+
+    monkeypatch.setattr(_blocks, "_MOST_SOURCE_CELLS", 400)
+    cut = pe.assign_population(footprint, population, allow_reprojection=True)
+    record = cut.attrs["population_assignment"]
+
+    assert record["conservation_relative_difference"] < 1e-3
+    assert record["aligned_total"] == pytest.approx(record["covered_total"], rel=1e-3)
+
+
+def test_pieces_cover_the_block_and_never_cut_one_cell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pieces add up to the block, and a single cell is kept whole."""
+    from rasterio.windows import Window
+
+    from population_exposure import _blocks
+
+    rng = np.random.default_rng(160)
+    population = write_tiled(
+        tmp_path / "population.tif",
+        rng.integers(1, 10, size=(600, 1200)),
+        0.3,
+        512,
+        "int32",
+    )
+    monkeypatch.setattr(_blocks, "_MOST_SOURCE_CELLS", 400)
+    with rasterio.open(population) as reader:
+        # Each footprint cell is 3 degrees, so it covers 10 by 10 population cells.
+        aligned = _blocks.AlignedPopulation(
+            reader, reader.crs, from_origin(-180, 90, 3.0, 3.0)
+        )
+        pieces = list(aligned.pieces(Window(0, 0, 37, 23)))
+        assert len(pieces) > 1
+        assert sum(int(p.width) * int(p.height) for p in pieces) == 37 * 23
+        assert all(aligned.source_cells(p) <= 400 for p in pieces)
+
+        # One 30-degree cell covers 100 by 100 population cells, over the limit,
+        # but a single cell is never cut.
+        coarse = _blocks.AlignedPopulation(
+            reader, reader.crs, from_origin(-180, 90, 30.0, 30.0)
+        )
+        one_cell = Window(0, 0, 1, 1)
+        assert coarse.source_cells(one_cell) == pytest.approx(10_000)
+        assert list(coarse.pieces(one_cell)) == [one_cell]
+
+        # A block entirely past the edge of the population raster reaches over nothing.
+        assert aligned.source_cells(Window(500, 500, 1, 1)) == 0.0
