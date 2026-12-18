@@ -157,10 +157,12 @@ Plot the population and highlight cells where the simulated flood exceeds six
 inches:
 
 ```python
+from matplotlib.colors import LinearSegmentedColormap
+
 flooded = (exposed.footprint > 6) & exposed.population.notnull()
 
 exposed.population.plot(
-    cmap="YlOrRd",
+    cmap=LinearSegmentedColormap.from_list("population", ["#e5e5e5", "#000000"]),
     robust=True,
     add_labels=False,
     cbar_kwargs={"label": "Estimated people per cell"},
@@ -182,7 +184,7 @@ plt.show()
 ![WorldPop 2020 population estimates with simulated flooding highlighted.](images/louisiana-population.png)
 
 Blue marks the simulated flood. White areas have no population estimate. The
-darkest red includes cells above the top of the scale.
+darkest shade includes cells above the top of the scale.
 
 ## More information
 
