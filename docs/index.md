@@ -29,7 +29,7 @@ exposed[["name", "population"]].head(2)
 
 ## Installation
 
-The population-exposure library requires Python 3.11 or above. You can install
+The population-exposure library requires Python 3.12 or above. You can install
 it directly from the [Python Package Index](https://pypi.org/project/population-exposure/):
 
 ```console
@@ -140,17 +140,15 @@ plt.show()
 
 ![Simulated flood depths across Louisiana, with a scale in inches.](images/louisiana-flood-depth.png)
 
-For a GeoTIFF, `assign_population()` estimates the population in each cell.
+For a GeoTIFF, `assign_population()` returns the footprint and estimated
+population for each cell.
 
 ```python
 # Add population estimates from WorldPop.
 exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 
-# Read the depths and population estimates.
-depth, population = exposed.read()
-
 # Add up the population in cells above six inches.
-population[(depth > 6).filled(False)].sum()
+exposed.population.where(exposed.footprint > 6).sum(min_count=1)
 ```
 
 Plot the population and highlight cells where the simulated flood exceeds six
