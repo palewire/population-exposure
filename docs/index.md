@@ -82,8 +82,15 @@ exposed = pe.assign_population(footprints, "/path/to/your/population.tif")
 The assignment function accepts GeoPandas dataframes with a geometry column.
 
 ```python
-# Open the boundaries of all 50 states.
-footprints = gpd.read_file("50-states.geojson")
+# Open the state boundaries from the U.S. Census Bureau.
+footprints = (
+    gpd.read_file(
+        "https://www2.census.gov/geo/tiger/GENZ2023/shp/cb_2023_us_state_20m.zip"
+    )
+    .query("STUSPS not in ['DC', 'PR']")
+    .rename(columns={"NAME": "name"})
+    .to_crs("EPSG:4326")
+)
 
 # Add population estimates from WorldPop.
 exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
@@ -93,16 +100,20 @@ exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
     exposed.sort_values("population", ascending=False)
     .loc[:, ["name", "population"]]
     .head(5)
+    .round({"population": -3})
+    .astype({"population": int})
 )
 ```
 
-| name | population |
-| --- | ---: |
-| California | ... |
-| Texas | ... |
-| Florida | ... |
-| New York | ... |
-| Pennsylvania | ... |
+WorldPop's 2020 estimates of residents, rounded to the nearest 1,000 people:
+
+| | name | population |
+| --- | --- | ---: |
+| 1 | California | 41194000 |
+| 0 | Texas | 30917000 |
+| 12 | Florida | 22284000 |
+| 10 | New York | 19762000 |
+| 13 | Illinois | 13398000 |
 
 ## Raster band footprints
 
@@ -142,15 +153,36 @@ depth, population = exposed.read()
 population[(depth > 6).filled(False)].sum()
 ```
 
-Plot the estimated population in each cell:
+Plot the population and highlight cells where the simulated flood exceeds six
+inches:
 
 ```python
+flooded = (exposed.footprint > 6) & exposed.population.notnull()
+
 exposed.population.plot(
-    cmap="Oranges",
+    cmap="YlOrRd",
+    robust=True,
+    add_labels=False,
     cbar_kwargs={"label": "Estimated people per cell"},
 )
+plt.pcolormesh(
+    exposed.x,
+    exposed.y,
+    flooded.where(flooded),
+    cmap="Blues",
+    vmin=0,
+    vmax=1,
+    alpha=0.6,
+)
+plt.axis("off")
+plt.title("Estimated population")
 plt.show()
 ```
+
+![WorldPop 2020 population estimates with simulated flooding highlighted.](images/louisiana-population.png)
+
+Blue marks the simulated flood. White areas have no population estimate. The
+darkest red includes cells above the top of the scale.
 
 ## More information
 
