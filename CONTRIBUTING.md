@@ -25,10 +25,10 @@ of its dependencies that it says it supports:
 make minimum-dependency-check
 ```
 
-This check uses Python 3.11. It installs the oldest allowed version of each
+This check uses Python 3.12. It installs the oldest allowed version of each
 library the project uses directly. Then uv picks working versions of the
 libraries those libraries need. The tools used only for testing are installed
-separately, at their newest versions that work with Python 3.11. That way the
+separately, at their newest versions that work with Python 3.12. That way the
 check tests this project and not out-of-date test tools.
 
 Install the Git hooks that come with the project. They run checks each time you

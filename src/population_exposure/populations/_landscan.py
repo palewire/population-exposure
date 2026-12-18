@@ -20,7 +20,7 @@ import json
 import re
 from enum import StrEnum
 from http.client import HTTPException
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
@@ -55,7 +55,6 @@ _EMAIL = re.compile(
     re.ASCII,
 )
 _MAX_EMAIL_LENGTH = 254
-_E = TypeVar("_E", bound=StrEnum)
 
 
 class LandScanPrimaryUse(StrEnum):
@@ -337,7 +336,7 @@ class LandScanForm(BaseModel):
         return _link_from_reply(raw, year)
 
 
-def _member(kind: type[_E], value: object, name: str) -> _E:
+def _member[E: StrEnum](kind: type[E], value: object, name: str) -> E:
     """Return the enum member that matches a member or its text value.
 
     Args:

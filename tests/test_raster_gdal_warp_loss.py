@@ -1,8 +1,8 @@
 """Tests that a wide footprint grid loses no population in the raster path.
 
-Some GDAL builds (the one inside Rasterio 1.4.x) drop part of the last source
-column when one very large view is warped in a single step. The raster path
-therefore warps one small block at a time.
+The GDAL inside Rasterio 1.4.x dropped part of the last source column when one
+very large view was warped in a single step. The package now requires Rasterio
+1.5, which fixes that, and this test guards against it coming back.
 """
 
 from __future__ import annotations

@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import replace
 from os import PathLike
-from typing import TYPE_CHECKING, TypeAlias
+from typing import TYPE_CHECKING
 
 from population_exposure.raster import open_raster
 
@@ -192,6 +192,6 @@ class PopulationGrid:
         return f"PopulationGrid({self._name!r}{state})"
 
 
-PopulationSource: TypeAlias = str | PathLike[str] | PopulationGrid
+type PopulationSource = str | PathLike[str] | PopulationGrid
 """Anything ``assign_population`` accepts for ``population`` with a raster:
 a catalog choice, the path to a GeoTIFF, or a ``PopulationGrid``."""

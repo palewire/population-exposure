@@ -16,7 +16,7 @@ an alert zone or a county. It can be a table of grid cells, a set of map shapes
 pip install population-exposure
 ```
 
-Python 3.11 or newer is required.
+Python 3.12 or newer is required.
 
 ## Quick start
 

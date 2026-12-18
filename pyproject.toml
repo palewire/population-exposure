@@ -5,18 +5,18 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "population-exposure"
 version = "0.1.0rc2"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "affine>=3.0",
     "exactextract>=0.3.0",
     "filelock>=3.16",
     "geopandas>=1.1.0",
-    "numpy>=1.26",
+    "numpy>=2.0",
     "pandas>=2.2",
     "platformdirs>=4.3",
     "pydantic>=2.7",
-    "pyproj>=3.6",
-    "rasterio>=1.4.4",
+    "pyproj>=3.7",
+    "rasterio>=1.5.0",
     "shapely>=2.1.0",
 ]
 authors = [
@@ -32,7 +32,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
@@ -97,7 +96,7 @@ where = ["src"]
 population_exposure = ["py.typed"]
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py312"
 # pydoclint (DOC) rules are still in preview, so opt in to them by name only.
 preview = true
 
@@ -229,7 +228,7 @@ DEP004 = ["click"]
 DEP002 = ["affine"]
 
 [tool.ty.environment]
-python-version = "3.11"
+python-version = "3.12"
 
 [tool.ty.src]
 include = ["src/population_exposure"]

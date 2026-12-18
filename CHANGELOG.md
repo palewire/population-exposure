@@ -8,6 +8,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Removed
 
+- Drop support for Python 3.11. The package now needs Python 3.12 or newer,
+  Rasterio 1.5.0 or newer, NumPy 2.0 or newer and pyproj 3.7 or newer. The GDAL inside Rasterio
+  1.4.x could lose people at the last column of a large warp; every Rasterio
+  1.5 release fixes it. See #155.
 - Remove the made-up table example (`examples/basic.py`), the source list example
   (`examples/catalog.py`), the matching README quick start and the "Tabular heat
   exposure" docs section. They used invented numbers or

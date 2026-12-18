@@ -141,12 +141,12 @@ class AlignedPopulation:
         """Yield a view of the population raster on one block of the footprint grid.
 
         The view is virtual. Nothing is copied to disk. Values are worked out
-        as they are read. Each view covers only one small block, because some
-        GDAL versions (the one inside Rasterio 1.4.x) lose part of the last
-        source column when a single large view is warped in one step. Making
-        one view for each block costs some speed, which was judged a fair
-        price for never losing people. Block windows hold whole numbers, so
-        their sizes are converted with ``int``.
+        as they are read. Each view covers only one small block, so memory
+        use stays small on large grids. Bigger views were measured and were
+        not faster. The GDAL inside Rasterio 1.4.x also lost part of the last
+        source column when one large view was warped in a single step. The
+        package now requires Rasterio 1.5, which fixes that. Block windows
+        hold whole numbers, so their sizes are converted with ``int``.
 
         Args:
             window: The block of footprint cells the view should cover.
