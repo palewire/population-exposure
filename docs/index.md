@@ -133,13 +133,19 @@ where the simulated flood exceeds six inches:
 import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 
+# Select population where flood depths exceed six inches.
+affected = exposed.population.where(exposed.footprint > 6)
+
+# Plot all population estimates in gray.
 exposed.population.plot(
     cmap=LinearSegmentedColormap.from_list("population", ["#e5e5e5", "#999999"]),
     robust=True,
     add_labels=False,
     add_colorbar=False,
 )
-exposed.population.where(exposed.footprint > 6).plot(
+
+# Highlight the selected population estimates in blue.
+affected.plot(
     cmap=LinearSegmentedColormap.from_list("flooded", ["#c6dbef", "#08306b"]),
     robust=True,
     add_labels=False,
