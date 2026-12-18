@@ -168,6 +168,7 @@ import numpy as np
 
 longitude = np.arange(-180, 180, 5)
 latitude = np.arange(-85, 90, 5)
+grid = np.meshgrid(longitude, latitude)
 ```
 
 ![Evenly spaced longitude and latitude points on a globe.](images/grid-points.png)
