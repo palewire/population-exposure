@@ -100,9 +100,6 @@ exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 )
 ```
 
-WorldPop's 2020 estimates of residents using U.S. Census Bureau state
-boundaries, rounded to the nearest 1,000 people:
-
 | name | population |
 | --- | ---: |
 | California | 41,194,000 |
@@ -117,49 +114,23 @@ The assignment function accepts raster footprints with bands of quantitative
 data as GeoTIFF files.
 
 ```python
-import matplotlib.pyplot as plt
-import rasterio
-from rasterio.plot import plotting_extent
-
-# Use Louisiana's boundary from the state example above.
-louisiana = footprints.query("name == 'Louisiana'")
-
 # The path to a raster data file.
 footprints = "louisiana-flood-depth.tif"
 
-# Plotted here is a simulated example.
-with rasterio.open(footprints) as raster:
-    depth = raster.read(1, masked=True)
-    extent = plotting_extent(raster)
-    louisiana = louisiana.to_crs(raster.crs)
-
-plt.colorbar(
-    plt.imshow(depth, extent=extent, cmap="Blues", vmin=0),
-    label="Flood depth (inches)",
-    orientation="horizontal",
-)
-louisiana.boundary.plot(ax=plt.gca(), color="#555555", linewidth=0.5, aspect=None)
-plt.axis("off")
-plt.show()
+# Add population estimates from WorldPop.
+exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 ```
+
+This simulated example shows fictional flood depths in Louisiana.
 
 ![Simulated flood depths across Louisiana, with a scale in inches.](images/louisiana-flood-depth.png)
 
-For a GeoTIFF, `assign_population()` returns the footprint and estimated
-population for each cell.
+For a GeoTIFF, `assign_population()` returns an xarray Dataset with the footprint
+value and population estimate for each cell. This example highlights cells
+where the simulated flood exceeds six inches:
 
 ```python
-# Add population estimates from WorldPop.
-exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
-
-# Add up the population in cells above six inches.
-exposed.population.where(exposed.footprint > 6).sum(min_count=1)
-```
-
-Plot the population and highlight cells where the simulated flood exceeds six
-inches:
-
-```python
+import matplotlib.pyplot as plt
 from matplotlib.colors import LinearSegmentedColormap
 
 exposed.population.plot(
