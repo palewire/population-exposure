@@ -186,27 +186,31 @@ class AlignedPopulation:
         with self.view(window) as view:
             return view.read(1, masked=True)
 
-    def total(self, grid: BlockGrid) -> float:
-        """Add up the population on the footprint grid, one block at a time.
+    def read_grid(self, grid: BlockGrid) -> np.ndarray:
+        """Read the population on every cell of the footprint grid, one block at a time.
+
+        Each block is warped once and copied into one array that covers the
+        whole grid, so the result can be kept without warping again.
 
         Args:
             grid: The footprint grid and its block size.
 
         Returns:
-            The total population on the footprint grid.
+            A float64 array with the shape of the footprint grid. Cells with no
+            data hold ``NaN``.
 
         Raises:
             ValueError: If the population on the footprint grid has values that
                 are negative or not real numbers.
 
         Examples:
-            >>> aligned.total(BlockGrid((10, 10), (5, 5)))  # doctest: +SKIP
-            10.0
+            >>> aligned.read_grid(BlockGrid((10, 10), (5, 5))).shape  # doctest: +SKIP
+            (10, 10)
         """
-        total = 0.0
+        values = np.full(grid.shape, np.nan, dtype="float64")
         for window in grid.windows():
-            values = self.read(window)
-            valid = np.asarray(values.compressed(), dtype=float)
+            block = self.read(window)
+            valid = np.asarray(block.compressed(), dtype=float)
             if not np.isfinite(valid).all():  # pragma: no cover
                 raise ValueError(
                     "Population on the footprint grid has values that are not "
@@ -216,5 +220,10 @@ class AlignedPopulation:
                 raise ValueError(
                     "Population on the footprint grid has negative values."
                 )
-            total += float(valid.sum(dtype=np.float64))
-        return total
+            (row_start, row_stop), (col_start, col_stop) = (
+                (int(low), int(high)) for low, high in window.toranges()
+            )
+            values[row_start:row_stop, col_start:col_stop] = np.ma.filled(
+                block.astype("float64"), np.nan
+            )
+        return values

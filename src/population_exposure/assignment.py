@@ -20,10 +20,10 @@ if TYPE_CHECKING:
 
     import geopandas as gpd
     import pandas as pd
+    import xarray as xr
     from rasterio.io import DatasetReader
 
     from population_exposure.grid import PopulationSource
-    from population_exposure.raster import RasterAssignment
 
 
 @overload
@@ -86,11 +86,11 @@ def assign_population(
     allow_missing_population_data: bool = False,
     footprint_band: int | None = None,
     conservation_tolerance: float | None = None,
-) -> RasterAssignment:
+) -> xr.Dataset:
     # Add population to an open raster reader.
     #
     # This signature covers an open Rasterio reader footprint with a population
-    # raster. It returns a ``RasterAssignment``. It is listed on its own so that
+    # raster. It returns an xarray ``Dataset``. It is listed on its own so that
     # editors and type checkers know that this kind of input gives this kind of
     # result.
     ...
@@ -110,11 +110,11 @@ def assign_population(
     allow_missing_population_data: bool = False,
     footprint_band: int | None = None,
     conservation_tolerance: float | None = None,
-) -> RasterAssignment:
+) -> xr.Dataset:
     # Add population to the path of a GeoTIFF.
     #
     # This signature covers a path to a GeoTIFF footprint. It returns a
-    # ``RasterAssignment``. Paths to any other kind of file are refused. It is
+    # xarray ``Dataset``. Paths to any other kind of file are refused. It is
     # listed on its own so that editors and type checkers know what this kind
     # of input gives.
     ...
@@ -133,7 +133,7 @@ def assign_population(
     allow_missing_population_data: bool = False,
     footprint_band: int | None = None,
     conservation_tolerance: float | None = None,
-) -> pd.DataFrame | gpd.GeoDataFrame | RasterAssignment:
+) -> pd.DataFrame | gpd.GeoDataFrame | xr.Dataset:
     """Add an estimated population to each footprint and return the result.
 
     The footprint is the area you want a population count for, such as a
@@ -188,9 +188,9 @@ def assign_population(
        * - A table and a population table
          - A pandas table (DataFrame)
        * - An open raster reader
-         - A ``RasterAssignment``
+         - An xarray ``Dataset``
        * - A file path
-         - A ``RasterAssignment``
+         - An xarray ``Dataset``
 
     A file path must be a GeoTIFF ending in ``.tif`` or ``.tiff``. The package
     does not open map-shape files or guess file types. To use map shapes, load
@@ -208,7 +208,9 @@ def assign_population(
             ``PopulationGrid``.
         cell_columns: One key column, or a list of key columns, used only for
             table footprints.
-        population_column: Name of the population column to add.
+        population_column: Name of the population column to add. For a
+            raster footprint, it names the population variable in the
+            Dataset, and it cannot be ``"footprint"``, ``"x"``, ``"y"`` or ``"spatial_ref"``.
         antimeridian: For vector footprints in longitude and latitude, the
             antimeridian is the line where longitude jumps between 180 and
             -180. ``"error"`` is the safe default and rejects shapes that
@@ -245,9 +247,11 @@ def assign_population(
             ``1e-6``, or ``1e-3`` when reprojection is used.
 
     Returns:
-        pandas.DataFrame | geopandas.GeoDataFrame | RasterAssignment: The
-        footprint with the estimated population added, in the same type as the
-        footprint you passed in.
+        pandas.DataFrame | geopandas.GeoDataFrame | xarray.Dataset: The
+        footprint with the estimated population added. A table or map shapes
+        come back as the same type. A raster comes back as an xarray
+        ``Dataset`` with a ``footprint`` variable and a population variable
+        named by ``population_column``, on the footprint grid.
 
     Note:
         A ``TypeError`` is raised if the footprint and population types do not go

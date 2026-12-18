@@ -39,7 +39,6 @@
 from pathlib import Path
 
 import altair as alt
-import numpy as np
 import pandas as pd
 import style
 
@@ -78,9 +77,10 @@ POPULATION = "landscan-global:2017"
 
 # %%
 population_path = pe.populations.download(POPULATION, offline=True)
-assignment = pe.assign_population(FOOTPRINT, population_path)
-mmi, people = assignment.read()
-print(f"People in the whole shaking map: {np.ma.filled(people, 0).sum():,.0f}")
+exposed = pe.assign_population(FOOTPRINT, population_path)
+mmi = exposed.footprint
+people = exposed.population
+print(f"People in the whole shaking map: {float(people.sum()):,.0f}")
 
 # %% [markdown]
 # ## Count people at each level of shaking
@@ -100,7 +100,7 @@ for level, published in enumerate(PAGER, start=1):
     rows.append(
         {
             "level": ROMAN[level - 1],
-            "population_exposure": float(np.ma.filled(people[in_band], 0).sum()),
+            "population_exposure": float(people.where(in_band).sum()),
             "pager": published,
         }
     )

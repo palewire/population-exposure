@@ -302,13 +302,13 @@ class RasterCoverage:
             f"{RasterCoverage.format_percent(fraction)} of its grid sits inside. "
             f"{self.describe_overhang(footprint.bounds)}By default, coverage "
             "must be complete, because cells beyond the population raster would "
-            "come back masked (hidden) instead of being reported as unknown. Footprint edges on "
+            "come back as NaN, the same as cells with no data. Footprint edges on "
             f"the population grid: ({footprint_bounds}). Population edges: "
             f"({population_bounds}). Use a population raster that reaches past the "
             "footprint grid, clip the footprint raster, or allow partial coverage with "
             "pe.assign_population(footprint, population, allow_partial_coverage=True). "
-            "That records 'population_coverage_fraction' and "
-            "'population_coverage_complete' in the attrs of the result."
+            "That records 'coverage_fraction' and 'coverage_complete' in "
+            "attrs['population_assignment'] of the result."
         )
 
     def population_in(

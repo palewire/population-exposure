@@ -47,6 +47,7 @@ nitpick_ignore = [
     ("py:class", "gpd.GeoDataFrame"),
     ("py:class", "np.ma.MaskedArray"),
     ("py:class", "pd.DataFrame"),
+    ("py:class", "xr.Dataset"),
 ]
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
@@ -54,6 +55,7 @@ intersphinx_mapping = {
     "numpy": ("https://numpy.org/doc/stable/", None),
     "pandas": ("https://pandas.pydata.org/docs/", None),
     "rasterio": ("https://rasterio.readthedocs.io/en/stable/", None),
+    "xarray": ("https://docs.xarray.dev/en/stable/", None),
 }
 
 linkcheck_timeout = 10

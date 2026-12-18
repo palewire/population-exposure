@@ -8,17 +8,18 @@ import numpy as np
 import pandas as pd
 import pytest
 import rasterio
-from rasterio.transform import from_bounds, from_origin
+import xarray as xr
+from rasterio.transform import Affine, from_bounds, from_origin
 from rasterio.warp import transform_bounds
 
 from population_exposure import (
     MissingPopulationDataError,
     PartialCoverageError,
-    RasterAssignment,
     _blocks,
     assign_population,
 )
 from population_exposure.raster import normalize_raster_source
+from tests.raster_arrays import raster_arrays
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -72,38 +73,127 @@ def base_rasters(tmp_path: Path) -> tuple[Path, Path]:
     return footprint, population
 
 
-def test_same_grid_returns_lazy_aligned_result(tmp_path: Path) -> None:
+def test_same_grid_returns_a_finished_dataset(tmp_path: Path) -> None:
     footprint, population = base_rasters(tmp_path)
 
     result = assign_population(footprint, population)
 
-    assert isinstance(result, RasterAssignment)
-    assert result.shape == (2, 2)
-    assert result.crs.to_string() == "EPSG:3857"
-    assert result.footprint_band == 1
-    footprint_values, population_values = result.read()
-    np.testing.assert_array_equal(footprint_values, [[10, 20], [30, 40]])
-    np.testing.assert_array_equal(population_values, [[1.0, 2.0], [3.0, 4.0]])
-    assert {
-        key: value for key, value in result.attrs.items() if key != "population_source"
-    } == {
-        "population_assignment": "raster_sum_resampling",
-        "population_name": "population",
-        "population_source_total": 10.0,
-        "population_covered_total": 10.0,
-        "population_aligned_total": 10.0,
-        "population_conservation_tolerance": 1e-6,
-        "population_conservation_relative_difference": 0.0,
-        "population_coverage_fraction": 1.0,
-        "population_coverage_complete": True,
-        "population_data_fraction": 1.0,
-        "population_data_complete": True,
-        "population_reprojected": False,
-        "population_partial_coverage_allowed": False,
-        "population_missing_data_allowed": False,
+    assert isinstance(result, xr.Dataset)
+    assert dict(result.sizes) == {"y": 2, "x": 2}
+    assert list(result.data_vars) == ["footprint", "population"]
+    np.testing.assert_array_equal(result["x"], [0.5, 1.5])
+    np.testing.assert_array_equal(result["y"], [1.5, 0.5])
+    assert result["footprint"].dtype == np.float32
+    np.testing.assert_array_equal(result["footprint"], [[10, 20], [30, 40]])
+    np.testing.assert_array_equal(result["population"], [[1.0, 2.0], [3.0, 4.0]])
+    assert result["population"].attrs["grid_mapping"] == "spatial_ref"
+    spatial_ref = result["spatial_ref"].attrs
+    assert rasterio.CRS.from_wkt(spatial_ref["crs_wkt"]).to_string() == "EPSG:3857"
+    assert spatial_ref["GeoTransform"] == "0.0 1.0 0.0 2.0 0.0 -1.0"
+    assert result.attrs["population_assignment"] == {
+        "method": "raster_sum_resampling",
+        "population_crs": "EPSG:3857",
+        "population_band": 1,
+        "footprint_band": 1,
+        "reprojected": False,
+        "partial_coverage_allowed": False,
+        "missing_population_data_allowed": False,
+        "coverage_fraction": 1.0,
+        "coverage_complete": True,
+        "data_fraction": 1.0,
+        "data_complete": True,
+        "source_total": 10.0,
+        "covered_total": 10.0,
+        "aligned_total": 10.0,
+        "conservation_tolerance": 1e-6,
+        "conservation_relative_difference": 0.0,
     }
     assert result.attrs["population_source"]["source_id"] == "custom"
     assert len(result.attrs["population_source"]["local_sha256"]) == 64
+
+
+def test_footprint_no_data_becomes_nan(tmp_path: Path) -> None:
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
+        np.array([[-32768, 20], [30, 40]], dtype=np.int16),
+        nodata=-32768,
+    )
+    population = write_raster(
+        tmp_path / "population.tif",
+        np.array([[1.0, 2.0], [3.0, 4.0]]),
+    )
+
+    result = assign_population(footprint, population)
+
+    assert np.isnan(result["footprint"].item(0))
+    assert result["population"].item(0) == 1.0
+
+
+def test_large_whole_numbers_keep_their_value(tmp_path: Path) -> None:
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
+        np.array([[16_777_217, 2], [3, 4]], dtype=np.int32),
+        nodata=None,
+    )
+    population = write_raster(
+        tmp_path / "population.tif",
+        np.array([[1.0, 2.0], [3.0, 4.0]]),
+    )
+
+    result = assign_population(footprint, population)
+
+    assert result["footprint"].dtype == np.float64
+    assert result["footprint"].item(0) == 16_777_217
+
+
+def test_a_64_bit_value_float64_can_hold_is_kept(tmp_path: Path) -> None:
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
+        np.array([[2**53, 2], [3, 4]], dtype=np.int64),
+        nodata=None,
+    )
+    population = write_raster(
+        tmp_path / "population.tif",
+        np.array([[1.0, 2.0], [3.0, 4.0]]),
+    )
+
+    result = assign_population(footprint, population)
+
+    assert int(result["footprint"].item(0)) == 2**53
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.uint64])
+def test_a_64_bit_value_too_large_to_keep_is_refused(
+    tmp_path: Path, dtype: type
+) -> None:
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
+        np.array([[2**53 + 1, 2], [3, 4]], dtype=dtype),
+        nodata=None,
+    )
+    population = write_raster(
+        tmp_path / "population.tif",
+        np.array([[1.0, 2.0], [3.0, 4.0]]),
+    )
+
+    with pytest.raises(ValueError, match="too large to keep exactly"):
+        assign_population(footprint, population)
+
+
+def test_rotated_footprint_is_refused(tmp_path: Path) -> None:
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
+        np.ones((2, 2), dtype=np.int16),
+        transform=Affine(1, 0.1, 0, 0, -1, 2),
+        nodata=-32768,
+    )
+    population = write_raster(
+        tmp_path / "population.tif",
+        np.array([[1.0, 2.0], [3.0, 4.0]]),
+    )
+
+    with pytest.raises(ValueError, match="rotated or sheared"):
+        assign_population(footprint, population)
 
 
 def test_different_crs_and_resolution_preserve_counts(tmp_path: Path) -> None:
@@ -122,13 +212,13 @@ def test_different_crs_and_resolution_preserve_counts(tmp_path: Path) -> None:
     )
 
     result = assign_population(footprint, population, allow_reprojection=True)
-    footprint_values, aligned = result.read()
+    footprint_values, aligned = raster_arrays(result)
 
     assert footprint_values.shape == aligned.shape == (4, 4)
-    assert result.attrs["population_reprojected"] is True
+    assert result.attrs["population_assignment"]["reprojected"] is True
     assert float(aligned.sum()) == pytest.approx(10.0, rel=1e-12)
-    assert result.attrs["population_covered_total"] == pytest.approx(10.0)
-    assert result.attrs["population_aligned_total"] == pytest.approx(10.0)
+    assert result.attrs["population_assignment"]["covered_total"] == pytest.approx(10.0)
+    assert result.attrs["population_assignment"]["aligned_total"] == pytest.approx(10.0)
 
 
 def test_partial_extent_and_nodata_are_accounted_for(tmp_path: Path) -> None:
@@ -147,19 +237,21 @@ def test_partial_extent_and_nodata_are_accounted_for(tmp_path: Path) -> None:
         assign_population(footprint, population)
 
     result = assign_population(footprint, population, allow_partial_coverage=True)
-    _, aligned = result.read()
+    _, aligned = raster_arrays(result)
 
     assert float(aligned.sum()) == 8.0
     assert aligned.mask[:, 2].all()
-    assert result.attrs["population_source_total"] == 8.0
-    assert result.attrs["population_covered_total"] == 8.0
-    assert result.attrs["population_aligned_total"] == 8.0
+    assert result.attrs["population_assignment"]["source_total"] == 8.0
+    assert result.attrs["population_assignment"]["covered_total"] == 8.0
+    assert result.attrs["population_assignment"]["aligned_total"] == 8.0
     # Two of three columns are inside the population raster, and one of those
     # four covered cells is no-data.
-    assert result.attrs["population_coverage_fraction"] == pytest.approx(2 / 3)
-    assert result.attrs["population_coverage_complete"] is False
-    assert result.attrs["population_data_fraction"] == pytest.approx(0.5)
-    assert result.attrs["population_data_complete"] is False
+    assert result.attrs["population_assignment"]["coverage_fraction"] == pytest.approx(
+        2 / 3
+    )
+    assert result.attrs["population_assignment"]["coverage_complete"] is False
+    assert result.attrs["population_assignment"]["data_fraction"] == pytest.approx(0.5)
+    assert result.attrs["population_assignment"]["data_complete"] is False
 
 
 def test_fully_outside_raster_raises_coverage_error_by_default(tmp_path: Path) -> None:
@@ -203,13 +295,13 @@ def test_footprint_over_only_nodata_is_not_reported_as_zero(tmp_path: Path) -> N
         population,
         allow_missing_population_data=True,
     )
-    _, aligned = result.read()
+    _, aligned = raster_arrays(result)
 
-    assert result.attrs["population_covered_total"] == pytest.approx(0.0)
-    assert result.attrs["population_aligned_total"] == pytest.approx(0.0)
-    assert result.attrs["population_coverage_complete"] is True
-    assert result.attrs["population_data_fraction"] == pytest.approx(0.0)
-    assert result.attrs["population_data_complete"] is False
+    assert result.attrs["population_assignment"]["covered_total"] == pytest.approx(0.0)
+    assert result.attrs["population_assignment"]["aligned_total"] == pytest.approx(0.0)
+    assert result.attrs["population_assignment"]["coverage_complete"] is True
+    assert result.attrs["population_assignment"]["data_fraction"] == pytest.approx(0.0)
+    assert result.attrs["population_assignment"]["data_complete"] is False
     assert bool(np.ma.getmaskarray(aligned).item()) is True
 
 
@@ -226,12 +318,12 @@ def test_footprint_over_true_zero_population_stays_zero(tmp_path: Path) -> None:
     )
 
     result = assign_population(footprint, population)
-    _, aligned = result.read()
+    _, aligned = raster_arrays(result)
 
-    assert result.attrs["population_covered_total"] == pytest.approx(0.0)
-    assert result.attrs["population_aligned_total"] == pytest.approx(0.0)
-    assert result.attrs["population_data_fraction"] == pytest.approx(1.0)
-    assert result.attrs["population_data_complete"] is True
+    assert result.attrs["population_assignment"]["covered_total"] == pytest.approx(0.0)
+    assert result.attrs["population_assignment"]["aligned_total"] == pytest.approx(0.0)
+    assert result.attrs["population_assignment"]["data_fraction"] == pytest.approx(1.0)
+    assert result.attrs["population_assignment"]["data_complete"] is True
     assert bool(np.ma.getmaskarray(aligned).item()) is False
     assert aligned.item() == pytest.approx(0.0)
 
@@ -249,10 +341,10 @@ def test_fractional_partial_extent_is_conserved(tmp_path: Path) -> None:
     )
 
     result = assign_population(footprint, population)
-    _, aligned = result.read()
+    _, aligned = raster_arrays(result)
 
     assert float(aligned.sum()) == pytest.approx(7.0)
-    assert result.attrs["population_covered_total"] == pytest.approx(7.0)
+    assert result.attrs["population_assignment"]["covered_total"] == pytest.approx(7.0)
 
 
 def test_multiband_footprint_requires_explicit_band(tmp_path: Path) -> None:
@@ -277,8 +369,8 @@ def test_multiband_footprint_requires_explicit_band(tmp_path: Path) -> None:
 
     result = assign_population(footprint, population, footprint_band=2)
 
-    assert result.footprint_band == 2
-    np.testing.assert_array_equal(result.read()[0], [[10, 20], [30, 40]])
+    assert result.attrs["population_assignment"]["footprint_band"] == 2
+    np.testing.assert_array_equal(raster_arrays(result)[0], [[10, 20], [30, 40]])
 
 
 def test_invalid_footprint_band_fails(tmp_path: Path) -> None:
@@ -391,7 +483,7 @@ def test_a_footprint_reader_remains_open(tmp_path: Path) -> None:
     with rasterio.open(footprint_path) as footprint:
         result = assign_population(footprint, population_path)
         assert not footprint.closed
-        result.read()
+        raster_arrays(result)
         assert not footprint.closed
 
 
@@ -401,31 +493,10 @@ def test_path_inputs_remain_unchanged(tmp_path: Path) -> None:
     population_before = population.read_bytes()
 
     result = assign_population(footprint, population)
-    result.read()
+    raster_arrays(result)
 
     assert footprint.read_bytes() == footprint_before
     assert population.read_bytes() == population_before
-
-
-def test_iter_blocks_bounds_memory_without_a_cell_dataframe(tmp_path: Path) -> None:
-    shape = (300, 300)
-    footprint = write_raster(
-        tmp_path / "footprint.tif",
-        np.ones(shape, dtype=np.uint8),
-        nodata=255,
-    )
-    population = write_raster(
-        tmp_path / "population.tif",
-        np.ones(shape, dtype=np.float32),
-    )
-
-    result = assign_population(footprint, population)
-    blocks = list(result.iter_blocks())
-
-    assert len(blocks) > 1
-    assert sum(values.size for _, values, _ in blocks) == 90_000
-    assert max(values.size for _, values, _ in blocks) <= 256 * 256
-    assert max(values.size for _, _, values in blocks) <= 256 * 256
 
 
 def test_missing_and_unsupported_paths_fail(tmp_path: Path) -> None:
@@ -441,12 +512,28 @@ def test_missing_and_unsupported_paths_fail(tmp_path: Path) -> None:
         assign_population(unsupported, population)
 
 
-def test_custom_population_name_is_recorded(tmp_path: Path) -> None:
+def test_population_column_names_the_population_variable(tmp_path: Path) -> None:
     footprint, population = base_rasters(tmp_path)
 
     result = assign_population(footprint, population, population_column="people")
 
-    assert result.attrs["population_name"] == "people"
+    assert list(result.data_vars) == ["footprint", "people"]
+    np.testing.assert_array_equal(result["people"], [[1.0, 2.0], [3.0, 4.0]])
+
+
+@pytest.mark.parametrize("name", ["footprint", "x", "y", "spatial_ref"])
+def test_population_column_cannot_take_a_name_the_result_uses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    footprint, population = base_rasters(tmp_path)
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the name should be refused before any warping")
+
+    monkeypatch.setattr(_blocks.AlignedPopulation, "read_grid", fail)
+
+    with pytest.raises(ValueError, match=f"cannot be '{name}'"):
+        assign_population(footprint, population, population_column=name)
 
 
 def test_raster_rejects_tabular_population_and_vector_option(
@@ -509,9 +596,9 @@ def test_closed_readers_fail_without_being_reopened(tmp_path: Path) -> None:
 
     with rasterio.open(footprint_path) as open_footprint:
         result = assign_population(open_footprint, population_path)
-        open_footprint.close()
-        with pytest.raises(ValueError, match="footprint raster reader is closed"):
-            result.read()
+    # The result is finished before the call returns, so it still works after
+    # the reader it came from is closed.
+    np.testing.assert_array_equal(result["population"], [[1.0, 2.0], [3.0, 4.0]])
 
 
 def test_conservation_failure_is_reported(
@@ -521,8 +608,8 @@ def test_conservation_failure_is_reported(
     footprint, population = base_rasters(tmp_path)
     monkeypatch.setattr(
         _blocks.AlignedPopulation,
-        "total",
-        lambda *args, **kwargs: 0.0,
+        "read_grid",
+        lambda _self, grid: np.zeros(grid.shape),
     )
 
     with pytest.raises(ValueError, match="Population was not conserved"):

@@ -80,14 +80,10 @@ def test_wide_footprint_grid_keeps_every_person(tmp_path: Path) -> None:
         result = assign_population(footprint, population_path)
 
         expected = float(values.sum(dtype="float64"))
-        assert result.attrs["population_aligned_total"] == pytest.approx(
+        assert result.attrs["population_assignment"]["aligned_total"] == pytest.approx(
             expected, abs=1
         )
 
         by_column = values.sum(axis=0, dtype="float64").reshape(1440, 4).sum(axis=1)
-        columns = np.zeros(1440)
-        for window, _, people in result.iter_blocks():
-            columns[window.col_off : window.col_off + window.width] += people.filled(
-                0
-            ).sum(axis=0)
+        columns = np.nansum(result["population"].to_numpy(), axis=0)
         np.testing.assert_allclose(columns, by_column, atol=1e-3)

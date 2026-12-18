@@ -19,6 +19,7 @@ from population_exposure import (
     assign_population,
 )
 from population_exposure._raster_checks import RasterChecks
+from tests.raster_arrays import raster_arrays
 from tests.test_validation_cache import footprint, write_population
 
 if TYPE_CHECKING:
@@ -145,8 +146,20 @@ def test_grid_works_for_raster_footprints(tmp_path: Path) -> None:
     plain = assign_population(population, population)
     with PopulationGrid(population) as grid:
         through_grid = assign_population(population, grid)
-        for seen, expected in zip(through_grid.read(), plain.read(), strict=True):
+        for seen, expected in zip(
+            raster_arrays(through_grid), raster_arrays(plain), strict=True
+        ):
             assert seen.tolist() == expected.tolist()
+
+
+def test_a_raster_result_still_works_after_the_grid_closes(tmp_path: Path) -> None:
+    population = write_population(tmp_path / "pop.tif")
+    plain = assign_population(population, population)
+    with PopulationGrid(population) as grid:
+        result = assign_population(population, grid)
+
+    assert grid.closed
+    np.testing.assert_array_equal(result["population"], plain["population"])
 
 
 def test_changing_one_result_does_not_change_the_next(tmp_path: Path) -> None:

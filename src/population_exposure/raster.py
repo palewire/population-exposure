@@ -1,23 +1,23 @@
 """Add population to raster footprints.
 
 A raster is a grid of cells, each holding one number. Here, a footprint raster
-holds footprint values, and a population raster holds counts of people.
+holds footprint values, and a population raster holds counts of people. The
+result is an xarray Dataset that holds both on the footprint grid.
 """
 
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import numpy as np
 import rasterio
-from rasterio.errors import RasterioIOError, WindowError
+import xarray as xr
+from rasterio.errors import RasterioIOError
 from rasterio.io import DatasetReader
-from rasterio.windows import Window
 
 from population_exposure._blocks import AlignedPopulation, BlockGrid
 from population_exposure._coverage import (
@@ -32,11 +32,10 @@ from population_exposure._errors import MissingPopulationDataError
 from population_exposure._raster_checks import ConservationTolerance, RasterChecks
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator, Mapping
+    from collections.abc import Generator
 
     from affine import Affine
     from rasterio import CRS
-    from rasterio.coords import BoundingBox
     from shapely.geometry import Polygon
     from shapely.geometry.base import BaseGeometry
 
@@ -44,131 +43,181 @@ if TYPE_CHECKING:
 
 type RasterSource = str | PathLike[str] | DatasetReader
 
+FOOTPRINT_VARIABLE = "footprint"
+"""Name of the footprint values in a raster result."""
+
+_SPATIAL_REF = "spatial_ref"
+
+# Names a raster result already uses, so the population layer cannot take them.
+RESERVED_NAMES = frozenset({FOOTPRINT_VARIABLE, "x", "y", _SPATIAL_REF})
+
+# The largest whole number float64 can hold exactly is 2**53.
+_LARGEST_EXACT_FLOAT64 = 2**53
+
 
 @dataclass(frozen=True, slots=True)
-class RasterAssignment:
-    """Footprint cells and estimated population on the same grid.
-
-    "Lazy" means the cell values are not loaded until you ask for them with
-    ``read`` or ``iter_blocks``.
-
-    Population values are estimated from the chosen source and reference year.
-    Each footprint cell gets the population of the source cells inside it, weighted
-    by how much of each source cell it covers. The "conservation" values in
-    ``attrs`` check that no population was lost or added while moving it onto
-    the footprint grid. They do not check the quality of the source, and they are
-    not a margin of error.
+class FootprintGrid:
+    """The cells of a north-up footprint raster and where they sit on the map.
 
     Attributes:
-        shape: The number of rows and columns in the footprint grid.
-        crs: The coordinate system of the footprint grid.
+        shape: The number of rows and columns.
+        crs: The coordinate system of the grid.
         transform: The rule that turns row and column positions into map
-            coordinates.
-        bounds: The outer edges of the footprint grid.
-        footprint_band: The band number of the footprint raster that is used,
-            starting at 1.
-        attrs: Read-only facts about the result, such as population totals and
-            how much of the footprint is covered.
+            coordinates. It has no rotation.
+
+    Examples:
+        >>> from affine import Affine
+        >>> from rasterio import CRS
+        >>> grid = FootprintGrid(
+        ...     (2, 3), CRS.from_epsg(4326), Affine(1, 0, 10, 0, -1, 5)
+        ... )
+        >>> grid.x().tolist(), grid.y().tolist()
+        ([10.5, 11.5, 12.5], [4.5, 3.5])
     """
 
     shape: tuple[int, int]
     crs: CRS
     transform: Affine
-    bounds: BoundingBox
-    footprint_band: int
-    attrs: Mapping[str, object]
-    _footprint: RasterSource = field(repr=False)
-    _population: RasterSource = field(repr=False)
-    _grid: BlockGrid = field(repr=False)
 
-    def read(
-        self,
-        window: Window | None = None,
-    ) -> tuple[np.ma.MaskedArray, np.ma.MaskedArray]:
-        """Read footprint values and population values for the same cells.
-
-        Args:
-            window: The block of cells to read, or None to read the whole grid.
+    def x(self) -> np.ndarray:
+        """Give the map position of the center of each column.
 
         Returns:
-            tuple[numpy.ma.MaskedArray, numpy.ma.MaskedArray]: The footprint values
-            and the population values on the same cells. Cells with no data
-            are masked, which means they are marked as missing.
+            One value for each column, from left to right.
 
         Examples:
-            >>> assignment.read()  # doctest: +SKIP
+            >>> from affine import Affine
+            >>> from rasterio import CRS
+            >>> FootprintGrid(
+            ...     (1, 2), CRS.from_epsg(4326), Affine(2, 0, 0, 0, -2, 0)
+            ... ).x()
+            array([1., 3.])
         """
-        # A window that sticks out past the grid is trimmed to the grid, the
-        # same way Rasterio trims the footprint read, so both arrays match.
-        whole = Window.from_slices((0, self.shape[0]), (0, self.shape[1]))
-        if window is None:
-            area: Window | None = whole
-        else:
-            try:
-                # Trim to the grid first and round afterwards, the same order
-                # Rasterio uses, so the same cells are read from the footprint
-                # and from the population.
-                area = window.intersection(whole).round_offsets().round_lengths()
-            except WindowError:
-                area = None
-            if area is not None and (area.width <= 0 or area.height <= 0):
-                area = None
-        with open_raster(self._footprint, parameter="footprint") as footprint:
-            footprint_values = footprint.read(
-                self.footprint_band,
-                window=window if area is None else area,
-                masked=True,
-            )
-        population_values = np.ma.masked_all(footprint_values.shape, dtype="float64")
-        if area is None:
-            return footprint_values, population_values
-        (area_row, _), (area_col, _) = (
-            (int(low), int(high)) for low, high in area.toranges()
+        columns = np.arange(self.shape[1], dtype="float64") + 0.5
+        return self.transform.c + columns * self.transform.a
+
+    def y(self) -> np.ndarray:
+        """Give the map position of the center of each row.
+
+        Returns:
+            One value for each row, from top to bottom.
+
+        Examples:
+            >>> from affine import Affine
+            >>> from rasterio import CRS
+            >>> FootprintGrid(
+            ...     (2, 1), CRS.from_epsg(4326), Affine(2, 0, 0, 0, -2, 0)
+            ... ).y()
+            array([-1., -3.])
+        """
+        rows = np.arange(self.shape[0], dtype="float64") + 0.5
+        return self.transform.f + rows * self.transform.e
+
+    def spatial_ref(self) -> xr.DataArray:
+        """Describe the coordinate system the way rioxarray and GDAL read it.
+
+        Returns:
+            A value-less coordinate whose attributes hold the coordinate
+            system as WKT text and the GDAL transform. This follows the
+            ``spatial_ref`` convention, so ``rioxarray`` can read the coordinate
+            system from the result, and NetCDF readers can find it.
+
+        Examples:
+            >>> from affine import Affine
+            >>> from rasterio import CRS
+            >>> grid = FootprintGrid(
+            ...     (1, 1), CRS.from_epsg(4326), Affine(1, 0, 0, 0, -1, 0)
+            ... )
+            >>> grid.spatial_ref().attrs["GeoTransform"]
+            '0.0 1.0 0.0 0.0 0.0 -1.0'
+        """
+        wkt = self.crs.to_wkt()
+        geo_transform = " ".join(
+            str(float(value)) for value in self.transform.to_gdal()
         )
-        with open_raster(self._population, parameter="population") as population:
-            aligned = AlignedPopulation(population, self.crs, self.transform)
-            for block in self._grid.split(area):
-                values = aligned.read(block)
-                (row_start, row_stop), (col_start, col_stop) = (
-                    (int(low), int(high)) for low, high in block.toranges()
-                )
-                population_values[
-                    row_start - area_row : row_stop - area_row,
-                    col_start - area_col : col_stop - area_col,
-                ] = values
-        return footprint_values, population_values
+        return xr.DataArray(
+            0,
+            attrs={
+                "crs_wkt": wkt,
+                "spatial_ref": wkt,
+                "GeoTransform": geo_transform,
+            },
+        )
 
-    def iter_blocks(
+    def dataset(
         self,
-    ) -> Iterator[tuple[Window, np.ma.MaskedArray, np.ma.MaskedArray]]:
-        """Yield footprint and population values one block of cells at a time.
+        variables: dict[str, np.ndarray],
+        attrs: dict[str, object],
+    ) -> xr.Dataset:
+        """Put arrays that cover this grid into one xarray Dataset.
 
-        Reading in blocks keeps memory use small for large grids.
+        Args:
+            variables: Arrays with the shape of the grid, by name.
+            attrs: Facts about the result, stored on the Dataset.
 
-        Yields:
-            tuple[rasterio.windows.Window, numpy.ma.MaskedArray, numpy.ma.MaskedArray]:
-            One block of cells, with its footprint values and population values.
+        Returns:
+            A Dataset with ``y`` and ``x`` dimensions, a ``spatial_ref``
+            coordinate, and one variable for each array.
 
         Examples:
-            >>> for (
-            ...     window,
-            ...     footprint,
-            ...     population,
-            ... ) in assignment.iter_blocks():  # doctest: +SKIP
-            ...     print(window)
+            >>> from affine import Affine
+            >>> from rasterio import CRS
+            >>> grid = FootprintGrid(
+            ...     (1, 2), CRS.from_epsg(4326), Affine(1, 0, 0, 0, -1, 0)
+            ... )
+            >>> grid.dataset({"a": np.zeros((1, 2))}, {}).sizes["x"]
+            2
         """
-        with (
-            open_raster(self._footprint, parameter="footprint") as footprint,
-            open_raster(self._population, parameter="population") as population,
-        ):
-            aligned = AlignedPopulation(population, self.crs, self.transform)
-            for window in self._grid.windows():
-                values = aligned.read(window)
-                yield (
-                    window,
-                    footprint.read(self.footprint_band, window=window, masked=True),
+        return xr.Dataset(
+            {
+                name: xr.DataArray(
                     values,
+                    dims=("y", "x"),
+                    attrs={"grid_mapping": _SPATIAL_REF},
                 )
+                for name, values in variables.items()
+            },
+            coords={"y": self.y(), "x": self.x(), _SPATIAL_REF: self.spatial_ref()},
+            attrs=attrs,
+        )
+
+
+def _footprint_values(reader: DatasetReader, band: int) -> np.ndarray:
+    """Read one footprint band as numbers, with ``NaN`` where there is no data.
+
+    Whole-number bands are turned into decimal numbers so they can hold
+    ``NaN``. Small ones become float32 and larger ones float64, so no value
+    changes. A 64-bit band with a value too large for float64 to hold exactly
+    is refused instead of being rounded.
+
+    Args:
+        reader: The open footprint raster.
+        band: The band number, starting at 1.
+
+    Returns:
+        The band values, with no-data cells set to ``NaN``.
+
+    Raises:
+        ValueError: If a whole-number value is too large to keep exactly.
+
+    Examples:
+        >>> with rasterio.open("footprint.tif") as reader:  # doctest: +SKIP
+        ...     _footprint_values(reader, 1).dtype
+        dtype('float32')
+    """
+    values = reader.read(band, masked=True)
+    if values.dtype.kind in "iu" and values.dtype.itemsize == 8 and values.count():
+        largest = max(abs(int(values.min())), abs(int(values.max())))
+        if largest > _LARGEST_EXACT_FLOAT64:
+            raise ValueError(
+                f"The footprint raster holds the whole number {largest:,}, which is "
+                "too large to keep exactly in the result. The result stores "
+                "footprint values as decimal numbers, which hold whole numbers "
+                f"exactly only up to {_LARGEST_EXACT_FLOAT64:,}. Use smaller "
+                "values, for example codes that point to a lookup table."
+            )
+    dtype = np.result_type(values.dtype, np.float32)
+    return np.ma.filled(values.astype(dtype), np.nan)
 
 
 def assign_raster_population(
@@ -181,10 +230,12 @@ def assign_raster_population(
     allow_reprojection: bool,
     allow_partial_coverage: bool,
     allow_missing_population_data: bool,
-) -> RasterAssignment:
-    """Check the rasters and return a result with population on the footprint grid.
+) -> xr.Dataset:
+    """Check the rasters and return the footprint and the population on one grid.
 
-    The result is "lazy": cell values are not loaded until you ask for them.
+    The whole result is worked out before it is returned, so it does not keep
+    any file open. The population is moved onto the footprint grid once, block
+    by block, and the same values are used to check that no people were lost.
 
     Helper functions run the checks, so this function can raise
     ``population_exposure.CrsMismatchError`` if the coordinate systems differ
@@ -195,19 +246,20 @@ def assign_raster_population(
     has no values anywhere it covers the footprint grid and missing data was not
     allowed.
 
-    Two separate facts are recorded in ``attrs``. Coverage says how much of the
-    footprint grid sits inside the outer edge of the population raster. It must be
-    complete unless partial coverage is allowed. Data support says how much of
-    the footprint grid sits on cells with real population values instead of
-    no-data. A no-data cell means the source has nothing to say about that
-    place. Partial support is allowed and reported. An error is raised only
-    when the grid has no population values at all.
+    Two separate facts are recorded in ``attrs["population_assignment"]``.
+    Coverage says how much of the footprint grid sits inside the outer edge of
+    the population raster. It must be complete unless partial coverage is
+    allowed. Data support says how much of the footprint grid sits on cells
+    with real population values instead of no-data. A no-data cell means the
+    source has nothing to say about that place. Partial support is allowed and
+    reported. An error is raised only when the grid has no population values
+    at all.
 
     Args:
         footprint: A footprint GeoTIFF path or open Rasterio reader.
-        population: A population-count raster path, an open Rasterio reader, or
-            a catalog choice.
-        population_column: Name recorded for the population values on the footprint grid.
+        population: A population-count raster path, a ``PopulationGrid``, or a
+            catalog choice.
+        population_column: Name of the population variable in the result.
         footprint_band: The footprint band number, starting at 1, or None for a
             footprint raster with one band.
         conservation_tolerance: How far apart the two population totals may be, as a
@@ -222,13 +274,17 @@ def assign_raster_population(
             population raster has no values for anywhere.
 
     Returns:
-        RasterAssignment: A lazy result that reads footprint cells and the
-        estimated population from the chosen source and reference year.
+        xarray.Dataset: The footprint values in ``footprint`` and the estimated
+        population in a variable named by ``population_column``, on ``y`` and
+        ``x`` cell centers, with the coordinate system in ``spatial_ref``.
 
     Raises:
-        ValueError: If a raster cannot be used, or if population was lost or added
-            while moving it onto the footprint grid by more than the allowed
-            difference.
+        ValueError: If a raster cannot be used, if the footprint raster is
+            rotated, if ``population_column`` is a name the result already
+            uses (``"footprint"``, ``"x"``, ``"y"`` or ``"spatial_ref"``), if a
+            64-bit footprint value is too large to keep exactly, or if
+            population was lost or added while moving it onto the footprint
+            grid by more than the allowed difference.
 
     Examples:
         >>> assign_raster_population(  # doctest: +SKIP
@@ -242,23 +298,31 @@ def assign_raster_population(
         ...     allow_missing_population_data=False,
         ... )
     """
+    if population_column in RESERVED_NAMES:
+        names = ", ".join(repr(name) for name in sorted(RESERVED_NAMES))
+        raise ValueError(
+            f"population_column cannot be {population_column!r} for a raster "
+            f"footprint, because the result already uses that name. The names "
+            f"{names} are taken."
+        )
     footprint_source = normalize_raster_source(footprint, parameter="footprint")
 
     with open_raster(footprint_source, parameter="footprint") as footprint_reader:
-        selected_band = RasterChecks(footprint_reader).select_footprint_band(
-            footprint_band
-        )
-        RasterChecks(footprint_reader).validate_grid(name="footprint")
+        checks = RasterChecks(footprint_reader)
+        selected_band = checks.select_footprint_band(footprint_band)
+        checks.validate_grid(name="footprint")
+        checks.require_north_up(name="footprint")
         footprint_crs = footprint_reader.crs
         assert footprint_crs is not None
-        shape = footprint_reader.shape
-        transform = footprint_reader.transform
-        bounds = footprint_reader.bounds
+        layout = FootprintGrid(
+            footprint_reader.shape, footprint_crs, footprint_reader.transform
+        )
         grid = BlockGrid.for_source(
             footprint_reader.block_shapes[selected_band - 1],
-            shape,
+            layout.shape,
         )
         footprint_outline = RasterCoverage(footprint_reader).outline()
+        footprint_values = _footprint_values(footprint_reader, selected_band)
 
     from population_exposure._validation_cache import PopulationCheck
     from population_exposure.populations._api import ResolvedPopulation
@@ -278,6 +342,7 @@ def assign_raster_population(
             footprint_kind="raster",
             allow_reprojection=allow_reprojection,
         )
+        population_crs = population_reader.crs
         source_total = check.total(population_reader, resolved_population, seen)
         population_metadata = resolved_population.metadata_for(
             population_reader,
@@ -308,12 +373,13 @@ def assign_raster_population(
             )
         if coverage_fraction == 0.0:
             # Nothing overlaps the population grid, so there is nothing to move
-            # and no reason to warp every block just to add up zeros.
-            aligned_total = 0.0
+            # and no reason to warp every block just to fill it with no-data.
+            population_values = np.full(layout.shape, np.nan, dtype="float64")
         else:
-            aligned_total = AlignedPopulation(
-                population_reader, footprint_crs, transform
-            ).total(grid)
+            population_values = AlignedPopulation(
+                population_reader, footprint_crs, layout.transform
+            ).read_grid(grid)
+    aligned_total = float(np.nansum(population_values, dtype="float64"))
 
     tolerance = ConservationTolerance.resolve(
         conservation_tolerance,
@@ -340,35 +406,33 @@ def assign_raster_population(
             )
         )
 
-    attrs: Mapping[str, object] = MappingProxyType(
+    attrs: dict[str, object] = {
+        "population_assignment": {
+            "method": "raster_sum_resampling",
+            "population_crs": population_crs.to_string(),
+            "population_band": 1,
+            "footprint_band": selected_band,
+            "reprojected": reprojecting,
+            "partial_coverage_allowed": allow_partial_coverage,
+            "missing_population_data_allowed": allow_missing_population_data,
+            "coverage_fraction": coverage_fraction,
+            "coverage_complete": coverage_fraction == 1.0,
+            "data_fraction": data_fraction,
+            "data_complete": data_fraction == 1.0,
+            "source_total": source_total,
+            "covered_total": expected_total,
+            "aligned_total": aligned_total,
+            "conservation_tolerance": tolerance,
+            "conservation_relative_difference": relative_difference,
+        },
+        "population_source": dict(population_metadata),
+    }
+    return layout.dataset(
         {
-            "population_assignment": "raster_sum_resampling",
-            "population_name": population_column,
-            "population_source_total": source_total,
-            "population_covered_total": expected_total,
-            "population_aligned_total": aligned_total,
-            "population_conservation_tolerance": tolerance,
-            "population_conservation_relative_difference": relative_difference,
-            "population_coverage_fraction": coverage_fraction,
-            "population_coverage_complete": coverage_fraction == 1.0,
-            "population_data_fraction": data_fraction,
-            "population_data_complete": data_fraction == 1.0,
-            "population_reprojected": reprojecting,
-            "population_partial_coverage_allowed": allow_partial_coverage,
-            "population_missing_data_allowed": allow_missing_population_data,
-            "population_source": population_metadata,
-        }
-    )
-    return RasterAssignment(
-        shape=shape,
-        crs=footprint_crs,
-        transform=transform,
-        bounds=bounds,
-        footprint_band=selected_band,
-        attrs=attrs,
-        _footprint=footprint_source,
-        _population=population_source,
-        _grid=grid,
+            FOOTPRINT_VARIABLE: footprint_values,
+            population_column: population_values,
+        },
+        attrs,
     )
 
 
@@ -532,6 +596,6 @@ def _require_raster_population_data(
         "population raster that has values there, or allow missing data with "
         "pe.assign_population(footprint, population, "
         "allow_missing_population_data=True). That records "
-        "'population_data_fraction' and 'population_data_complete' in the "
-        "attrs of the result."
+        "'data_fraction' and 'data_complete' in "
+        "attrs['population_assignment'] of the result."
     )

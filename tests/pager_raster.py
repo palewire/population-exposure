@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-    from population_exposure import RasterAssignment
+    import xarray as xr
 
 PAGER_GRID_URL = (
     "https://earthquake.usgs.gov/product/losspager/ci38457511/us/1562429005114/grid.xml"
@@ -212,12 +212,12 @@ def write_pager_geotiff(xml_path: Path, output_path: Path) -> Path:
 
 
 def aggregate_pager_exposure(
-    assignment: RasterAssignment,
+    assignment: xr.Dataset,
 ) -> tuple[float, ...]:
     """Sum assigned population into PAGER's half-open MMI bands.
 
     Args:
-        assignment: Raster assignment pairing the PAGER MMI grid with a
+        assignment: Raster result pairing the PAGER MMI grid with a
             population-count raster.
 
     Returns:
@@ -232,18 +232,15 @@ def aggregate_pager_exposure(
         10
     """
     totals = np.zeros(10, dtype=np.float64)
-    for _, footprint, population in assignment.iter_blocks():
-        footprint_mask = np.ma.getmaskarray(footprint)
-        population_mask = np.ma.getmaskarray(population)
-        valid = ~(footprint_mask | population_mask)
-        footprint_values = np.asarray(footprint.data, dtype=np.float64)
-        population_values = np.asarray(population.data, dtype=np.float64)
-        if np.any(valid & ((footprint_values < 0.5) | (footprint_values >= 10.5))):
-            raise ValueError("PAGER MMI values must be in [0.5, 10.5).")
-        band = np.digitize(footprint_values, MMI_BAND_BOUNDARIES, right=False)
-        for mmi in range(1, 11):
-            selected = valid & (band == mmi)
-            totals[mmi - 1] += population_values[selected].sum(dtype=np.float64)
+    footprint_values = assignment["footprint"].to_numpy().astype(np.float64)
+    population_values = assignment["population"].to_numpy()
+    valid = ~(np.isnan(footprint_values) | np.isnan(population_values))
+    if np.any(valid & ((footprint_values < 0.5) | (footprint_values >= 10.5))):
+        raise ValueError("PAGER MMI values must be in [0.5, 10.5).")
+    band = np.digitize(footprint_values, MMI_BAND_BOUNDARIES, right=False)
+    for mmi in range(1, 11):
+        selected = valid & (band == mmi)
+        totals[mmi - 1] = population_values[selected].sum(dtype=np.float64)
     return tuple(float(value) for value in totals)
 
 

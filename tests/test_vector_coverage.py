@@ -513,9 +513,10 @@ def test_partial_coverage_does_not_apply_to_table_footprints(
     table_population = pd.DataFrame({"cell": ["A"], "population": [1.0]})
 
     # Raster footprints accept the same opt-in that vector footprints do.
-    assert pe.assign_population(
+    raster_result = pe.assign_population(
         footprint_raster, population, allow_partial_coverage=True
-    ).shape == (2, 2)
+    )
+    assert dict(raster_result.sizes) == {"y": 2, "x": 2}
 
     for option in ("allow_partial_coverage", "allow_missing_population_data"):
         with pytest.raises(ValueError, match="only to vector and raster footprints"):
