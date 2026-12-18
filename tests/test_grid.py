@@ -83,23 +83,140 @@ def test_polar_cells_are_cut_off_at_the_pole(one_degree) -> None:
     assert frame.latitude.iloc[-1] == -90.0
 
 
-def test_no_data_is_nan_unless_filled(tmp_path: Path) -> None:
-    """Cells with no data are NaN, and a fill value is only used on request."""
+def test_no_data_cells_are_nan_and_real_zeros_stay_zero(tmp_path: Path) -> None:
+    """A cell with no data at all is NaN, a partial cell keeps its sum, zero is zero."""
     values = np.full((12, 24), 10)
     values[3:5, 9:11] = NODATA  # all of the 30 degree cell centered on -30, 30
     values[7, 13] = NODATA  # one of four raster cells in the cell on 30, -30
+    values[1:3, 1:3] = 0  # real zeros: all of the cell centered on -150, 60
     path = write_world(tmp_path / "gappy.tif", values)
     frame = sum_population_to_grid(path, cell_size=30.0)
     empty = cell(frame, -30.0, 30.0)
     assert np.isnan(empty.population)
-    assert empty.data_fraction == 0.0
+    assert empty.population_data_fraction == 0.0
+    assert not empty.population_data_complete
     partial = cell(frame, 30.0, -30.0)
     assert partial.population == 10 * 3
-    assert partial.data_fraction == pytest.approx(3 / 4)
-    filled = sum_population_to_grid(path, cell_size=30.0, fill_value=0.0)
-    assert cell(filled, -30.0, 30.0).population == 0.0
-    assert not filled.population.isna().any()
-    assert filled.population.sum() == frame.population.sum()
+    assert partial.population_data_fraction == pytest.approx(3 / 4)
+    assert not partial.population_data_complete
+    zero = cell(frame, -150.0, 60.0)
+    assert zero.population == 0.0
+    assert zero.population_data_fraction == 1.0
+    assert zero.population_data_complete
+
+
+def test_fill_value_is_gone(one_degree) -> None:
+    """Filling zeros merged "nobody lives here" with "we don't know"."""
+    path, _ = one_degree
+    with pytest.raises(TypeError, match="fill_value"):
+        sum_population_to_grid(path, fill_value=0.0)
+    assert not hasattr(GridOptions(cell_size=1.0), "fill_value")
+
+
+def write_patch(
+    path: Path,
+    values: np.ndarray,
+    *,
+    west: float,
+    north: float,
+    pixel: float,
+) -> Path:
+    """Write a GeoTIFF that covers only part of the globe."""
+    height, width = values.shape
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=height,
+        width=width,
+        count=1,
+        dtype="int32",
+        crs="EPSG:4326",
+        transform=from_origin(west, north, pixel, pixel),
+        nodata=NODATA,
+    ) as dataset:
+        dataset.write(values.astype("int32"), 1)
+    return path
+
+
+def test_a_partial_raster_still_gives_the_whole_globe(tmp_path: Path) -> None:
+    """Rows and columns the raster does not reach are NaN with a fraction of 0."""
+    values = np.random.default_rng(1).integers(1, 100, size=(20, 20))
+    path = write_patch(tmp_path / "patch.tif", values, west=10.0, north=50.0, pixel=1.0)
+    frame = sum_population_to_grid(path, cell_size=2.0)
+
+    assert len(frame) == 180 * 91
+    assert frame.latitude.max() == 90.0
+    assert frame.latitude.min() == -90.0
+    assert frame.longitude.min() == -180.0
+    assert frame.longitude.max() == 178.0
+    assert frame.population.sum() == values.sum()
+    outside = frame[
+        (frame.longitude < 8)
+        | (frame.longitude > 32)
+        | (frame.latitude < 28)
+        | (frame.latitude > 52)
+    ]
+    assert outside.population.isna().all()
+    assert (outside.population_data_fraction == 0.0).all()
+    assert not outside.population_data_complete.any()
+    inside = cell(frame, 16.0, 44.0)  # covers 15 to 17 east, 43 to 45 north
+    assert inside.population == values[5:7, 5:7].sum()
+    assert inside.population_data_complete
+
+
+def test_a_cell_at_the_edge_of_the_raster_is_not_complete(tmp_path: Path) -> None:
+    """Area the raster does not reach counts as missing for a cell on its edge."""
+    values = np.full((10, 10), 7)
+    path = write_patch(tmp_path / "patch.tif", values, west=0.0, north=10.0, pixel=1.0)
+    frame = sum_population_to_grid(path, cell_size=4.0)
+    edge = cell(frame, 8.0, 8.0)  # covers 6 to 10 by 6 to 10, all on the raster
+    assert edge.population_data_complete
+    sticking_out = cell(frame, 12.0, 8.0)  # covers 10 to 14: not reached at all
+    assert np.isnan(sticking_out.population)
+    half = cell(frame, 0.0, 8.0)  # covers -2 to 2: half on the raster
+    assert half.population == 7 * 2 * 4
+    assert half.population_data_fraction == pytest.approx(0.5)
+    assert not half.population_data_complete
+
+
+def test_cells_off_by_a_hair_from_the_pixels_are_still_complete(tmp_path: Path) -> None:
+    """A raster nudged by a tiny share of a pixel, as WorldPop is, reports whole cells complete."""
+    values = np.full((40, 40), 3)
+    nudge = 2e-4  # about two ten-thousandths of a one-degree pixel
+    path = write_patch(
+        tmp_path / "nudged.tif",
+        values,
+        west=-20.0 + nudge,
+        north=20.0 + nudge,
+        pixel=1.0,
+    )
+    frame = sum_population_to_grid(path, cell_size=4.0)
+    middle = frame[frame.longitude.between(-12, 12) & frame.latitude.between(-12, 12)]
+    assert len(middle) == 7 * 7
+    assert middle.population_data_complete.all()
+    assert (middle.population_data_fraction == 1.0).all()
+
+
+def test_the_grid_records_its_source_and_its_layout(one_degree) -> None:
+    """The attrs say where the people came from and how the grid was built."""
+    path, _ = one_degree
+    frame = sum_population_to_grid(
+        path, cell_size=5.0, longitude_range="starts_at_zero"
+    )
+    assert frame.attrs["population_grid"] == {
+        "cell_size": 5.0,
+        "longitude_range": "starts_at_zero",
+    }
+    assert "population_source" in frame.attrs
+    assert frame.attrs["population_source"]["source_id"] == "custom"
+    assert list(frame.columns) == [
+        "longitude",
+        "latitude",
+        "population",
+        "population_data_fraction",
+        "population_data_complete",
+    ]
 
 
 def test_chunk_size_does_not_change_the_answer(one_degree) -> None:
@@ -117,8 +234,6 @@ def test_bad_choices_are_refused(one_degree) -> None:
         sum_population_to_grid(path, cell_size=0)
     with pytest.raises(ValueError, match="rows_per_chunk"):
         sum_population_to_grid(path, rows_per_chunk=0)
-    with pytest.raises(ValueError, match="fill_value"):
-        sum_population_to_grid(path, fill_value=float("nan"))
 
 
 def test_projected_raster_is_refused(tmp_path: Path) -> None:
@@ -144,7 +259,6 @@ def test_options_have_defaults() -> None:
     """The options model fills in the defaults."""
     options = GridOptions(cell_size=0.25)
     assert options.longitude_range is LongitudeRange.STARTS_AT_MINUS_180
-    assert options.fill_value is None
 
 
 @settings(max_examples=25, deadline=None)
@@ -175,7 +289,7 @@ def test_grid_keeps_every_person(
     )
     assert frame.population.sum() == pytest.approx(values[values != NODATA].sum())
     assert (frame.population.dropna() >= 0).all()
-    assert frame.data_fraction.between(0, 1).all()
+    assert frame.population_data_fraction.between(0, 1).all()
 
     steps = np.arange(-1000, 1000)
     centers = steps * cell_size
@@ -404,10 +518,18 @@ def test_a_region_is_named_the_same_way_as_the_world(tmp_path: Path) -> None:
     plain = sum_population_to_grid(path, cell_size=2.0)
     zero = sum_population_to_grid(path, cell_size=2.0, longitude_range="starts_at_zero")
 
-    assert plain.longitude.min() == -80.0
-    assert zero.longitude.min() == 280.0
-    assert zero.longitude.tolist() == (plain.longitude + 360).tolist()
-    assert zero.population.tolist() == plain.population.tolist()
+    # Both cover the whole globe. Only the numbers on the columns differ.
+    assert len(plain) == len(zero) == 180 * 91
+    assert plain.longitude.min() == -180.0
+    assert zero.longitude.min() == 0.0
+    assert zero.longitude.max() == 358.0
+    has_people = plain.population.notna()
+    named_plain = plain.loc[has_people, "longitude"]
+    named_zero = zero.loc[zero.population.notna(), "longitude"]
+    assert sorted(named_zero) == sorted(named_plain % 360)
+    assert named_plain.min() == -80.0
+    assert named_zero.min() == 280.0
+    assert zero.population.sum() == plain.population.sum()
 
 
 def test_numbers_right_next_to_the_ends_are_not_moved_if_they_fit() -> None:
@@ -744,3 +866,40 @@ def test_a_table_saved_as_32_bit_numbers_is_refused_and_the_docs_fix_works(
     joined = assign_population(squares, people, cell_columns=["longitude", "latitude"])
 
     assert joined.population.sum() == pytest.approx(10 + 20 + 30 + 40)
+
+
+def test_grid_output_goes_straight_into_a_table_of_climate_cells(
+    tmp_path: Path,
+) -> None:
+    """The pair composes: a full-layout footprint needs the option, or it says why."""
+    values = np.random.default_rng(3).integers(1, 100, size=(20, 20))
+    path = write_patch(tmp_path / "patch.tif", values, west=10.0, north=50.0, pixel=1.0)
+    people = sum_population_to_grid(path, cell_size=2.0)
+    # A footprint of every cell on the globe, like a global climate table.
+    climate = people[["longitude", "latitude"]].assign(heat=1.0)
+
+    with pytest.raises(population_exposure.MissingPopulationDataError):
+        assign_population(climate, people)
+
+    exposed = assign_population(climate, people, allow_missing_population_data=True)
+
+    assert exposed.population.sum() == values.sum()
+    assert exposed.population.isna().sum() == people.population.isna().sum()
+    assert (exposed.population_data_fraction == people.population_data_fraction).all()
+    assert (exposed.population_data_complete == people.population_data_complete).all()
+    assert exposed.attrs["population_source"] == people.attrs["population_source"]
+    assessment = exposed.attrs["population_assignment"]
+    assert assessment["rows_without_population_data"] == people.population.isna().sum()
+
+
+def test_a_footprint_on_land_only_needs_no_option(tmp_path: Path) -> None:
+    """Rows that no footprint uses may be NaN without any option."""
+    values = np.full((20, 20), 5)
+    path = write_patch(tmp_path / "patch.tif", values, west=10.0, north=50.0, pixel=1.0)
+    people = sum_population_to_grid(path, cell_size=2.0)
+    land = people[people.population.notna()][["longitude", "latitude"]]
+
+    exposed = assign_population(land, people)
+
+    assert exposed.population.sum() == values.sum()
+    assert exposed.population.notna().all()

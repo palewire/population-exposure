@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from pyproj import CRS
 from shapely.geometry import MultiPolygon, box
 
-from population_exposure._coverage import MAX_CELLS_IN_MEMORY
+from population_exposure._coverage import MAX_CELLS_IN_MEMORY, RasterCoverage
 from population_exposure._crs import LongitudeCircle
 from population_exposure._raster_checks import (
     SAME_CRS_CONSERVATION_TOLERANCE,
@@ -44,6 +44,11 @@ if TYPE_CHECKING:
 # Rounding noise allowed when deciding where a raster edge falls on the grid.
 _EDGE_ROUNDING = 1e-9
 
+
+# How far a raster may reach past -180 or 180 degrees and still count as
+# sitting inside the usual turn of longitude. Real files stop a hair short of
+# the date line or run a hair past it.
+_WORLD_ROUNDING = 1e-6
 
 # How close to the end of a longitude range a longitude may be, in degrees, and
 # still count as sitting on it.
@@ -218,8 +223,6 @@ class GridOptions(BaseModel):
         cell_size: Width and height of each grid cell, in degrees.
         longitude_range: Which range of numbers the longitudes run through, as a
             ``LongitudeRange`` choice or its text value.
-        fill_value: What to put in cells with no population data, or None to
-            leave them as NaN.
         rows_per_chunk: How many rows of grid cells to add up at one time.
 
     Raises:
@@ -242,7 +245,6 @@ class GridOptions(BaseModel):
 
     cell_size: float
     longitude_range: LongitudeRange = LongitudeRange.STARTS_AT_MINUS_180
-    fill_value: float | None = None
     rows_per_chunk: int = 4
 
     @field_validator("cell_size")
@@ -287,28 +289,6 @@ class GridOptions(BaseModel):
         """
         if value < 1:
             raise ValueError("rows_per_chunk must be at least 1.")
-        return value
-
-    @field_validator("fill_value")
-    @classmethod
-    def _real_fill(cls, value: float | None) -> float | None:
-        """Require a fill value that is a real, non-negative number.
-
-        Args:
-            value: The fill value, or None.
-
-        Returns:
-            float | None: The same value.
-
-        Raises:
-            ValueError: If it is NaN, infinite or negative.
-
-        Examples:
-            >>> GridOptions._real_fill(0.0)
-            0.0
-        """
-        if value is not None and (not math.isfinite(value) or value < 0):
-            raise ValueError("fill_value must be a non-negative real number or None.")
         return value
 
 
@@ -369,13 +349,18 @@ class _CellLayout:
         longitudes: The cells from west to east.
         latitudes: The cells from north to south.
         wraps: True when the last column also covers the first.
-        bounds: West, south, east and north edges of the raster.
+        bounds: West, south, east and north edges of the span the grid
+            covers. This is the whole globe: a full turn of longitude starting
+            at -180, or at the raster's west edge when the raster reaches
+            outside -180 to 180.
+        raster_bounds: West, south, east and north edges of the raster.
     """
 
     longitudes: _Axis
     latitudes: _Axis
     wraps: bool
     bounds: tuple[float, float, float, float]
+    raster_bounds: tuple[float, float, float, float]
 
     @classmethod
     def for_raster(cls, raster: DatasetReader, options: GridOptions) -> _CellLayout:
@@ -386,9 +371,11 @@ class _CellLayout:
             options: The grid choices.
 
         Returns:
-            _CellLayout: The cells. When the seam is wrapped, the cell centered
-            on 180 degrees is dropped and its sliver is added to the cell
-            centered on -180 degrees.
+            _CellLayout: The cells of the whole globe, whatever part of it the
+            raster reaches. Latitudes run from -90 to 90 and longitudes make
+            one full turn. When the seam is wrapped, the cell centered on 180
+            degrees is dropped and its sliver is added to the cell centered
+            on -180 degrees.
 
         Raises:
             ValueError: If the raster is not in longitude and latitude, if it
@@ -427,8 +414,15 @@ class _CellLayout:
                 "counts into the file first."
             )
         west, south, east, north = raster.bounds
-        longitudes = _Axis.cover(west, east, options)
-        latitudes = _Axis.cover(south, north, options)
+        # The grid always covers the whole globe. A raster inside the usual
+        # -180 to 180 turn gets that turn. One that sits in another turn, such
+        # as 0 to 360, gets a full turn that starts at its own west edge.
+        in_usual_turn = (
+            west >= -180.0 - _WORLD_ROUNDING and east <= 180.0 + _WORLD_ROUNDING
+        )
+        turn_start = -180.0 if in_usual_turn else west
+        longitudes = _Axis.cover(turn_start, turn_start + 360.0, options)
+        latitudes = _Axis.cover(-90.0, 90.0, options)
         latitudes = _Axis(latitudes.edges[::-1], latitudes.centers[::-1])
         # When the first and last columns are centered a full turn (360 degrees)
         # apart, they are the two halves of one column, at opposite ends of the
@@ -441,7 +435,13 @@ class _CellLayout:
         )
         if wraps:
             longitudes = _Axis(longitudes.edges[:-1], longitudes.centers[:-1])
-        return cls(longitudes, latitudes, wraps, (west, south, east, north))
+        return cls(
+            longitudes,
+            latitudes,
+            wraps,
+            (turn_start, -90.0, turn_start + 360.0, 90.0),
+            (west, south, east, north),
+        )
 
     def chunks(self, rows: int) -> Iterator[range]:
         """Split the rows of cells into runs.
@@ -454,13 +454,55 @@ class _CellLayout:
 
         Examples:
             >>> axis = _Axis.cover(0.0, 3.0, GridOptions(cell_size=1.0))
-            >>> layout = _CellLayout(axis, axis, False, (0.0, 0.0, 3.0, 3.0))
+            >>> box_ = (0.0, 0.0, 3.0, 3.0)
+            >>> layout = _CellLayout(axis, axis, False, box_, box_)
             >>> [list(run) for run in layout.chunks(2)]
             [[0, 1], [2, 3]]
         """
         total = len(self.latitudes.centers)
         for start in range(0, total, rows):
             yield range(start, min(start + rows, total))
+
+    def reached(self, rows: range) -> tuple[np.ndarray, np.ndarray]:
+        """Find the cells in a run of rows that share some area with the raster.
+
+        Args:
+            rows: Row numbers, counted from the north.
+
+        Returns:
+            tuple[numpy.ndarray, numpy.ndarray]: The position of each cell in
+            the run, counting along each row from the west, and the area of
+            each. Both are empty when the raster reaches none of them.
+
+        Examples:
+            >>> axis = _Axis.cover(0.0, 2.0, GridOptions(cell_size=1.0))
+            >>> box_ = (0.0, 0.0, 2.0, 2.0)
+            >>> positions, shapes = _CellLayout(axis, axis, False, box_, box_).reached(
+            ...     range(0, 1)
+            ... )
+            >>> positions.tolist()
+            [0, 1, 2]
+        """
+        west, south, east, north = self.raster_bounds
+        lon = self.longitudes.edges
+        lat = self.latitudes.edges[list(rows)]
+        in_columns = (lon[:, 1] > west) & (lon[:, 0] < east)
+        if self.wraps:
+            # The cell on the seam also holds a sliver at the east end.
+            sliver_west = lon[-1][1]
+            in_columns[0] |= sliver_west < east and self.bounds[2] > west
+        in_rows = (lat[:, 1] > south) & (lat[:, 0] < north)
+        grid = np.outer(in_rows, in_columns)
+        reached = np.flatnonzero(grid.ravel())
+        count = len(self.longitudes.centers)
+        shapes = np.asarray(
+            [
+                self.footprint(int(position % count), rows[int(position // count)])
+                for position in reached
+            ],
+            dtype=object,
+        )
+        return reached, shapes
 
     def footprint(self, column: int, row: int) -> BaseGeometry:
         """Build the area one cell covers.
@@ -475,9 +517,8 @@ class _CellLayout:
 
         Examples:
             >>> axis = _Axis.cover(0.0, 2.0, GridOptions(cell_size=1.0))
-            >>> _CellLayout(axis, axis, False, (0.0, 0.0, 2.0, 2.0)).footprint(
-            ...     0, 0
-            ... ).bounds
+            >>> box_ = (0.0, 0.0, 2.0, 2.0)
+            >>> _CellLayout(axis, axis, False, box_, box_).footprint(0, 0).bounds
             (0.0, 0.0, 0.5, 0.5)
         """
         west, east = self.longitudes.edges[column]
@@ -496,7 +537,6 @@ class GridSums:
     Args:
         raster: An open population raster in degrees.
         layout: Where the grid cells sit.
-        fill_value: What to put in cells without data, or None for NaN.
         rows_per_chunk: How many rows of cells to handle at one time.
         longitude_range: Which range of numbers the longitudes run through.
         cell_size: Width of each grid cell, in degrees.
@@ -510,7 +550,6 @@ class GridSums:
         self,
         raster: DatasetReader,
         layout: _CellLayout,
-        fill_value: float | None,
         rows_per_chunk: int,
         longitude_range: LongitudeRange,
         cell_size: float,
@@ -520,7 +559,6 @@ class GridSums:
         Args:
             raster: An open population raster in degrees.
             layout: Where the grid cells sit.
-            fill_value: What to put in cells without data, or None for NaN.
             rows_per_chunk: How many rows of cells to handle at one time.
             longitude_range: Which range of numbers the longitudes run through.
             cell_size: Width of each grid cell, in degrees.
@@ -531,7 +569,6 @@ class GridSums:
         """
         self.raster = raster
         self.layout = layout
-        self.fill_value = fill_value
         self.rows_per_chunk = rows_per_chunk
         self.longitude_range = longitude_range
         self.cell_size = cell_size
@@ -542,7 +579,8 @@ class GridSums:
         Returns:
             pd.DataFrame: One row per cell, from north to south and from the
             smallest longitude to the largest, with ``longitude``, ``latitude``,
-            ``population`` and ``data_fraction``.
+            ``population``, ``population_data_fraction`` and
+            ``population_data_complete``.
 
         Examples:
             >>> GridSums.frame.__name__
@@ -567,16 +605,62 @@ class GridSums:
             '_chunk'
         """
         layout = self.layout
-        columns = range(len(layout.longitudes.centers))
-        cells = [(c, r) for r in rows for c in columns]
-        footprints = [layout.footprint(c, r) for c, r in cells]
+        count = len(layout.longitudes.centers)
+        total = count * len(rows)
+        counted = np.zeros(total)
+        summed = np.zeros(total)
+        fraction = np.zeros(total)
+        complete = np.zeros(total, dtype=bool)
+        # Only cells that share some area with the raster need any work. The
+        # rest sit where the source has no data at all, so they stay NaN with
+        # a data fraction of 0.
+        reached, footprints = layout.reached(rows)
+        if len(reached):
+            self._add_up(footprints, counted, summed, reached)
+            coverage = RasterCoverage(self.raster)
+            fraction[reached] = coverage.data_fractions(counted[reached], footprints)
+            complete[reached] = coverage.data_complete(counted[reached], footprints)
+        # Whole cells with no data are NaN, never zero. Real zeros stay zero.
+        people = np.where(counted > 0, summed, np.nan)
+        return pd.DataFrame(
+            {
+                "longitude": np.tile(layout.longitudes.centers, len(rows)),
+                "latitude": np.repeat(layout.latitudes.centers[list(rows)], count),
+                "population": people,
+                "population_data_fraction": fraction,
+                "population_data_complete": complete,
+            }
+        )
+
+    def _add_up(
+        self,
+        footprints: np.ndarray,
+        counted: np.ndarray,
+        summed: np.ndarray,
+        reached: np.ndarray,
+    ) -> None:
+        """Read the raster under the cells that touch it and fill in the totals.
+
+        Args:
+            footprints: The area of each cell in ``reached``.
+            counted: Where to put each cell's count of cells with data. Changed
+                in place.
+            summed: Where to put each cell's sum of population. Changed in
+                place.
+            reached: The position of each footprint in ``counted`` and
+                ``summed``.
+
+        Examples:
+            >>> GridSums._add_up.__name__
+            '_add_up'
+        """
         # The cell on the seam has two pieces at opposite ends of the raster.
         # Each piece is extracted on its own, because one shape holding both
         # would make the extraction read every pixel between them. The pieces'
         # sums and counts are added back together for the cell.
         pieces = [
             (position, piece)
-            for position, footprint in enumerate(footprints)
+            for position, footprint in zip(reached, footprints, strict=True)
             for piece in shapely.get_parts(footprint)
         ]
         owners = np.array([position for position, _ in pieces])
@@ -591,28 +675,10 @@ class GridSums:
             max_cells_in_memory=MAX_CELLS_IN_MEMORY,
             output="pandas",
         )
-        counted = np.zeros(len(footprints))
         np.add.at(
             counted, owners, np.nan_to_num(found["count"].to_numpy(dtype="float64"))
         )
-        summed = np.zeros(len(footprints))
         np.add.at(summed, owners, np.nan_to_num(found["sum"].to_numpy(dtype="float64")))
-        # The determinant is the area of one population cell, whatever the
-        # transform looks like.
-        pixel_area = abs(self.raster.transform.determinant)
-        area = shapely.area(np.asarray(footprints)) / pixel_area
-        fraction = np.clip(np.nan_to_num(counted / area), 0.0, 1.0)
-        people = np.where(fraction > 0, summed, np.nan)
-        if self.fill_value is not None:
-            people = np.where(np.isnan(people), self.fill_value, people)
-        return pd.DataFrame(
-            {
-                "longitude": [layout.longitudes.centers[c] for c, _ in cells],
-                "latitude": [layout.latitudes.centers[r] for _, r in cells],
-                "population": people,
-                "data_fraction": fraction,
-            }
-        )
 
 
 def sum_population_to_grid(
@@ -620,7 +686,6 @@ def sum_population_to_grid(
     *,
     cell_size: float = 0.25,
     longitude_range: LongitudeRange | str = LongitudeRange.STARTS_AT_MINUS_180,
-    fill_value: float | None = None,
     rows_per_chunk: int = 4,
 ) -> pd.DataFrame:
     """Add up a population raster onto a regular grid of larger cells.
@@ -631,14 +696,21 @@ def sum_population_to_grid(
     and latitude degrees, not on the ground. The raster is read a few rows of
     grid cells at a time, so a world file never has to be loaded whole.
 
-    The cells are centered on multiples of ``cell_size``, so 0.25 degree cells
-    are centered on -0.25, 0.0, 0.25 and cover -0.125 to 0.125. The grid covers
-    the raster's edges, and cells at the edges are cut off at the raster, so the
-    last cell next to the pole is shorter than the others. On a raster that
-    covers the whole world, the column on the date line covers -180.125 to
-    -179.875 for 0.25 degree cells. Its western half is past the raster's edge,
-    so the matching sliver at the eastern end of the raster is added to it, and
-    the date line is one column, never two.
+    The grid always covers the whole globe, whatever part of it the raster
+    reaches, so the result can be handed straight to ``assign_population`` with
+    a table of climate cells. The cells are centered on multiples of
+    ``cell_size``, so 0.25 degree cells are centered on -0.25, 0.0, 0.25 and
+    cover -0.125 to 0.125. Latitudes run from -90 to 90, and the cells next to
+    the poles are half cells. The column on the date line covers -180.125 to
+    -179.875 for 0.25 degree cells. Its western half is past the edge of the
+    globe, so the matching sliver at the eastern end is added to it, and the
+    date line is one column, never two.
+
+    Missing is never confused with zero. A cell with no population data at all
+    is ``NaN``, whether the source has no-data there, such as ocean, or does not
+    reach that far, such as the polar rows a raster stops short of. Both get a
+    ``population_data_fraction`` of 0. A cell with partial data keeps the sum of
+    the pixels that have data, and a real zero stays 0.
 
     ``longitude_range`` picks the range of numbers the longitudes run through, so the table
     can be joined to another one with an exact match. With 0.25 degree cells:
@@ -659,9 +731,6 @@ def sum_population_to_grid(
         longitude_range: Which range of numbers the longitudes run through, as a
             ``LongitudeRange`` choice or its text value, such as
             ``"starts_at_zero"``. The people in each cell do not change.
-        fill_value: What to put in cells that have no population data. The
-            default, None, leaves them as NaN so missing data is never
-            mistaken for an empty place. Pass 0.0 to fill zeros.
         rows_per_chunk: How many rows of grid cells to add up at one time.
             Smaller numbers use less memory.
 
@@ -672,13 +741,17 @@ def sum_population_to_grid(
         * ``longitude`` and ``latitude``: the cell's center, in degrees.
           ``longitude`` runs through the range ``longitude_range`` picks.
         * ``population``: the people in the cell. NaN when no part of the cell
-          has population data, unless ``fill_value`` is set.
-        * ``data_fraction``: the share, from 0 to 1, of the part of the cell
-          that lies inside the raster that has population data. A cell at the
-          edge of the raster, such as one centered on a pole, is measured
-          only over the part inside the raster, so the part that sticks
-          out past the edge does not lower the share. It is below 1 where
-          the raster has no-data cells.
+          has population data.
+        * ``population_data_fraction``: the share, from 0 to 1, of the cell's
+          area that has population data. Area the raster does not reach and
+          no-data pixels both count as missing. It is 0 where ``population``
+          is NaN.
+        * ``population_data_complete``: True when the missing area is under
+          0.001 of one source pixel, so rounding noise does not count.
+
+        The table's ``attrs`` hold ``population_source`` (the same details the
+        vector and raster paths record) and ``population_grid`` (the
+        ``cell_size`` and ``longitude_range`` used).
 
     Raises:
         ValueError: If a choice cannot be used, the raster is not in degrees
@@ -688,7 +761,7 @@ def sum_population_to_grid(
     Examples:
         >>> cells = sum_population_to_grid("world.tif")  # doctest: +SKIP
         >>> cells.columns.tolist()  # doctest: +SKIP
-        ['longitude', 'latitude', 'population', 'data_fraction']
+        ['longitude', 'latitude', 'population', 'population_data_fraction', 'population_data_complete']
         >>> cells.population.sum()  # doctest: +SKIP
         8057445205.0
     """
@@ -698,7 +771,6 @@ def sum_population_to_grid(
     options = GridOptions(
         cell_size=cell_size,
         longitude_range=longitude_range,
-        fill_value=fill_value,
         rows_per_chunk=rows_per_chunk,
     )
     resolved = ResolvedPopulation.from_input(population)
@@ -708,10 +780,10 @@ def sum_population_to_grid(
     with open_raster(source, parameter="population") as raster:
         source_total = check.total(raster, resolved, seen)
         layout = _CellLayout.for_raster(raster, options)
+        metadata = resolved.metadata_for(raster, total=source_total)
         cells = GridSums(
             raster,
             layout,
-            options.fill_value,
             options.rows_per_chunk,
             options.longitude_range,
             options.cell_size,
@@ -720,6 +792,13 @@ def sum_population_to_grid(
     problem = _problem_with_cells(frame, layout, source_total)
     if problem is not None:
         raise ValueError(problem)
+    frame.attrs = {
+        "population_source": dict(metadata),
+        "population_grid": {
+            "cell_size": options.cell_size,
+            "longitude_range": options.longitude_range.value,
+        },
+    }
     return frame
 
 
@@ -750,10 +829,9 @@ def _problem_with_cells(
     people = frame["population"].to_numpy(dtype="float64")
     if (people[~np.isnan(people)] < 0).any():
         return "The grid has negative population."
-    if not frame["data_fraction"].between(0.0, 1.0).all():
+    if not frame["population_data_fraction"].between(0.0, 1.0).all():
         return "The grid has a data fraction outside 0 to 1."
-    has_data = frame["data_fraction"].to_numpy(dtype="float64") > 0
-    total = float(people[has_data].sum(dtype="float64"))
+    total = float(people[~np.isnan(people)].sum(dtype="float64"))
     allowed = SAME_CRS_CONSERVATION_TOLERANCE * max(1.0, abs(source_total))
     if abs(total - source_total) > allowed:
         return (

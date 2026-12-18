@@ -162,8 +162,9 @@ population = pe.sum_population_to_grid("worldpop-global-1km:2020", cell_size=0.2
 :width: 577px
 ```
 
-Once the population data is on the same grid as the footprint, you can
-put them together using the same assignment as vectors and rasters.
+The result always covers the whole globe, so it lines up with a table of
+climate cells with no steps in between. Put the two together using the same
+assignment as vectors and rasters.
 
 ```python
 import pandas as pd
@@ -172,11 +173,23 @@ import pandas as pd
 footprints = pd.read_csv("utci-grid.csv")
 
 # Add population estimates to the footprint.
-exposed = pe.assign_population(footprints, population)
+exposed = pe.assign_population(
+    footprints, population, allow_missing_population_data=True
+)
 
 # Select the highest heat-stress category: 46°C and above.
 extreme = exposed.loc[exposed["utci_max_c"] >= 46]
 ```
+
+Missing is not zero. Cells with no population data at all, such as open ocean
+or places the source does not reach, come back as `NaN`, with a
+`population_data_fraction` of 0. A real zero stays `0`. Without
+`allow_missing_population_data=True`, `assign_population()` raises
+`MissingPopulationDataError` if a footprint row lands on a `NaN` cell, so you
+choose what to do about it. Sums and averages skip `NaN`, so people counts are
+unchanged. The `population_data_fraction` and `population_data_complete`
+columns are copied onto the result, and `exposed.attrs` records the source and
+the grid.
 
 ```{image} images/worldpop-extreme-heat.png
 :alt: Estimated residential population in cells with peak UTCI at or above 46 degrees Celsius on July 22, 2024.

@@ -518,14 +518,13 @@ def test_partial_coverage_does_not_apply_to_table_footprints(
     )
     assert dict(raster_result.sizes) == {"y": 2, "x": 2}
 
-    for option in ("allow_partial_coverage", "allow_missing_population_data"):
-        with pytest.raises(ValueError, match="only to vector and raster footprints"):
-            pe.assign_population(
-                table,
-                table_population,
-                cell_columns="cell",
-                **{option: True},
-            )
+    with pytest.raises(ValueError, match="only to vector and raster footprints"):
+        pe.assign_population(
+            table,
+            table_population,
+            cell_columns="cell",
+            allow_partial_coverage=True,
+        )
 
 
 def test_partial_coverage_flag_must_be_a_boolean(tmp_path: Path) -> None:

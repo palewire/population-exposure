@@ -216,7 +216,9 @@ def test_cross_crs_cells_match_independent_area_oracle(tmp_path: Path) -> None:
     _, assigned_counts = raster_arrays(result)
 
     assert result.attrs["population_assignment"]["reprojected"] is True
-    assert result.attrs["population_assignment"]["coverage_complete"] is False
+    assert (
+        result.attrs["population_assignment"]["population_coverage_complete"] is False
+    )
     assert not np.ma.getmaskarray(assigned_counts).any()
     np.testing.assert_allclose(
         assigned_counts,

@@ -48,5 +48,5 @@ with TemporaryDirectory() as directory:
     # The result also says two things. First, whether the population raster
     # reaches over the whole footprint grid. Second, whether it has real values
     # there, instead of no-data (cells with no answer).
-    print(exposed.attrs["population_assignment"]["coverage_complete"])
-    print(exposed.attrs["population_assignment"]["data_complete"])
+    print(exposed.attrs["population_assignment"]["population_coverage_complete"])
+    print(exposed.attrs["population_assignment"]["population_data_complete"])

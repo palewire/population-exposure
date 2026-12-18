@@ -34,6 +34,7 @@ import numpy as np
 import pandas as pd
 from rasterio.io import DatasetReader
 
+from population_exposure._errors import MissingPopulationDataError
 from population_exposure._validation import (
     normalize_columns,
     numeric_values,
@@ -258,7 +259,7 @@ class AssignmentOptions:
         allow_partial_coverage: True to allow footprints that are only partly
             covered.
         allow_missing_population_data: True to allow footprints the population
-            raster has no values for.
+            has no values for. A table row whose population is NaN gets NaN.
         footprint_band: A one-based band number, or None. Raster footprints only.
         conservation_tolerance: The allowed difference as a share of the
             total, or None to use the default. Raster footprints only.
@@ -293,7 +294,7 @@ class AssignmentOptions:
         False, Scope.VECTOR | Scope.RASTER, _check_flag
     )
     allow_missing_population_data: bool = _option(
-        False, Scope.VECTOR | Scope.RASTER, _check_flag
+        False, Scope.TABLE | Scope.VECTOR | Scope.RASTER, _check_flag
     )
     footprint_band: int | None = _option(
         None, Scope.RASTER, _check_band, rejected_late=True
@@ -348,6 +349,12 @@ class AssignmentOptions:
 
 
 _DEFAULTS = {item.name: item.default for item in fields(AssignmentOptions)}
+
+# Columns that ``sum_population_to_grid`` adds and a table assignment copies.
+_DATA_COLUMNS = ("population_data_fraction", "population_data_complete")
+
+# How many example keys an error about missing data shows.
+_EXAMPLE_KEYS = 5
 
 
 @dataclass(frozen=True)
@@ -513,6 +520,7 @@ class _TableKind(_Kind):
             cast("pd.DataFrame", population),
             cell_columns=options.cell_columns,
             population_column=options.population_column,
+            allow_missing_population_data=options.allow_missing_population_data,
         )
 
 
@@ -742,8 +750,16 @@ def _assign_tabular_population(
     *,
     cell_columns: str | Sequence[str],
     population_column: str,
+    allow_missing_population_data: bool = False,
 ) -> pd.DataFrame:
     """Add population to table footprint rows by matching exact key values.
+
+    A ``NaN`` population on a row that a footprint row uses means "no data".
+    That raises an error unless the caller allows it, and then the footprint
+    row gets ``NaN``. A ``NaN`` on a population row no footprint row uses is
+    ignored. Infinity and negative values are rejected anywhere in the table.
+    If the population table has ``population_data_fraction`` or
+    ``population_data_complete`` columns, they are copied onto the result.
 
     Args:
         footprint: Table of footprint rows. Each row has key values.
@@ -752,16 +768,21 @@ def _assign_tabular_population(
             both tables.
         population_column: Name of the population column to read from the
             population table and add to the footprint table.
+        allow_missing_population_data: True to give ``NaN`` to footprint rows
+            whose population is ``NaN``, instead of raising an error.
 
     Returns:
         The footprint rows, in their original order, with the population column
-        added.
+        added, and the data columns when the population table has them. Its
+        ``attrs`` carry ``population_source`` from the population table when it
+        has one, and add ``population_assignment``.
 
     Raises:
         ValueError: If the population column is also a key column, a column is
-            missing, a key is empty or repeated, a population value is not a
-            normal number of zero or more, or a footprint row has no matching
-            population row.
+            missing, a key is empty or repeated, a population value is infinite
+            or negative, or a footprint row has no matching population row.
+        MissingPopulationDataError: If a footprint row's population is ``NaN``
+            and missing data was not allowed.
 
     Examples:
         >>> import pandas as pd
@@ -793,8 +814,10 @@ def _assign_tabular_population(
         population_column,
         frame_name="population",
     )
-    if not np.isfinite(population_values).all():
-        raise ValueError("Population values must be real numbers, not infinity or NaN.")
+    if np.isinf(population_values).any():
+        raise ValueError(
+            "Population values must be real numbers or NaN (no data), not infinity."
+        )
     if (population_values < 0).any():
         raise ValueError("Population values cannot be negative.")
 
@@ -808,6 +831,14 @@ def _assign_tabular_population(
         columns=dict(zip(cells, cell_aliases, strict=True))
     )
     population_work["__population"] = population_values
+    extras = [name for name in _DATA_COLUMNS if name in population.columns]
+    for name in extras:
+        if name in footprint.columns:
+            raise ValueError(
+                f"footprint already has a column named {name!r}, which the "
+                "population table would add."
+            )
+        population_work[name] = population[name].to_numpy()
 
     assigned = footprint_keys.merge(
         population_work,
@@ -825,9 +856,62 @@ def _assign_tabular_population(
             f"{count} footprint {noun} had no population row with the same key values."
         )
 
+    values = assigned["__population"].to_numpy(dtype=float)
+    no_data = np.isnan(values)
+    if no_data.any() and not allow_missing_population_data:
+        raise MissingPopulationDataError(
+            _missing_data_message(assigned.loc[no_data, list(cell_aliases)], cells)
+        )
+
     result = footprint.copy(deep=False)
-    result[population_column] = assigned["__population"].to_numpy(dtype=float)
+    result[population_column] = values
+    for name in extras:
+        result[name] = assigned[name].to_numpy()
+    result.attrs = {
+        **footprint.attrs,
+        **(
+            {"population_source": population.attrs["population_source"]}
+            if "population_source" in population.attrs
+            else {}
+        ),
+        "population_assignment": {
+            "kind": "table",
+            "missing_population_data_allowed": allow_missing_population_data,
+            "rows_without_population_data": int(no_data.sum()),
+        },
+    }
     return result
+
+
+def _missing_data_message(rows: pd.DataFrame, cells: tuple[str, ...]) -> str:
+    """Explain which footprint rows have no population data.
+
+    Args:
+        rows: The key values of the footprint rows with NaN population, one
+            column per key, in the same order as ``cells``.
+        cells: The names of the key columns.
+
+    Returns:
+        A plain message with the count, a few example keys, and the option that
+        accepts them.
+
+    Examples:
+        >>> rows = pd.DataFrame({"__cell_0": ["A", "B"]})
+        >>> "2 footprint rows" in _missing_data_message(rows, ("cell",))
+        True
+    """
+    count = len(rows)
+    noun = "row" if count == 1 else "rows"
+    examples = "; ".join(
+        ", ".join(f"{name}={value!r}" for name, value in zip(cells, key, strict=True))
+        for key in rows.head(_EXAMPLE_KEYS).itertuples(index=False, name=None)
+    )
+    more = f", and {count - _EXAMPLE_KEYS} more" if count > _EXAMPLE_KEYS else ""
+    return (
+        f"{count} footprint {noun} matched a population row with no data (NaN). "
+        f"No data does not mean zero people. For example: {examples}{more}. "
+        "Pass allow_missing_population_data=True to give those rows NaN."
+    )
 
 
 def _existing_path(value: str | PathLike[str], *, parameter: str) -> Path:

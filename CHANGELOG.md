@@ -6,8 +6,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- `sum_population_to_grid()` now always returns the whole globe for its
+  `cell_size` and `longitude_range`, so its result goes straight into
+  `assign_population()` with a table of climate cells. Places the source does
+  not reach are `NaN` with a data fraction of 0, the same as no-data cells such
+  as ocean. A cell with partial data keeps the sum of the pixels that have data,
+  and real zeros stay zero.
+- Rename the grid columns to `population_data_fraction` and
+  `population_data_complete` (the second is new), matching the vector output.
+  The result's `attrs` now hold `population_source` and `population_grid`.
+- Rename the raster result's `attrs["population_assignment"]` keys to
+  `population_coverage_fraction`, `population_coverage_complete`,
+  `population_data_fraction` and `population_data_complete`.
+- Count a cell, feature or raster as having complete data when the missing area
+  is under 0.001 of one source pixel, in the grid, vector and raster paths. It
+  was one billionth of a pixel, which flagged about 80,000 fully land WorldPop
+  cells as incomplete because of rounding noise.
+- Update the docs and the hottest-day notebook to put the grid straight into
+  `assign_population()` with `allow_missing_population_data=True`.
+
 ### Removed
 
+- Remove `fill_value` from `sum_population_to_grid()`. Filling zeros merged
+  "nobody lives here" with "we don't know".
 - Drop support for Python 3.11. The package now needs Python 3.12 or newer,
   Rasterio 1.5.0 or newer, NumPy 2.0 or newer and pyproj 3.7 or newer. The GDAL inside Rasterio
   1.4.x could lose people at the last column of a large warp; every Rasterio
@@ -20,6 +43,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Table `assign_population()` accepts `NaN` in the population as "no data". A
+  footprint row that lands on one raises `MissingPopulationDataError` with the
+  count and a few example keys, unless `allow_missing_population_data=True`,
+  which gives the row `NaN`. `NaN` on rows no footprint uses is ignored.
+- Table `assign_population()` copies `population_data_fraction` and
+  `population_data_complete` from the population table when it has them. It
+  carries `attrs["population_source"]` across and adds
+  `attrs["population_assignment"]`.
 - Warn before population shorthand starts a download, showing the source,
   year, estimated size, and cache location. Add optional logs for cache reuse,
   download start, retries, and completion, and lead the quick start with

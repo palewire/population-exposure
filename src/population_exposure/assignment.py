@@ -158,7 +158,10 @@ def assign_population(
     * Raster footprints add up the population of all the source cells that fall
       inside each output cell, weighted by how much of each source cell the
       output cell covers.
-    * Table footprints look up each row by its exact key values.
+    * Table footprints look up each row by its exact key values. A table made
+      by :func:`sum_population_to_grid` can be used as it is. If it has
+      ``population_data_fraction`` or ``population_data_complete`` columns,
+      they are copied onto the result.
 
     A finer output grid does not add any detail about where people live.
 
@@ -232,10 +235,12 @@ def assign_population(
             area. For raster footprints, it is the share of the footprint area
             on the population grid. It applies to vector and raster footprints.
         allow_missing_population_data: True to allow a footprint that has no
-            population values anywhere under it. Vector features then get
-            ``NaN`` instead of a number, because no-data does not mean zero
-            people. Partly missing data needs no option. It is always allowed
-            and always reported. It applies to vector and raster footprints.
+            population values anywhere under it. Vector features and table
+            rows then get ``NaN`` instead of a number, because no-data does
+            not mean zero people. For a table, "no data" is a ``NaN`` in the
+            population table on a row a footprint row uses; ``NaN`` on rows no
+            footprint row uses is ignored. Partly missing data in a vector or
+            raster needs no option. It is always allowed and always reported.
         footprint_band: The band number to use, starting at 1, for a footprint
             raster with more than one band.
         conservation_tolerance: How far apart two totals may be, as a share

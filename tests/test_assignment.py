@@ -267,13 +267,101 @@ def test_cell_keys_are_not_rounded() -> None:
         assign_population(footprint, population)
 
 
-@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
-def test_population_values_must_be_finite(value: float) -> None:
+@pytest.mark.parametrize("value", [np.inf, -np.inf])
+def test_population_values_must_not_be_infinite(value: float) -> None:
     population = population_frame()
-    population.loc[0, "population"] = value
+    population.loc[3, "population"] = value  # a row no footprint uses
 
-    with pytest.raises(ValueError, match="Population values must be real numbers"):
+    with pytest.raises(ValueError, match="not infinity"):
         assign_population(footprint_frame(), population)
+
+
+def test_nan_on_a_row_a_footprint_uses_is_missing_data() -> None:
+    population = population_frame()
+    population.loc[0, "population"] = np.nan  # the row for longitude 10
+
+    with pytest.raises(population_exposure.MissingPopulationDataError) as caught:
+        assign_population(footprint_frame(), population)
+
+    message = str(caught.value)
+    assert "1 footprint row" in message
+    assert "longitude=10.0, latitude=20.0" in message
+    assert "allow_missing_population_data=True" in message
+
+
+def test_the_error_shows_a_few_example_keys_and_a_count() -> None:
+    footprint = pd.DataFrame({"cell": [f"c{n}" for n in range(8)]})
+    population = pd.DataFrame({"cell": footprint["cell"], "population": np.nan})
+
+    with pytest.raises(population_exposure.MissingPopulationDataError) as caught:
+        assign_population(footprint, population, cell_columns="cell")
+
+    message = str(caught.value)
+    assert "8 footprint rows" in message
+    assert "cell='c0'" in message
+    assert "cell='c4'" in message
+    assert "cell='c5'" not in message
+    assert "and 3 more" in message
+
+
+def test_allowed_missing_data_gives_nan_and_a_count() -> None:
+    population = population_frame()
+    population.loc[0, "population"] = np.nan
+
+    result = assign_population(
+        footprint_frame(), population, allow_missing_population_data=True
+    )
+
+    assert result["population"].isna().tolist() == [False, True, False]
+    assert result["population"].dropna().tolist() == [300.5, 200.25]
+    assessment = result.attrs["population_assignment"]
+    assert assessment["kind"] == "table"
+    assert assessment["rows_without_population_data"] == 1
+
+
+def test_nan_on_rows_no_footprint_uses_is_ignored() -> None:
+    population = population_frame()
+    population.loc[3, "population"] = np.nan  # longitude 13 is not in the footprint
+
+    result = assign_population(footprint_frame(), population)
+
+    assert result["population"].tolist() == [300.5, 100.0, 200.25]
+    assert result.attrs["population_assignment"]["rows_without_population_data"] == 0
+
+
+def test_data_columns_are_copied_when_the_population_table_has_them() -> None:
+    population = population_frame()
+    population["population_data_fraction"] = [0.25, 0.5, 1.0, 0.0]
+    population["population_data_complete"] = [False, False, True, False]
+
+    result = assign_population(footprint_frame(), population)
+
+    assert result["population_data_fraction"].tolist() == [1.0, 0.25, 0.5]
+    assert result["population_data_complete"].tolist() == [True, False, False]
+    assert result.index.tolist() == [7, 3, 5]
+
+
+def test_data_columns_are_absent_when_the_population_table_lacks_them() -> None:
+    result = assign_population(footprint_frame(), population_frame())
+
+    assert "population_data_fraction" not in result.columns
+    assert "population_data_complete" not in result.columns
+
+
+def test_the_source_travels_with_the_result() -> None:
+    population = population_frame()
+    population.attrs["population_source"] = {"source_id": "example"}
+    footprint = footprint_frame()
+    footprint.attrs["note"] = "kept"
+
+    result = assign_population(footprint, population)
+
+    assert result.attrs["population_source"] == {"source_id": "example"}
+    assert result.attrs["note"] == "kept"
+    assert (
+        "population_source"
+        not in assign_population(footprint_frame(), population_frame()).attrs
+    )
 
 
 def test_population_values_must_be_non_negative() -> None:
