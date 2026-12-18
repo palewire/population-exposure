@@ -14,7 +14,10 @@ With each result, report:
   data-support facts the result carries. `population_coverage_fraction` and
   `population_coverage_complete` show how much of the footprint the grid reached
   over. `population_data_fraction` and `population_data_complete` show how much
-  of it the grid had values for. Name any option you turned on to allow gaps;
+  of it the grid had values for. Raster results keep these facts in
+  `attrs["population_assignment"]` as `coverage_fraction`,
+  `coverage_complete`, `data_fraction`, and `data_complete`. Name any option
+  you turned on to allow gaps;
   and
 - for rasters, the conservation difference, described as a check on the math of
   lining up the grids. It does not validate the source and is not a margin of

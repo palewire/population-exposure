@@ -12,9 +12,6 @@ The public API is kept small on purpose.
 
 .. autoclass:: population_exposure.LongitudeRange
 
-.. autoclass:: population_exposure.RasterAssignment
-   :members: read, iter_blocks
-
 .. autoexception:: population_exposure.CrsMismatchError
 
 .. autoexception:: population_exposure.MissingPopulationDataError

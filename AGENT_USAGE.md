@@ -20,12 +20,14 @@ instructions, see `AGENTS.md`. For examples and details, see the
 
 ## Handle gaps
 
-- Missing data is not zero. Check `population_data_fraction` and
-  `population_data_complete`, and, when partial coverage is allowed, the
-  corresponding coverage fields. Do not silently fill missing values with zero.
-- For raster results, `read()` returns masked footprint and population arrays;
-  inspect `attrs` for coverage and data fields. Keep a `PopulationGrid` open
-  until all raster results using it have been read.
+- Missing data is not zero. For map shapes, check `population_data_fraction`
+  and `population_data_complete` and the corresponding coverage fields. For
+  rasters, check `data_fraction`, `data_complete`, and the coverage fields in
+  `attrs["population_assignment"]`. Do not silently fill missing values with
+  zero.
+- Raster results are xarray datasets with `footprint` and `population` layers.
+  Missing values are `NaN`. The result is complete when the call returns and
+  does not depend on an open `PopulationGrid`.
 
 ## Download responsibly
 
