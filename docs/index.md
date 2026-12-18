@@ -157,11 +157,29 @@ affected.plot(
 
 ## Gridded footprints
 
+It's common for some data sources, such as climate and weather data, to be
+distributed as a grid with values spaced out by equal steps of longitude and
+latitude.
+
+This example uses 15-degree steps so the dots are easy to see. Equal steps in
+degrees are not equal distances on the ground.
+
+```python
+import numpy as np
+
+longitude = np.arange(-180, 180, 15)
+latitude = np.arange(-75, 90, 15)
+```
+
+The dots show where the steps meet
+({ref}`see the plotting code <plot-the-grid-points>`).
+
+![Evenly spaced longitude and latitude points on a globe.](images/grid-points.png)
+
 Open and plot a simulated climate grid
 ({download}`download the sample generator <examples/generate_climate.py>`):
 
 ```python
-import numpy as np
 import pandas as pd
 
 # Open climate data in quarter-degree cells.

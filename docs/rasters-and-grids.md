@@ -286,6 +286,50 @@ every polygon. If it does not, you get an error that explains how to fix it by
 hand and which option to turn on instead. The raster's no-data marker matters
 too. The package treats no-data as a missing answer, never as zero people.
 
+(plot-the-grid-points)=
+
+## Plot the grid points
+
+This code creates the globe shown on the homepage:
+
+```python
+import matplotlib.pyplot as plt
+import numpy as np
+
+longitude, latitude = np.meshgrid(
+    np.radians(np.arange(-180, 180, 15)),
+    np.radians(np.arange(-75, 90, 15)),
+)
+x = np.cos(latitude) * np.cos(longitude)
+y = np.cos(latitude) * np.sin(longitude)
+z = np.sin(latitude)
+
+surface_lon, surface_lat = np.meshgrid(
+    np.linspace(-np.pi, np.pi, 100),
+    np.linspace(-np.pi / 2, np.pi / 2, 50),
+)
+fig, ax = plt.subplots(
+    figsize=(5, 5), subplot_kw={"projection": "3d", "computed_zorder": False}
+)
+ax.plot_surface(
+    np.cos(surface_lat) * np.cos(surface_lon),
+    np.cos(surface_lat) * np.sin(surface_lon),
+    np.sin(surface_lat),
+    color="#d9e7f2",
+    edgecolor="none",
+    shade=False,
+)
+
+# Only draw the points on the side facing the viewer.
+visible = x * np.cos(np.radians(20)) + z * np.sin(np.radians(20)) > 0
+ax.scatter(x[visible], y[visible], z[visible], color="#175a96", depthshade=False)
+ax.set_proj_type("ortho")
+ax.view_init(elev=20, azim=0)
+ax.set_box_aspect((1, 1, 1), zoom=1.4)
+ax.set_axis_off()
+plt.savefig("grid-points.png", dpi=150, bbox_inches="tight")
+```
+
 ## Sum population onto a grid
 
 A population raster often has much smaller cells than you want to map. For
