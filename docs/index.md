@@ -151,8 +151,6 @@ affected.plot(
     add_labels=False,
     add_colorbar=False,
 )
-plt.axis("off")
-plt.show()
 ```
 
 ![WorldPop 2020 population estimates, with those in the simulated flood area in blue.](images/louisiana-population.png)
