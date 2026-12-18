@@ -36,8 +36,6 @@ it directly from the [Python Package Index](https://pypi.org/project/population-
 pip install population-exposure
 ```
 
-To run the plots below, also install Matplotlib with `pip install matplotlib`.
-
 ## Population data sources
 
 The library provides data from the sources below for a variety of years. Use
@@ -69,6 +67,10 @@ The complete list of supported sources:
 | [Gridded Population of the World](https://sedac.ciesin.columbia.edu/data/set/gpw-v4-population-count-rev11) | `gpwv4-r11-count` | 2000, 2005, 2010, 2015, 2020 | CIESIN, Columbia University and NASA SEDAC |
 | [LandScan Global](https://landscan.ornl.gov/) | `landscan-global` | 2000-2024, yearly; 2026 | Oak Ridge National Laboratory |
 
+WorldPop estimates where people live. LandScan estimates the average number
+present over a day, not who was there at a particular moment. Use
+`populations.info()` for details about a source.
+
 You can use your own population data by passing a population-count GeoTIFF
 path to `assign_population()`.
 
@@ -80,33 +82,27 @@ exposed = pe.assign_population(footprints, "/path/to/your/population.tif")
 ## Vector geometry footprints
 
 The assignment function accepts GeoPandas dataframes with a geometry column.
-This example uses a local file of state boundaries with a `name` column.
+This example uses a local file of boundaries for the 48 contiguous states.
 
 ```python
 # Open the state boundaries.
 footprints = gpd.read_file("states.geojson")
-
-# Add population estimates from WorldPop.
-exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
-
-# Format and show the five most populous states.
-(
-    exposed.sort_values("population", ascending=False)
-    .loc[:, ["name", "population"]]
-    .set_index("name")
-    .head(5)
-    .round({"population": -3})
-    .map("{:,.0f}".format)
-)
 ```
 
-| name | population |
-| --- | ---: |
-| California | 41,194,000 |
-| Texas | 30,917,000 |
-| Florida | 22,284,000 |
-| New York | 19,762,000 |
-| Illinois | 13,398,000 |
+```{image} images/us-states-outline.png
+:alt: Outlines of the 48 contiguous U.S. states.
+:width: 577px
+```
+
+```python
+# Add population estimates from WorldPop.
+exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
+```
+
+```{image} images/us-states-population.png
+:alt: WorldPop 2020 residential population estimates for the 48 contiguous U.S. states.
+:width: 577px
+```
 
 ## Raster band footprints
 
@@ -130,27 +126,7 @@ value and population estimate for each cell. This example highlights cells
 where the simulated flood exceeds six inches:
 
 ```python
-import matplotlib.pyplot as plt
-from matplotlib.colors import LinearSegmentedColormap
-
-# Select population where flood depths exceed six inches.
 affected = exposed.population.where(exposed.footprint > 6)
-
-# Plot all population estimates in gray.
-exposed.population.plot(
-    cmap=LinearSegmentedColormap.from_list("population", ["#e5e5e5", "#999999"]),
-    robust=True,
-    add_labels=False,
-    add_colorbar=False,
-)
-
-# Highlight the selected population estimates in blue.
-affected.plot(
-    cmap=LinearSegmentedColormap.from_list("flooded", ["#c6dbef", "#08306b"]),
-    robust=True,
-    add_labels=False,
-    add_colorbar=False,
-)
 ```
 
 ![WorldPop 2020 population estimates, with those in the simulated flood area in blue.](images/louisiana-population.png)
@@ -186,74 +162,52 @@ population = pe.sum_population_to_grid("worldpop-global-1km:2020", cell_size=0.2
 :width: 577px
 ```
 
-Open and plot a simulated climate grid
-({download}`download the sample generator <examples/generate_climate.py>`):
+Once the population data is on the same grid as the footprint, you can
+put them together using the same assignment as vectors and rasters.
 
 ```python
 import pandas as pd
 
-# Open climate data in quarter-degree cells.
-footprints = pd.read_csv("climate.csv")
+# Read your quarter-degree UTCI data.
+footprints = pd.read_csv("utci-grid.csv")
 
-# Plot simulated temperatures on a world map.
-temperatures = footprints.pivot(
-    index="latitude", columns="longitude", values="temperature"
-)
-fig, ax = plt.subplots(subplot_kw={"projection": "mollweide"})
-image = ax.pcolormesh(
-    np.radians(temperatures.columns),
-    np.radians(temperatures.index),
-    temperatures,
-    cmap="Blues",
-    shading="nearest",
-)
-ax.grid(color="white", alpha=0.4)
-ax.tick_params(labelbottom=False, labelleft=False)
-fig.colorbar(
-    image,
-    ax=ax,
-    orientation="horizontal",
-    label="Simulated temperature (°C)",
-    shrink=0.55,
-    pad=0.08,
-)
-plt.show()
-```
-
-![Simulated temperatures on a quarter-degree world grid.](images/simulated-climate.png)
-
-```python
-# Add population estimates to the climate data.
+# Add population estimates to the footprint.
 exposed = pe.assign_population(footprints, population)
+
+# Select the highest heat-stress category: 46°C and above.
+extreme = exposed.loc[exposed["utci_max_c"] >= 46]
 ```
 
-The tables must use the same quarter-degree cell centers and matching
-`longitude` and `latitude` values.
-
-## More information
-
-- [Assignment and data coverage](assignment.md)
-- [Rasters and grids](rasters-and-grids.md)
-- [Reporting your results](reporting.md)
-- [API reference](api.md)
+```{image} images/worldpop-extreme-heat.png
+:alt: Estimated residential population in cells with peak UTCI at or above 46 degrees Celsius on July 22, 2024.
+:width: 577px
+```
 
 ```{toctree}
 :hidden:
 
-assignment
-rasters-and-grids
-reporting
 api
+```
+
+## Input options
+
+```{eval-rst}
+.. autofunction:: population_exposure.assign_population
+   :no-index:
 ```
 
 ## Links
 
-[Source code](https://github.com/palewire/population-exposure) ·
-[Issue tracker](https://github.com/palewire/population-exposure/issues) ·
-[Changelog](https://github.com/palewire/population-exposure/blob/main/CHANGELOG.md) ·
-[PyPI](https://pypi.org/project/population-exposure/) ·
-[Agent guide (raw Markdown)](https://raw.githubusercontent.com/palewire/population-exposure/main/AGENT_USAGE.md)
+- [API reference](api.md)
+- {ref}`Data credits <data-credits>`
+- [Source code](https://github.com/palewire/population-exposure)
+- [Issue tracker](https://github.com/palewire/population-exposure/issues)
+- [Changelog](https://github.com/palewire/population-exposure/blob/main/CHANGELOG.md)
+- [PyPI](https://pypi.org/project/population-exposure/)
 
-Ben Welsh and Casey Miller released `population-exposure` in 2026 after
-developing it for the [Reuters Climate Monitor](https://www.reuters.com/graphics/CLIMATE-AUTOMATED/MONITOR/akpeykqqapr/).
-GitHub Copilot, an AI-powered text generator, helped draft this documentation.
+## About
+
+[Ben Welsh](https://palewi.re/who-is-ben-welsh/) and
+[Casey Miller](https://www.reuters.com/authors/casey-miller/) released this
+module in December 2026 as a spin-off of the
+[Reuters Climate Monitor](https://www.reuters.com/graphics/CLIMATE-AUTOMATED/MONITOR/akpeykqqapr/).

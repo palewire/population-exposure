@@ -22,3 +22,15 @@ The public API is kept small on purpose.
    :members: list, info, download, register, SourceInfo, SelectionInfo, LandScanPrimaryUse, LandScanSector
    :undoc-members:
 ```
+
+(data-credits)=
+## Data credits
+
+The heat globe combines daily peak UTCI calculated from
+[ERA5](https://doi.org/10.24381/cds.adbb2d47) weather data for July 22, 2024
+with [WorldPop and CIESIN's 2020 residential population estimates](https://doi.org/10.5258/SOTON/WP00647).
+ERA5 is from the Copernicus Climate Change Service and ECMWF. Both datasets are
+available under the [Creative Commons Attribution 4.0 license](https://creativecommons.org/licenses/by/4.0/).
+The population estimates were summed into quarter-degree cells.
+The state maps use the same WorldPop estimates and
+[2023 U.S. Census Bureau state boundaries](https://www2.census.gov/geo/tiger/GENZ2023/shp/cb_2023_us_state_20m.zip).
