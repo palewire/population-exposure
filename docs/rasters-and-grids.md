@@ -317,7 +317,7 @@ ax.plot_surface(
     np.cos(surface_lat) * np.cos(surface_lon),
     np.cos(surface_lat) * np.sin(surface_lon),
     np.sin(surface_lat),
-    color="#d9e7f2",
+    color="#f4f6f7",
     edgecolor="none",
     shade=False,
     zorder=1,
