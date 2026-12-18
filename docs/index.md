@@ -195,7 +195,14 @@ image = ax.pcolormesh(
 )
 ax.grid(color="white", alpha=0.4)
 ax.tick_params(labelbottom=False, labelleft=False)
-fig.colorbar(image, ax=ax, orientation="horizontal", label="Simulated temperature (°C)")
+fig.colorbar(
+    image,
+    ax=ax,
+    orientation="horizontal",
+    label="Simulated temperature (°C)",
+    shrink=0.55,
+    pad=0.08,
+)
 plt.show()
 ```
 
