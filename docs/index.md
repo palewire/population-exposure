@@ -43,9 +43,6 @@ the source shorthand and a year to select a dataset. The first use may require
 a large download. Some sources require a key or token to access.
 
 ```python
-# Open a dataframe with a geometry column.
-footprints = gpd.read_file("footprints.geojson")
-
 # Add population estimates using the shorthand.
 exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 ```
@@ -54,9 +51,6 @@ Or download the data once and reuse the saved file to avoid waiting for
 another download:
 
 ```python
-# Open a dataframe with a geometry column.
-footprints = gpd.read_file("footprints.geojson")
-
 # Download the WorldPop data.
 population = pe.populations.download("worldpop-global-1km:2020")
 
@@ -77,9 +71,6 @@ You can use your own population data by passing a population-count GeoTIFF
 path to `assign_population()`.
 
 ```python
-# Open a dataframe with a geometry column.
-footprints = gpd.read_file("footprints.geojson")
-
 # Add population estimates from a local file.
 exposed = pe.assign_population(footprints, "/path/to/your/population.tif")
 ```
