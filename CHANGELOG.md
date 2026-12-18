@@ -114,14 +114,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   a required dependency. See #153.
 - `population_column` now names the population layer of a raster result. It
   used to be stored in `attrs` and did nothing else. It cannot be
-  `"footprint"`.
+  `"footprint"`, `"x"`, `"y"` or `"spatial_ref"`, the names the result
+  already uses.
 - Raster results now lay out `attrs` the same way as map-shape results: an
   `attrs["population_assignment"]` dictionary with `method`, the options used,
   the coverage and data-support facts and the conservation totals, plus
   `attrs["population_source"]`. The old flat keys such as
   `population_aligned_total` are now `attrs["population_assignment"]["aligned_total"]`.
 - A rotated or sheared footprint raster is now refused, because its cells
-  cannot be labeled with one `x` for each column and one `y` for each row.
+  cannot be labeled with one `x` for each column and one `y` for each row. A
+  64-bit whole-number footprint with a value above 2**53 is refused too,
+  because it cannot be stored exactly as a decimal number.
 - Stop accepting the path of a map-shape file as a footprint, and stop guessing
   how to open a file from its ending. Load the file yourself, for example with
   `geopandas.read_file`, and pass the GeoDataFrame. A footprint path must now be

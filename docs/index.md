@@ -709,7 +709,8 @@ your footprint with the population added.
 
 - `footprint` holds the footprint values from the band you chose.
 - `population` holds the estimated people in each cell. `population_column`
-  changes this name. It cannot be `"footprint"`.
+  changes this name. It cannot be `"footprint"`, `"x"`, `"y"` or
+  `"spatial_ref"`, because the result already uses those names.
 - `x` and `y` are the map positions of the cell centers, in the footprint's
   coordinate system.
 - `spatial_ref` holds the coordinate system and the cell layout, in the form

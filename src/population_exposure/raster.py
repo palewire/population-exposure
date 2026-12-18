@@ -48,6 +48,12 @@ FOOTPRINT_VARIABLE = "footprint"
 
 _SPATIAL_REF = "spatial_ref"
 
+# Names a raster result already uses, so the population layer cannot take them.
+RESERVED_NAMES = frozenset({FOOTPRINT_VARIABLE, "x", "y", _SPATIAL_REF})
+
+# The largest whole number float64 can hold exactly is 2**53.
+_LARGEST_EXACT_FLOAT64 = 2**53
+
 
 @dataclass(frozen=True, slots=True)
 class FootprintGrid:
@@ -181,7 +187,8 @@ def _footprint_values(reader: DatasetReader, band: int) -> np.ndarray:
 
     Whole-number bands are turned into decimal numbers so they can hold
     ``NaN``. Small ones become float32 and larger ones float64, so no value
-    changes.
+    changes. A 64-bit band with a value too large for float64 to hold exactly
+    is refused instead of being rounded.
 
     Args:
         reader: The open footprint raster.
@@ -190,12 +197,25 @@ def _footprint_values(reader: DatasetReader, band: int) -> np.ndarray:
     Returns:
         The band values, with no-data cells set to ``NaN``.
 
+    Raises:
+        ValueError: If a whole-number value is too large to keep exactly.
+
     Examples:
         >>> with rasterio.open("footprint.tif") as reader:  # doctest: +SKIP
         ...     _footprint_values(reader, 1).dtype
         dtype('float32')
     """
     values = reader.read(band, masked=True)
+    if values.dtype.kind in "iu" and values.dtype.itemsize == 8 and values.count():
+        largest = max(abs(int(values.min())), abs(int(values.max())))
+        if largest > _LARGEST_EXACT_FLOAT64:
+            raise ValueError(
+                f"The footprint raster holds the whole number {largest:,}, which is "
+                "too large to keep exactly in the result. The result stores "
+                "footprint values as decimal numbers, which hold whole numbers "
+                f"exactly only up to {_LARGEST_EXACT_FLOAT64:,}. Use smaller "
+                "values, for example codes that point to a lookup table."
+            )
     dtype = np.result_type(values.dtype, np.float32)
     return np.ma.filled(values.astype(dtype), np.nan)
 
@@ -260,7 +280,9 @@ def assign_raster_population(
 
     Raises:
         ValueError: If a raster cannot be used, if the footprint raster is
-            rotated, if ``population_column`` is ``"footprint"``, or if
+            rotated, if ``population_column`` is a name the result already
+            uses (``"footprint"``, ``"x"``, ``"y"`` or ``"spatial_ref"``), if a
+            64-bit footprint value is too large to keep exactly, or if
             population was lost or added while moving it onto the footprint
             grid by more than the allowed difference.
 
@@ -276,10 +298,12 @@ def assign_raster_population(
         ...     allow_missing_population_data=False,
         ... )
     """
-    if population_column == FOOTPRINT_VARIABLE:
+    if population_column in RESERVED_NAMES:
+        names = ", ".join(repr(name) for name in sorted(RESERVED_NAMES))
         raise ValueError(
-            "population_column cannot be 'footprint' for a raster footprint, "
-            "because the result already has a 'footprint' variable."
+            f"population_column cannot be {population_column!r} for a raster "
+            f"footprint, because the result already uses that name. The names "
+            f"{names} are taken."
         )
     footprint_source = normalize_raster_source(footprint, parameter="footprint")
 

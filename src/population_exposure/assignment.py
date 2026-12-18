@@ -210,7 +210,7 @@ def assign_population(
             table footprints.
         population_column: Name of the population column to add. For a
             raster footprint, it names the population variable in the
-            Dataset, and it cannot be ``"footprint"``.
+            Dataset, and it cannot be ``"footprint"``, ``"x"``, ``"y"`` or ``"spatial_ref"``.
         antimeridian: For vector footprints in longitude and latitude, the
             antimeridian is the line where longitude jumps between 180 and
             -180. ``"error"`` is the safe default and rejects shapes that

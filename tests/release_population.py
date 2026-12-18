@@ -8,12 +8,15 @@ public functions, so these checks test the same code readers use.
 from __future__ import annotations
 
 import json
+import math
 import os
+import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
+import rasterio
 
 import population_exposure as pe
 from population_exposure.populations._sources import SOURCES
@@ -22,6 +25,12 @@ DATA = Path(__file__).with_name("data") / "release_population"
 US_OUTLINE = DATA / "united_states_50m.geojson"
 EXPECTED = DATA / "expected_totals.json"
 CACHE_ENV = "POPULATION_EXPOSURE_RELEASE_CACHE"
+# How many source cells wide each cell of the coarse world footprint is. A raster
+# result holds the whole grid in memory, so a coarse footprint keeps the world
+# count small: a 1 km world file becomes a grid of about 3,600 by 1,800 cells,
+# about 90 MB. Much coarser cells would make each warped block reach over a
+# huge part of the source file, which takes far more memory, not less.
+COARSE_FACTOR = 10
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,8 +44,9 @@ class Totals:
         world: The world total counted through the package.
         world_method: How the world was counted: ``"sum_population_to_grid"``
             for files in longitude and latitude, or ``"raster footprint"``
-            (``assign_population`` with the file as its own footprint) for
-            other map systems.
+            (``assign_population`` with a footprint grid whose cells are 10
+            source cells wide, over the file's whole area) for other map
+            systems.
         united_states: The people inside the Natural Earth US outline, from
             ``assign_population``.
     """
@@ -108,8 +118,7 @@ def count(selection: str, cache: Path) -> Totals:
         world = float(np.nansum(cells["population"].to_numpy()))
         method = "sum_population_to_grid"
     else:
-        assignment = pe.assign_population(path, path)
-        world = float(assignment.attrs["population_assignment"]["aligned_total"])
+        world = count_through_a_coarse_footprint(path)
         method = "raster footprint"
     with pe.PopulationGrid(path) as grid:
         united_states = pe.assign_population(
@@ -126,6 +135,49 @@ def count(selection: str, cache: Path) -> Totals:
         world_method=method,
         united_states=float(united_states["population"].iloc[0]),
     )
+
+
+def count_through_a_coarse_footprint(path: Path) -> float:
+    """Count a world file through the raster path, on a much coarser footprint.
+
+    The footprint uses the file's own map system and corner, with cells
+    ``COARSE_FACTOR`` source cells wide. It reaches a little past the file's
+    last row and column, so partial coverage is allowed, and every person in
+    the file falls inside it.
+
+    Args:
+        path: A population GeoTIFF.
+
+    Returns:
+        The people counted on the coarse footprint grid.
+
+    Examples:
+        >>> count_through_a_coarse_footprint(Path("ghsl.tif"))  # doctest: +SKIP
+        7840952947.0
+    """
+    with rasterio.open(path) as source:
+        transform = source.transform * source.transform.scale(COARSE_FACTOR)
+        shape = (
+            math.ceil(source.height / COARSE_FACTOR),
+            math.ceil(source.width / COARSE_FACTOR),
+        )
+        crs = source.crs
+    with tempfile.TemporaryDirectory() as folder:
+        footprint = Path(folder) / "coarse-footprint.tif"
+        with rasterio.open(
+            footprint,
+            "w",
+            driver="GTiff",
+            height=shape[0],
+            width=shape[1],
+            count=1,
+            dtype="uint8",
+            crs=crs,
+            transform=transform,
+        ) as dataset:
+            dataset.write(np.ones(shape, dtype="uint8"), 1)
+        result = pe.assign_population(footprint, path, allow_partial_coverage=True)
+    return float(result.attrs["population_assignment"]["aligned_total"])
 
 
 def read_expected() -> dict[str, dict[str, object]]:

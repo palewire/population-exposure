@@ -146,6 +146,40 @@ def test_large_whole_numbers_keep_their_value(tmp_path: Path) -> None:
     assert result["footprint"].item(0) == 16_777_217
 
 
+def test_a_64_bit_value_float64_can_hold_is_kept(tmp_path: Path) -> None:
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
+        np.array([[2**53, 2], [3, 4]], dtype=np.int64),
+        nodata=None,
+    )
+    population = write_raster(
+        tmp_path / "population.tif",
+        np.array([[1.0, 2.0], [3.0, 4.0]]),
+    )
+
+    result = assign_population(footprint, population)
+
+    assert int(result["footprint"].item(0)) == 2**53
+
+
+@pytest.mark.parametrize("dtype", [np.int64, np.uint64])
+def test_a_64_bit_value_too_large_to_keep_is_refused(
+    tmp_path: Path, dtype: type
+) -> None:
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
+        np.array([[2**53 + 1, 2], [3, 4]], dtype=dtype),
+        nodata=None,
+    )
+    population = write_raster(
+        tmp_path / "population.tif",
+        np.array([[1.0, 2.0], [3.0, 4.0]]),
+    )
+
+    with pytest.raises(ValueError, match="too large to keep exactly"):
+        assign_population(footprint, population)
+
+
 def test_rotated_footprint_is_refused(tmp_path: Path) -> None:
     footprint = write_raster(
         tmp_path / "footprint.tif",
@@ -487,11 +521,19 @@ def test_population_column_names_the_population_variable(tmp_path: Path) -> None
     np.testing.assert_array_equal(result["people"], [[1.0, 2.0], [3.0, 4.0]])
 
 
-def test_population_column_cannot_be_footprint(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["footprint", "x", "y", "spatial_ref"])
+def test_population_column_cannot_take_a_name_the_result_uses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
     footprint, population = base_rasters(tmp_path)
 
-    with pytest.raises(ValueError, match="cannot be 'footprint'"):
-        assign_population(footprint, population, population_column="footprint")
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the name should be refused before any warping")
+
+    monkeypatch.setattr(_blocks.AlignedPopulation, "read_grid", fail)
+
+    with pytest.raises(ValueError, match=f"cannot be '{name}'"):
+        assign_population(footprint, population, population_column=name)
 
 
 def test_raster_rejects_tabular_population_and_vector_option(
