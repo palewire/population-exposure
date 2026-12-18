@@ -36,6 +36,8 @@ it directly from the [Python Package Index](https://pypi.org/project/population-
 pip install population-exposure
 ```
 
+To run the plots below, also install Matplotlib with `pip install matplotlib`.
+
 ## Population data sources
 
 The library provides data from the sources below for a variety of years. Use
@@ -138,6 +140,16 @@ depth, population = exposed.read()
 
 # Add up the population in cells above six inches.
 population[(depth > 6).filled(False)].sum()
+```
+
+Plot the estimated population in each cell:
+
+```python
+exposed.population.plot(
+    cmap="Oranges",
+    cbar_kwargs={"label": "Estimated people per cell"},
+)
+plt.show()
 ```
 
 ## More information
