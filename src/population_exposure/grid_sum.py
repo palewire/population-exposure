@@ -523,10 +523,18 @@ class _CellLayout:
         """
         west, east = self.longitudes.edges[column]
         south, north = self.latitudes.edges[row]
+        # A raster may hang a hair past the edge of the turn (a pixel that
+        # ends at 180.0000005, say). The cells at the ends reach out to hold
+        # that sliver, so no people are lost.
+        raster_west, _, raster_east, _ = self.raster_bounds
+        if column == 0:
+            west = min(west, raster_west)
+        if not self.wraps and column == len(self.longitudes.centers) - 1:
+            east = max(east, raster_east)
         main: Polygon = box(west, south, east, north)
         if self.wraps and column == 0:
             sliver_west = self.longitudes.edges[-1][1]
-            sliver = box(sliver_west, south, self.bounds[2], north)
+            sliver = box(sliver_west, south, max(self.bounds[2], raster_east), north)
             return MultiPolygon([main, sliver])
         return main
 
@@ -619,7 +627,8 @@ class GridSums:
             self._add_up(footprints, counted, summed, reached)
             coverage = RasterCoverage(self.raster)
             fraction[reached] = coverage.data_fractions(counted[reached], footprints)
-            complete[reached] = coverage.data_complete(counted[reached], footprints)
+            # data_fractions is exactly 1 only for complete cells.
+            complete[reached] = fraction[reached] == 1.0
         # Whole cells with no data are NaN, never zero. Real zeros stay zero.
         people = np.where(counted > 0, summed, np.nan)
         return pd.DataFrame(

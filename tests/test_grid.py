@@ -903,3 +903,16 @@ def test_a_footprint_on_land_only_needs_no_option(tmp_path: Path) -> None:
 
     assert exposed.population.sum() == values.sum()
     assert exposed.population.notna().all()
+
+
+def test_a_pixel_hanging_a_hair_past_180_keeps_its_people(tmp_path: Path) -> None:
+    """A source that crosses the date line by rounding noise loses no one."""
+    path = write_patch(
+        tmp_path / "hangs.tif",
+        np.array([[1000]]),
+        west=179.9999005,
+        north=1.0,
+        pixel=0.0001,
+    )
+    frame = sum_population_to_grid(path, cell_size=2.0)
+    assert frame.population.sum() == pytest.approx(1000)
