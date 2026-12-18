@@ -43,10 +43,25 @@ the source shorthand and a year to select a dataset. The first use may require
 a large download. Some sources require a key or token to access.
 
 ```python
-import population_exposure as pe
+# Open a dataframe with a geometry column.
+footprints = gpd.read_file("footprints.geojson")
+
+# Add population estimates using the shorthand.
+exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
+```
+
+Or download the data once and reuse the saved file to avoid waiting for
+another download:
+
+```python
+# Open a dataframe with a geometry column.
+footprints = gpd.read_file("footprints.geojson")
 
 # Download the WorldPop data.
-population_path = pe.populations.download("worldpop-global-1km:2020")
+population = pe.populations.download("worldpop-global-1km:2020")
+
+# Add population estimates to the footprints.
+exposed = pe.assign_population(footprints, population)
 ```
 
 The complete list of supported sources:
@@ -62,10 +77,6 @@ You can use your own population data by passing a population-count GeoTIFF
 path to `assign_population()`.
 
 ```python
-import geopandas as gpd
-
-import population_exposure as pe
-
 # Open a dataframe with a geometry column.
 footprints = gpd.read_file("footprints.geojson")
 
@@ -78,10 +89,6 @@ exposed = pe.assign_population(footprints, "/path/to/your/population.tif")
 The assignment function accepts GeoPandas dataframes with a geometry column.
 
 ```python
-import geopandas as gpd
-
-import population_exposure as pe
-
 # Open the boundaries of all 50 states.
 footprints = gpd.read_file("50-states.geojson")
 
@@ -132,8 +139,6 @@ plt.show()
 For a GeoTIFF, `assign_population()` estimates the population in each cell.
 
 ```python
-import population_exposure as pe
-
 # Add population estimates from WorldPop.
 exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 
