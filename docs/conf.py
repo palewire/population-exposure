@@ -10,7 +10,7 @@ author = distribution.get("Author") or distribution.get("Author-email", "")
 version = distribution_version(project)
 release = version
 year = datetime.now(UTC).year
-copyright = f"{year}, {author}"
+copyright = f"{year}, Ben Welsh"
 
 language = "en"
 templates_path = []
@@ -29,7 +29,7 @@ extensions = [
 ]
 
 autodoc_member_order = "bysource"
-autodoc_typehints = "description"
+autodoc_typehints = "none"
 autosummary_generate = True
 
 nitpicky = True

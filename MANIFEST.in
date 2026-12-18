@@ -6,6 +6,7 @@ include .gitignore
 include .pre-commit-config.yaml
 include .python-version
 include AGENTS.md
+include AGENT_USAGE.md
 include CHANGELOG.md
 include LICENSE
 include README.md
@@ -21,7 +22,9 @@ recursive-include .devcontainer *
 recursive-include .github *
 include docs/Makefile
 recursive-include docs *.md
+recursive-include docs/images *.png
 recursive-include docs *.py
+prune docs/_build
 recursive-include examples *.py
 recursive-include notebooks *.py *.toml *.ipynb *.html *.png
 recursive-include scripts *.py *.json
