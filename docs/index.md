@@ -173,6 +173,19 @@ grid = np.meshgrid(longitude, latitude)
 
 ![Evenly spaced longitude and latitude points on a globe.](images/grid-points.png)
 
+You can add up population estimates for each grid cell with
+`sum_population_to_grid()`. The `cell_size` option sets the width and height in
+degrees. This example uses quarter-degree cells:
+
+```python
+population = pe.sum_population_to_grid("worldpop-global-1km:2020", cell_size=0.25)
+```
+
+The map shows WorldPop's 2020 estimates. Light gray means there is no population
+data. The color scale uses increasingly larger steps.
+
+![WorldPop 2020 population estimates in quarter-degree cells on a globe.](images/worldpop-quarter-degree.png)
+
 Open and plot a simulated climate grid
 ({download}`download the sample generator <examples/generate_climate.py>`):
 
@@ -210,9 +223,6 @@ plt.show()
 ![Simulated temperatures on a quarter-degree world grid.](images/simulated-climate.png)
 
 ```python
-# Sum a population raster in longitude and latitude degrees.
-population = pe.sum_population_to_grid("population.tif", cell_size=0.25)
-
 # Add population estimates to the climate data.
 exposed = pe.assign_population(footprints, population)
 ```

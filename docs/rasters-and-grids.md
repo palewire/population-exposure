@@ -365,6 +365,82 @@ ax.set_axis_off()
 plt.savefig("grid-points.png", dpi=150, bbox_inches="tight", pad_inches=0)
 ```
 
+## Plot the population globe
+
+After running the quarter-degree population example on the homepage, this
+code plots its `population` table. Coastlines come from Natural Earth.
+
+```python
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.colors import LinearSegmentedColormap, LogNorm
+
+cells = np.full((721, 1440), np.nan)
+columns = (np.rint(population.longitude.to_numpy() * 4).astype(int) + 720) % 1440
+rows = 360 - np.rint(population.latitude.to_numpy() * 4).astype(int)
+cells[rows, columns] = population.population.to_numpy()
+
+elevation = np.radians(20)
+axis = (np.arange(1600) + 0.5) * 2 / 1600 - 1
+u, v = np.meshgrid(axis, axis)
+inside = u**2 + v**2 < 1
+depth = np.sqrt(np.maximum(0, 1 - u**2 - v**2))
+x = depth * np.cos(elevation) - v * np.sin(elevation)
+y = u
+z = depth * np.sin(elevation) + v * np.cos(elevation)
+longitude = np.degrees(np.arctan2(y, x))
+latitude = np.degrees(np.arcsin(np.clip(z, -1, 1)))
+lon_index = (np.rint(longitude * 4).astype(int) + 720) % 1440
+lat_index = 360 - np.rint(latitude * 4).astype(int)
+people = cells[lat_index, lon_index]
+
+cmap = LinearSegmentedColormap.from_list(
+    "population", ["#d9eaf4", "#6baed6", "#2171b5", "#08306b"]
+)
+norm = LogNorm(vmin=1, vmax=10_000_001, clip=True)
+rgba = cmap(norm(np.nan_to_num(people, nan=0) + 1))
+rgba[np.isnan(people)] = (244 / 255, 246 / 255, 247 / 255, 1)
+rgba[~inside, 3] = 0
+
+fig = plt.figure(figsize=(5.77, 6.25))
+ax = fig.add_axes((0.04, 0.105, 0.92, 0.85))
+ax.imshow(rgba, origin="lower", extent=(-1, 1, -1, 1), interpolation="nearest")
+coastlines = (
+    gpd.read_file(
+        "https://naturalearth.s3.amazonaws.com/110m_physical/ne_110m_coastline.zip"
+    )
+    .geometry.explode(index_parts=False)
+    .segmentize(1)
+)
+for coast in coastlines:
+    coords = np.radians(np.asarray(coast.coords))
+    coast_x = np.cos(coords[:, 1]) * np.cos(coords[:, 0])
+    coast_y = np.cos(coords[:, 1]) * np.sin(coords[:, 0])
+    coast_z = np.sin(coords[:, 1])
+    front = coast_x * np.cos(elevation) + coast_z * np.sin(elevation) > 0
+    ax.plot(
+        np.where(front, coast_y, np.nan),
+        np.where(
+            front, -coast_x * np.sin(elevation) + coast_z * np.cos(elevation), np.nan
+        ),
+        color="#8ba4b5",
+        linewidth=0.5,
+    )
+ax.set(xlim=(-1, 1), ylim=(-1, 1), aspect="equal")
+ax.set_axis_off()
+
+color_ax = fig.add_axes((0.27, 0.065, 0.46, 0.015))
+bar = fig.colorbar(
+    plt.cm.ScalarMappable(norm=norm, cmap=cmap), cax=color_ax, orientation="horizontal"
+)
+bar.set_ticks([1, 101, 10_001, 1_000_001, 10_000_001])
+bar.set_ticklabels(["0", "100", "10k", "1m", "10m+"])
+bar.ax.tick_params(labelsize=8, length=2)
+bar.set_label("Estimated people per cell", fontsize=9, labelpad=2)
+plt.savefig("worldpop-quarter-degree.png", dpi=100, facecolor="white")
+```
+
 ## Sum population onto a grid
 
 A population raster often has much smaller cells than you want to map. For
