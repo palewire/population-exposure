@@ -13,6 +13,7 @@ import numpy as np
 import shapely
 from exactextract import exact_extract
 
+from population_exposure._coverage import MAX_CELLS_IN_MEMORY
 from population_exposure._crs import (
     as_crs,
     boundary_tolerance,
@@ -194,6 +195,7 @@ def assign_vector_population(
                 include_cols=_ROW_ID,
                 output="pandas",
                 strategy="feature-sequential",
+                max_cells_in_memory=MAX_CELLS_IN_MEMORY,
             ),
         )
         totals, valid_cells = FeatureAudit.ordered_totals(

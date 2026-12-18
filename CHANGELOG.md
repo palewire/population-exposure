@@ -207,6 +207,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Stop a raster footprint with coarse cells from using huge amounts of memory
+  while the population is moved onto it. A piece of the warp that would reach
+  over more than 4,096 by 4,096 population cells is now cut smaller. On a
+  footprint with cells 100 times wider than GHSL's 1 km cells, peak memory
+  fell from about 24 GB to about 5 GB, and a quarter-degree world grid over
+  LandScan fell from about 7.5 GB to 5 GB, with no loss of speed. exactextract
+  now holds at most 1 million cells at a time in the coverage and map-shape
+  steps, the same limit `sum_population_to_grid` already used. The docs
+  explain `GDAL_CACHEMAX`. See #158.
 - Explain how to fix mistyped years in population shorthand and how to supply
   an Earthdata token or choose your own LandScan form answers.
 - List LandScan Global under its real license, CC BY 4.0. The catalog said it

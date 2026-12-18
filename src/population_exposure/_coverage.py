@@ -13,6 +13,10 @@ from shapely.geometry import Polygon
 
 from population_exposure._errors import PartialCoverageError
 
+# Most of the population cells exactextract may hold in memory at one time. Its
+# own default is 30 million, which can take a few gigabytes on a world file.
+MAX_CELLS_IN_MEMORY = 1_000_000
+
 if TYPE_CHECKING:
     from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
@@ -345,7 +349,11 @@ class RasterCoverage:
         """
         feature = gpd.GeoDataFrame(geometry=[footprint], crs=self.dataset.crs)
         summary = exact_extract(
-            self.dataset, feature, ["sum", "count"], output="pandas"
+            self.dataset,
+            feature,
+            ["sum", "count"],
+            output="pandas",
+            max_cells_in_memory=MAX_CELLS_IN_MEMORY,
         )
         total = float(summary.loc[0, "sum"])
         valid_cells = float(summary.loc[0, "count"])

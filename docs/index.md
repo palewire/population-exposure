@@ -736,8 +736,23 @@ The whole result is worked out before `assign_population` returns. The
 population is moved onto the footprint grid once, and the same numbers are
 used for the conservation check below. No file stays open afterward. The
 result holds about 14 bytes per cell, so a grid of 10,000 by 10,000 cells
-needs about 1.4 GB of memory. For a world grid, use
+needs about 1.4 GB of memory. For a fine world grid, use
 `sum_population_to_grid` and match the table to your data instead.
+
+Moving the population onto the grid needs memory of its own, apart from the
+result. The package warps the population file in pieces, and it cuts any piece
+that would reach over more than 4,096 by 4,096 population cells. This matters
+when footprint cells are much bigger than population cells, such as a
+quarter-degree grid over a 1 km file: without the cut, one piece could cover
+most of the file. In testing on world files, peak memory stayed near 5 GB.
+A single footprint cell is never cut, so one cell that covers more than
+4,096 by 4,096 population cells is still read in one piece.
+
+Part of that peak is GDAL's cache of recently read parts of files. GDAL sizes
+it at 5% of the computer's memory by default, and the package leaves that
+setting to you. To use less memory, set the `GDAL_CACHEMAX` environment
+variable to a size in megabytes before Python starts, for example
+`GDAL_CACHEMAX=256`.
 
 The footprint must have north at the top. A rotated or sheared footprint
 raster is refused; warp it to a north-up grid first.
