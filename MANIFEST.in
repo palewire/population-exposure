@@ -27,7 +27,7 @@ recursive-include docs *.py
 prune docs/_build
 recursive-include examples *.py
 recursive-include notebooks *.py *.toml *.ipynb *.html *.png
-recursive-include scripts *.py *.json
+recursive-include scripts *.py *.json *.md
 recursive-include tests *.py
 recursive-include tests/data/gpwv4_r11_iceland_tabular *.csv *.json *.md *.tif
 recursive-include tests/data/release_population *.geojson *.json *.md
