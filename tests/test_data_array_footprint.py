@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, cast
 
+import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
+import shapely
 import xarray as xr
 from hypothesis import given
 from hypothesis import strategies as st
@@ -456,31 +458,51 @@ def test_cell_centers_give_back_the_grid(
     np.testing.assert_allclose(transform[:6], expected[:6], rtol=1e-9, atol=1e-9 * size)
 
 
+# Two layouts of population cells under the footprint grid. "aligned" puts
+# whole 0.1 degree population cells inside 1 degree footprint cells. "split"
+# shifts the population cells by half a cell under quarter-degree cells like
+# ERA5's, so many population cells straddle a footprint edge and must be
+# shared between two or four footprint cells.
+GRID_LAYOUTS = {
+    "aligned": {"population_west": 9.0, "population_north": 6.0, "cell": 1.0},
+    "split": {"population_west": 9.05, "population_north": 6.05, "cell": 0.25},
+}
+
+
+@pytest.mark.parametrize("layout", sorted(GRID_LAYOUTS))
 @pytest.mark.parametrize("seed", [1, 2, 3])
-def test_matches_the_gridded_table_route(tmp_path: Path, seed: int) -> None:
-    """Both ways of counting people on a longitude-latitude grid agree.
+def test_matches_the_gridded_table_route(
+    tmp_path: Path, seed: int, layout: str
+) -> None:
+    """The xarray, pandas and shape routes agree on a longitude-latitude grid.
 
     The table route sums the population into whole-globe cells with its own
-    windowing code and merges them on exact keys with pandas, as the docs show. The DataArray route moves the
-    population onto the footprint grid with GDAL. They should give the same
-    people and the same missing-data share in every cell.
+    windowing code and merges them on exact keys with pandas, as the docs
+    show. The DataArray route moves the population onto the footprint grid
+    with GDAL. The shape route counts the people in each cell drawn as a
+    square. All three should give the same people and the same missing-data
+    share in every cell, including where population cells are split.
     """
+    grid = GRID_LAYOUTS[layout]
+    cell = grid["cell"]
     rng = np.random.default_rng(seed)
     counts = rng.uniform(0, 500, size=(40, 40))
     counts[rng.random(counts.shape) < 0.2] = -9999.0
     population = write_tif(
         tmp_path / "population.tif",
         counts,
-        west=9.0,
-        north=6.0,
+        west=grid["population_west"],
+        north=grid["population_north"],
         size=0.1,
         nodata=-9999.0,
     )
     values = rng.uniform(20, 45, size=(3, 3)).astype("float32")
-    footprint = footprint_array(values, west=9.5, north=5.5)
+    footprint = footprint_array(
+        values, west=10.0 - cell / 2, north=5.0 + cell / 2, size=cell
+    )
 
     raster = assign_population(footprint, population)
-    people = sum_population_to_grid(population, cell_size=1.0)
+    people = sum_population_to_grid(population, cell_size=cell)
     table = footprint.drop_vars("spatial_ref").to_dataframe(name="heat").reset_index()
     joined = table.merge(
         people,
@@ -490,6 +512,17 @@ def test_matches_the_gridded_table_route(tmp_path: Path, seed: int) -> None:
         indicator=True,
     )
     assert (joined["_merge"] == "both").all()
+    squares = gpd.GeoDataFrame(
+        table,
+        geometry=shapely.box(
+            table.longitude - cell / 2,
+            table.latitude - cell / 2,
+            table.longitude + cell / 2,
+            table.latitude + cell / 2,
+        ),
+        crs=WGS84,
+    )
+    shapes = assign_population(squares, population)
 
     from_table = joined.set_index(["latitude", "longitude"])["population"]
     from_raster = (
@@ -498,7 +531,17 @@ def test_matches_the_gridded_table_route(tmp_path: Path, seed: int) -> None:
         .to_series()
         .reindex(from_table.index)
     )
+    from_shapes = shapes.set_index(["latitude", "longitude"])["population"]
     np.testing.assert_allclose(from_raster, from_table, rtol=1e-9, atol=1e-6)
+    np.testing.assert_allclose(
+        from_shapes.reindex(from_table.index), from_table, rtol=1e-9, atol=1e-6
+    )
+    np.testing.assert_allclose(
+        shapes["population_data_fraction"],
+        joined["population_data_fraction"],
+        rtol=1e-9,
+        atol=1e-9,
+    )
     assert raster.attrs["population_assignment"]["population_data_fraction"] == (
         pytest.approx(joined["population_data_fraction"].mean(), rel=1e-9)
     )
