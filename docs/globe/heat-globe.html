@@ -47,18 +47,18 @@
       /* Narrower than this, the bars sit under the globe instead of beside it. */
       @media (max-width: 900px) {
         .panel {
-          border-radius: 4px 4px 0 0;
+          border-radius: 0;
           bottom: 0;
-          left: 50%;
-          max-width: 560px;
+          left: 0;
+          padding-left: 0;
+          padding-right: 0;
           top: auto;
-          transform: translateX(-50%);
           width: 100%;
         }
         .row { margin: 3px 0; }
       }
       @media (max-width: 600px) {
-        .panel { border-radius: 0; padding: 10px 12px 8px; }
+        .panel { padding-bottom: 8px; padding-top: 10px; }
         .row { grid-template-columns: 96px 1fr 40px; }
         .track { height: 13px; }
         .credit { display: none; }
