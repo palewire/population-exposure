@@ -377,8 +377,6 @@ def test_antimeridian_split_rejects_unknown_or_non_vector_use(tmp_path: Path) ->
     """
     population = write_population(tmp_path / "population.tif")
     projected = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:3857")
-    table_footprint = pd.DataFrame({"cell": ["A"]})
-    table_population = pd.DataFrame({"cell": ["A"], "population": [1.0]})
 
     with pytest.raises(ValueError, match="must be 'error' or 'split'"):
         assign_population(projected, population, antimeridian="wrap")
@@ -386,13 +384,6 @@ def test_antimeridian_split_rejects_unknown_or_non_vector_use(tmp_path: Path) ->
         ValueError, match="requires vector footprints in a geographic CRS"
     ):
         assign_population(projected, population, antimeridian="split")
-    with pytest.raises(ValueError, match="applies only to vector footprints"):
-        assign_population(
-            table_footprint,
-            table_population,
-            cell_columns="cell",
-            antimeridian="split",
-        )
     with pytest.raises(ValueError, match="applies only to vector footprints"):
         assign_population(population, population, antimeridian="split")
 

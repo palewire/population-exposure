@@ -17,8 +17,8 @@
 #
 # This notebook adds population counts to a **gridded footprint**: a table with
 # one row per grid cell, keyed by the cell's longitude and latitude. Here each
-# cell holds a heat measure for one day. The package matches rows by exact
-# coordinates instead of overlaying shapes on a map.
+# cell holds a heat measure for one day. We match rows by exact coordinates
+# with a pandas merge, instead of overlaying shapes on a map.
 #
 # The day is **July 22, 2024**. Copernicus reported it as the hottest day in
 # the ERA5 record, with a global average air temperature of about 17.16 C. ERA5
@@ -195,10 +195,11 @@ else:
 # mostly) come back as `NaN`, not zero, because no data does not mean nobody
 # lives there.
 #
-# `assign_population()` then matches the two tables on longitude and latitude.
-# We pass `allow_missing_population_data=True` to accept the `NaN` cells on
-# purpose. Sums skip them, so the people counts are the same as if they were
-# zero.
+# A pandas merge then matches the two tables on longitude and latitude. We ask
+# for a one-to-one match and check that every heat cell found its people. A
+# cell that did not match would come back as `NaN`, which looks the same as a
+# cell with no population data. Sums skip `NaN`, so the people counts are the
+# same as if those cells were zero.
 #
 # This notebook only reads LandScan from your saved copies and never downloads
 # it for you. ORNL's download form asks who is downloading, so the answers
@@ -221,7 +222,14 @@ people = pe.sum_population_to_grid(
     cell_size=0.25,
     longitude_range=pe.LongitudeRange.STARTS_AT_ZERO,
 )
-exposed = pe.assign_population(heat, people, allow_missing_population_data=True)
+exposed = heat.merge(
+    people,
+    on=["longitude", "latitude"],
+    how="left",
+    validate="one_to_one",
+    indicator=True,
+)
+assert (exposed["_merge"] == "both").all()
 print(f"People on the grid: {exposed['population'].sum():,.0f}")
 
 # %% [markdown]

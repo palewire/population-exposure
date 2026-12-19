@@ -732,31 +732,6 @@ class TestOptionDispatch:
                 allow_missing_population_data=1,
             )
 
-    def test_table_footprints_reject_partial_coverage(self) -> None:
-        footprint = pd.DataFrame({"cell": ["A"]})
-        population = pd.DataFrame({"cell": ["A"], "population": [1.0]})
-
-        with pytest.raises(ValueError, match="only to vector and raster footprints"):
-            pe.assign_population(
-                footprint,
-                population,
-                cell_columns="cell",
-                allow_partial_coverage=True,
-            )
-
-    def test_table_footprints_accept_missing_population_data(self) -> None:
-        footprint = pd.DataFrame({"cell": ["A"]})
-        population = pd.DataFrame({"cell": ["A"], "population": [1.0]})
-
-        result = pe.assign_population(
-            footprint,
-            population,
-            cell_columns="cell",
-            allow_missing_population_data=True,
-        )
-
-        assert result["population"].tolist() == [1.0]
-
     def test_a_vector_footprint_accepts_both_opt_ins(self, tmp_path: Path) -> None:
         population = write_population(tmp_path / "population.tif", TOP_ROW_MISSING)
 

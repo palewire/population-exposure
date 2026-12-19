@@ -491,7 +491,7 @@ def test_dispatch_forwards_partial_coverage_for_vector_footprints(
     assert result[FRACTION].item() == pytest.approx(0.5)
 
 
-def test_partial_coverage_does_not_apply_to_table_footprints(
+def test_raster_footprints_accept_the_partial_coverage_opt_in(
     tmp_path: Path,
 ) -> None:
     population = write_population(tmp_path / "population.tif")
@@ -509,22 +509,11 @@ def test_partial_coverage_does_not_apply_to_table_footprints(
         nodata=-32768,
     ) as dataset:
         dataset.write(np.ones((2, 2), dtype=np.int16), 1)
-    table = pd.DataFrame({"cell": ["A"]})
-    table_population = pd.DataFrame({"cell": ["A"], "population": [1.0]})
-
     # Raster footprints accept the same opt-in that vector footprints do.
     raster_result = pe.assign_population(
         footprint_raster, population, allow_partial_coverage=True
     )
     assert dict(raster_result.sizes) == {"y": 2, "x": 2}
-
-    with pytest.raises(ValueError, match="only to vector and raster footprints"):
-        pe.assign_population(
-            table,
-            table_population,
-            cell_columns="cell",
-            allow_partial_coverage=True,
-        )
 
 
 def test_partial_coverage_flag_must_be_a_boolean(tmp_path: Path) -> None:

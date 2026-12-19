@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("matplotlib")
 
-from scripts.docs_charts import globe_cells
+from scripts.docs_charts import check_counts, globe_cells
 
 
 @pytest.mark.unit
@@ -59,3 +59,26 @@ def test_globe_cells_rejects_duplicate_coordinates():
     )
     with pytest.raises(ValueError, match="duplicate"):
         globe_cells(data)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("counts", "message"),
+    [
+        ([1.0, -1.0], "must not be negative"),
+        ([1.0, float("inf")], "must be finite"),
+        (["a", 1.0], "must be numbers"),
+    ],
+)
+def test_check_counts_rejects_bad_population_counts(
+    counts: list[object], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        check_counts(pd.DataFrame({"population": counts}))
+
+
+@pytest.mark.unit
+def test_check_counts_allows_missing_values() -> None:
+    frame = pd.DataFrame({"population": [1.0, None, 0.0]})
+
+    assert check_counts(frame) is frame

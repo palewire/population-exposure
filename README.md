@@ -9,8 +9,8 @@ Estimate how many people are in any given area
 
 `population-exposure` adds population counts to your footprint data. The
 footprint is the area you want a population count for, such as a storm's path,
-an alert zone or a county. It can be a table of grid cells, a set of map shapes
-(polygons), or a raster, which is a map made of a grid of square cells.
+an alert zone or a county. It can be a set of map shapes (polygons) or a raster,
+which is a map made of a grid of square cells.
 
 ## Install
 

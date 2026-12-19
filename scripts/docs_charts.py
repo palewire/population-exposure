@@ -463,6 +463,40 @@ def globe_chart(
     save(fig, output)
 
 
+def check_counts(data: pd.DataFrame) -> pd.DataFrame:
+    """Make sure the population counts in a grid file can be trusted.
+
+    Missing values are allowed, because a cell can have no data. Counts that are
+    not numbers, are negative, or are infinite are not.
+
+    Args:
+        data: A grid table with a ``population`` column.
+
+    Returns:
+        The same table, unchanged.
+
+    Raises:
+        ValueError: If a count is not a number, is negative, or is infinite.
+
+    Examples:
+        >>> frame = pd.DataFrame({"population": [1.0, None, 0.0]})
+        >>> check_counts(frame) is frame
+        True
+        >>> check_counts(pd.DataFrame({"population": [1.0, -1.0]}))
+        Traceback (most recent call last):
+        ...
+        ValueError: Population counts must not be negative.
+    """
+    counts = pd.to_numeric(data["population"], errors="coerce")
+    if (counts.isna() & data["population"].notna()).any():
+        raise ValueError("Population counts must be numbers.")
+    if np.isinf(counts).any():
+        raise ValueError("Population counts must be finite.")
+    if (counts < 0).any():
+        raise ValueError("Population counts must not be negative.")
+    return data
+
+
 def main() -> None:
     """Run the selected chart generators.
 
@@ -508,16 +542,28 @@ def main() -> None:
         grid_points_chart(args.coast, args.output)
     else:
         population = (
-            pd.read_csv(args.grid)
+            check_counts(pd.read_csv(args.grid))
             if args.grid
             else pe.sum_population_to_grid(args.worldpop, cell_size=0.25)
         )
         if args.chart == "heat":
             heat = pd.read_csv(args.utci)
             heat["longitude"] = (heat["longitude"] + 180) % 360 - 180
-            population = pe.assign_population(
-                heat, population, allow_missing_population_data=True
+            population = heat.merge(
+                population,
+                on=["longitude", "latitude"],
+                how="left",
+                validate="one_to_one",
+                indicator=True,
             )
+            unmatched = int((population["_merge"] != "both").sum())
+            if unmatched:
+                parser.error(
+                    f"{unmatched} cells in --utci have no match in the population "
+                    "grid. Check that both files use the same cell centers and "
+                    "longitude range."
+                )
+            population = population.drop(columns="_merge")
         globe_chart(
             population,
             args.coast,
