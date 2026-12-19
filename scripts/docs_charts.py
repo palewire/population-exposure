@@ -21,6 +21,10 @@ import population_exposure as pe
 mpl.use("Agg")
 import matplotlib.pyplot as plt
 
+# The peak heat-stress grid saved by notebooks/hottest-day-heat-stress.py, so
+# the homepage and the notebook start from the same numbers.
+UTCI = Path(__file__).parent.parent / "notebooks" / "data" / "utci-2024-07-22.csv.gz"
+
 # Shared look for every homepage map. Change a value here and all maps follow.
 # Colors match notebooks/style.py: grey for context, one orange for the thing
 # to look at.
@@ -386,9 +390,8 @@ def globe_cells(data: pd.DataFrame, *, heat: bool = False) -> np.ndarray:
     rows = 360 - np.rint(latitude * 4).astype(int)
     values = data.population.to_numpy()
     if heat:
-        values = np.where(
-            data.utci_max_c.isna(), np.nan, np.where(data.utci_max_c >= 46, values, -1)
-        )
+        no_data = data.utci_max_c.isna() | data.population.isna()
+        values = np.where(no_data, np.nan, np.where(data.utci_max_c >= 46, values, -1))
     cells[rows, columns] = values
     return cells
 
@@ -473,7 +476,10 @@ def main() -> None:
         "--grid", type=Path, help="Precomputed WorldPop quarter-degree CSV"
     )
     parser.add_argument(
-        "--utci", type=Path, help="Peak UTCI CSV from docs_chart_utci.py"
+        "--utci",
+        type=Path,
+        default=UTCI,
+        help="Peak UTCI CSV shared with the hottest day notebook",
     )
     args = parser.parse_args()
     required = {
@@ -481,7 +487,7 @@ def main() -> None:
         "flood": ["census", "worldpop"],
         "grid": ["coast"],
         "population": ["coast"],
-        "heat": ["coast", "utci"],
+        "heat": ["coast"],
     }[args.chart]
     if args.chart in {"population", "heat"} and not (args.grid or args.worldpop):
         parser.error("population and heat require --grid or --worldpop")
@@ -504,11 +510,9 @@ def main() -> None:
         if args.chart == "heat":
             heat = pd.read_csv(args.utci)
             heat["longitude"] = (heat["longitude"] + 180) % 360 - 180
-            population = population.dropna(subset=["population"])
-            heat = heat.merge(
-                population[["longitude", "latitude"]], validate="one_to_one"
+            population = pe.assign_population(
+                heat, population, allow_missing_population_data=True
             )
-            population = pe.assign_population(heat, population)
         globe_chart(
             population,
             args.coast,
