@@ -50,7 +50,6 @@
 # %%
 from pathlib import Path
 
-import altair as alt
 import geopandas as gpd
 import pandas as pd
 import style
@@ -135,7 +134,7 @@ areas = pd.DataFrame(
         for label, _, _, area in PERIODS
     ]
 ).set_index("period")
-areas.round(0)
+areas.style.format("{:,.0f}")
 
 # %% [markdown]
 # This is a check that the total area is consistent, not proof that the shapes
@@ -176,7 +175,9 @@ for label, _, published, _ in PERIODS:
     )
 national = pd.DataFrame(rows)
 national["difference"] = national["people"] / national["published"] - 1
-national.round({"people": 0, "difference": 3})
+national.style.format(
+    {"published": "{:,.0f}", "people": "{:,.0f}", "difference": "{:.3f}"}
+)
 
 # %% [markdown]
 # ## By province
@@ -215,7 +216,9 @@ for name, published in PROVINCES.items():
     )
 provinces = pd.DataFrame(rows)
 provinces["difference"] = provinces["people"] / provinces["published"] - 1
-provinces.round({"people": 0, "difference": 3})
+provinces.style.format(
+    {"published": "{:,.0f}", "people": "{:,.0f}", "difference": "{:.3f}"}
+)
 
 # %% [markdown]
 # ## Compare with UNOSAT
@@ -234,67 +237,6 @@ provinces.round({"people": 0, "difference": 3})
 # add up to a percent or two. UNOSAT's July-August count is printed only as
 # "about 33 million" with no stated rounding rule, so we do not read the +1.9
 # percent for that period as inside or outside any rounding range.
-
-# %% [markdown]
-# ## Chart
-#
-# One dot per comparison. The dashed line is UNOSAT's published count.
-
-# %%
-results = pd.concat([national, provinces], ignore_index=True)
-results["group"] = ["Whole country"] * len(national) + ["3-23 Aug, by province"] * len(
-    provinces
-)
-order = results["comparison"].tolist()
-domain = [-0.02, 0.08]
-
-dots = (
-    alt.Chart(results)
-    .mark_circle(size=200, opacity=1)
-    .encode(
-        y=alt.Y("comparison:N", sort=order, title=None),
-        x=alt.X(
-            "difference:Q",
-            title="Our count compared with UNOSAT's",
-            scale=alt.Scale(domain=domain),
-            axis=alt.Axis(
-                tickCount=6,
-                labelExpr="datum.value == 0 ? '0%' : format(datum.value, '+.0%')",
-            ),
-        ),
-        color=alt.Color(
-            "group:N",
-            scale=alt.Scale(
-                domain=["Whole country", "3-23 Aug, by province"],
-                range=[style.ORANGE, style.MID],
-            ),
-            legend=alt.Legend(title=None, orient="bottom"),
-        ),
-        tooltip=[
-            alt.Tooltip("comparison:N", title="Comparison"),
-            alt.Tooltip("published:Q", title="UNOSAT", format=",.0f"),
-            alt.Tooltip("people:Q", title="Our count", format=",.0f"),
-            alt.Tooltip("difference:Q", title="Difference", format="+.1%"),
-        ],
-    )
-)
-zero = (
-    alt.Chart(pd.DataFrame({"x": [0]}))
-    .mark_rule(color=style.DARK, strokeDash=[6, 4], strokeWidth=1.5)
-    .encode(x=alt.X("x:Q", scale=alt.Scale(domain=domain)))
-)
-chart = (zero + dots).properties(
-    width=520,
-    height=300,
-    title=alt.Title(
-        "People in Pakistan's 2022 flood zones",
-        subtitle="Our WorldPop count against UNOSAT's published counts",
-    ),
-)
-chart
-
-# %%
-style.save(chart, "pakistan-floods")
 
 # %% [markdown]
 # ## What this shows, and what it does not

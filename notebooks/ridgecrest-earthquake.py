@@ -38,7 +38,6 @@
 # %%
 from pathlib import Path
 
-import altair as alt
 import pandas as pd
 import style
 
@@ -106,7 +105,9 @@ for level, published in enumerate(PAGER, start=1):
     )
 comparison = pd.DataFrame(rows)
 comparison["difference"] = comparison["population_exposure"] - comparison["pager"]
-comparison.round(0)
+comparison.round(0).style.format(
+    dict.fromkeys(["population_exposure", "pager", "difference"], "{:,.0f}")
+)
 
 # %% [markdown]
 # ## Compare with PAGER
@@ -129,73 +130,6 @@ print(f"Gap:                 {ours_total / pager_total - 1:+.2%}")
 # people and PAGER published 1,721. We cannot say why from the published
 # material. USGS does not name PAGER's population year or how it assigns people
 # to shaking levels, so this notebook shows the gap and does not explain it away.
-
-# %% [markdown]
-# ## Chart
-#
-# The chart puts our count next to PAGER's for every level that holds people.
-# The scale multiplies by ten at each gridline, because the counts run from a few
-# hundred to over twenty million.
-
-# %%
-shown = comparison[comparison["level"].isin(ROMAN[1:8])]
-long = shown.melt(
-    id_vars="level",
-    value_vars=["population_exposure", "pager"],
-    var_name="source",
-    value_name="people",
-)
-long["source"] = long["source"].map(
-    {"population_exposure": "population-exposure", "pager": "USGS PAGER"}
-)
-
-order = ROMAN[1:8]
-lines = (
-    alt.Chart(shown)
-    .mark_rule(color=style.LIGHT, strokeWidth=3)
-    .encode(
-        y=alt.Y("level:N", sort=order, title="Shaking (MMI)"),
-        x=alt.X("population_exposure:Q", scale=alt.Scale(type="log"), title="People"),
-        x2="pager:Q",
-    )
-)
-dots = (
-    alt.Chart(long)
-    .mark_circle(size=170, opacity=1)
-    .encode(
-        y=alt.Y("level:N", sort=order),
-        x=alt.X(
-            "people:Q",
-            scale=alt.Scale(type="log"),
-            axis=alt.Axis(format="~s", tickCount=6),
-        ),
-        color=alt.Color(
-            "source:N",
-            scale=alt.Scale(
-                domain=["population-exposure", "USGS PAGER"],
-                range=[style.ORANGE, style.DARK],
-            ),
-            legend=alt.Legend(title=None, orient="top"),
-        ),
-        tooltip=[
-            alt.Tooltip("source:N", title="Source"),
-            alt.Tooltip("level:N", title="Shaking (MMI)"),
-            alt.Tooltip("people:Q", title="People", format=",.0f"),
-        ],
-    )
-)
-chart = (lines + dots).properties(
-    width=520,
-    height=320,
-    title=alt.Title(
-        "People at each level of shaking, Ridgecrest earthquake",
-        subtitle="Our count against the USGS PAGER estimate, LandScan 2017 ambient population",
-    ),
-)
-chart
-
-# %%
-style.save(chart, "ridgecrest-earthquake")
 
 # %% [markdown]
 # ## What this shows, and what it does not
