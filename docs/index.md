@@ -7,6 +7,28 @@ Estimate how many people are in any given area
 This open-source Python library calculates the population of vector shapes and
 raster cells using established scientific techniques.
 
+```{raw} html
+<div style="width: 100%; height: 780px;">
+  <iframe
+    src="heat-globe.html"
+    title="Peak heat stress around the world each day from July 19 to 25, 2024, and the share of people at each level"
+    loading="lazy"
+    style="width: 100%; height: 100%; border: 0; display: block;"
+  ></iframe>
+</div>
+```
+
+## Installation
+
+The population-exposure library requires Python 3.12 or above. You can install
+it directly from the [Python Package Index](https://pypi.org/project/population-exposure/):
+
+```console
+pip install population-exposure
+```
+
+## Quick start
+
 ```python
 import geopandas as gpd
 
@@ -26,15 +48,6 @@ exposed.set_index("name")[["population"]].head(2).map("{:,}".format)
 | --- | ---: |
 | A | 1,234.0 |
 | B | 5,678.0 |
-
-## Installation
-
-The population-exposure library requires Python 3.12 or above. You can install
-it directly from the [Python Package Index](https://pypi.org/project/population-exposure/):
-
-```console
-pip install population-exposure
-```
 
 ## Population data sources
 
