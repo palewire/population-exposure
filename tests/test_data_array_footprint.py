@@ -510,13 +510,21 @@ def test_repeated_coordinates_are_refused(population: Path) -> None:
 
 @pytest.mark.unit
 @pytest.mark.parametrize("stored", [False, True], ids=["inferred", "stored"])
-def test_a_repeated_float32_center_is_refused_despite_rounding(stored: bool) -> None:
-    """Rounding room must not let a repeated center through.
+@pytest.mark.parametrize(
+    "columns",
+    [[6000000, 6000001, 6000001, 6000003], [6000000, 6000000.5, 6000001, 6000003]],
+    ids=["repeated", "uneven"],
+)
+def test_misplaced_float32_centers_are_refused_despite_rounding(
+    stored: bool, columns: list[float]
+) -> None:
+    """Rounding room must not let a repeated or unevenly spaced center through.
 
-    Near 6,000,000, float32 numbers are 0.5 apart, so a center one unit out
-    of place is within two rounding steps of where it belongs.
+    Near 6,000,000, float32 numbers are 0.5 apart. Both sets of centers can
+    be held exactly, so a center that is a whole unit away from where an
+    even grid puts it is misplaced, not rounded.
     """
-    columns = np.array([6000000, 6000001, 6000001, 6000003], dtype="float32")
+    columns = np.array(columns, dtype="float32")
     reference = spatial_ref()
     if stored:
         reference.attrs["GeoTransform"] = "5999999.5 1 0 6 0 -1"
