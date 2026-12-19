@@ -179,8 +179,10 @@ class DataArrayFootprint:
         y_axis = _axis(array, y_name)
         x_axis = _axis(array, x_name)
         transform = _transform(x_axis, y_axis, _stored_transform(array))
+        # Read the values once. For a Dask-backed array, each read runs the
+        # whole computation again, remote reads included.
         source = array.to_numpy()
-        values = _numeric_values(array)
+        values = _numeric_values(source)
         # Look for the fill value in the values as they were stored, so a
         # float16 fill value is rounded the same way as the cells that hold it.
         stored = source if source.dtype.kind in "iuf" else values
@@ -577,14 +579,14 @@ def _even_step(axis: _Axis) -> float:
     return step
 
 
-def _numeric_values(array: xr.DataArray) -> np.ndarray:
-    """Read the footprint values in a type a GeoTIFF can hold.
+def _numeric_values(values: np.ndarray) -> np.ndarray:
+    """Put the footprint values in a type a GeoTIFF can hold.
 
     True and false become 1 and 0, and 16-bit decimals become 32-bit ones.
-    Other numbers are kept as they are.
+    Other numbers are kept as they are, without a copy.
 
     Args:
-        array: The footprint DataArray, with rows first.
+        values: The footprint values, with rows first.
 
     Returns:
         The values as a NumPy array.
@@ -593,11 +595,9 @@ def _numeric_values(array: xr.DataArray) -> np.ndarray:
         TypeError: If the values are not numbers or true-or-false values.
 
     Examples:
-        >>> import xarray as xr
-        >>> _numeric_values(xr.DataArray([[True]], dims=("y", "x"))).dtype
+        >>> _numeric_values(np.array([[True]])).dtype
         dtype('uint8')
     """
-    values = array.to_numpy()
     kind = values.dtype.kind
     if kind == "b":
         return values.astype("uint8")

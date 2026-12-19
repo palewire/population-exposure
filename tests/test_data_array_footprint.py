@@ -141,6 +141,27 @@ def test_a_fill_value_matches_a_geotiff_nodata(
     assert np.isnan(from_array["footprint"].values[2, 3])
 
 
+def test_the_values_are_read_only_once(
+    population: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lazy array, such as one backed by Dask, is computed only once."""
+    reads = []
+    to_numpy = xr.DataArray.to_numpy
+
+    def counting_to_numpy(self: xr.DataArray) -> np.ndarray:
+        if self.ndim == 2:
+            reads.append(self.name)
+        return to_numpy(self)
+
+    monkeypatch.setattr(xr.DataArray, "to_numpy", counting_to_numpy)
+    array = footprint_array(FLOAT_VALUES)
+    array.attrs["_FillValue"] = -9999.0
+
+    assign_population(array, population)
+
+    assert len(reads) == 1
+
+
 def test_a_float16_fill_value_is_rounded_like_its_cells(population: Path) -> None:
     values = np.array(FLOAT_VALUES, dtype="float16")
     values[0, 0] = -9999  # float16 stores this as -10000
