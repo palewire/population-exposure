@@ -42,9 +42,10 @@
 # - [LandScan Global](https://landscan.ornl.gov/) from Oak Ridge National
 #   Laboratory: where people are on average over a day and night, at about one
 #   kilometer.
-#
-# NASA's Gridded Population of the World (GPWv4) is left out because it needs a
-# personal Earthdata account to download.
+# - [Gridded Population of the World, version 4](https://doi.org/10.7927/H4JW8BX5)
+#   (GPWv4, revision 11) from Columbia University's CIESIN and NASA: where
+#   people live, at about one kilometer. It spreads each census area's count
+#   evenly across that area instead of modeling where people cluster.
 #
 # For an outside check, the 2020 Census counted **3,190,369** people in Iowa.
 #
@@ -79,7 +80,9 @@ import population_exposure as pe
 # This notebook only reads the population maps from your saved copies and never
 # downloads them. If the next cell stops with a missing-file error, download the
 # missing one once with `pe.populations.download()`. WorldPop and GHS-POP need
-# no answers. LandScan comes through Oak Ridge's download form, which asks who
+# no answers. GPWv4 needs your own NASA Earthdata token, which the package reads
+# from the `EARTHDATA_TOKEN` environment variable; set it in your terminal, never
+# in a notebook. LandScan comes through Oak Ridge's download form, which asks who
 # is downloading, so pass your own email address, primary use and sector as
 # `landscan_email`, `landscan_primary_use` and `landscan_sector`.
 
@@ -88,6 +91,7 @@ POPULATIONS = {
     "WorldPop": "worldpop-global-1km:2020",
     "GHS-POP": "ghsl-r2023a-mollweide-1km:2020",
     "LandScan": "landscan-global:2020",
+    "GPWv4": "gpwv4-r11-count:2020",
 }
 paths = {
     name: pe.populations.download(selection, offline=True)
@@ -129,7 +133,7 @@ def options_for(name: str) -> dict:
 #
 # We read the Census Bureau's state outlines straight from its website and keep
 # Iowa. Its coordinates are in the NAD83 map system, which we convert to WGS 84
-# longitude and latitude (EPSG:4326) to match WorldPop and LandScan. The two
+# longitude and latitude (EPSG:4326) to match WorldPop, LandScan and GPWv4. The two
 # differ by about a meter here.
 
 # %%
@@ -511,7 +515,7 @@ CENSUS_2020 = 3_190_369
 # as a share of that square's people. A square with fewer than one person
 # counts as one, so near-empty squares do not divide by zero.
 #
-# With WorldPop and LandScan the routes must agree to one in a million. With
+# With WorldPop, LandScan and GPWv4 the routes must agree to one in a million. With
 # GHS-POP, the DataArray route moves the people onto the ERA5 grid while the
 # shape route moves the squares into GHS-POP's map system. The package allows
 # up to one in a thousand for a conversion like that, so we use the same limit
@@ -643,8 +647,11 @@ border.style.format(
 #   add up to the whole squares. A coarse grid is fine for weather, but to add
 #   its squares up to a state, clip them to the state as shapes. A DataArray or a
 #   table can only keep or drop whole squares.
-# - **Population maps differ.** WorldPop and GHS-POP estimate where people
-#   live. LandScan estimates where people are over a whole day and night, so it
-#   is not expected to match the census.
+# - **Population maps differ.** WorldPop, GHS-POP and GPWv4 estimate where
+#   people live. LandScan estimates where people are over a whole day and night, so it
+#   is not expected to match the census. GPWv4 and WorldPop give nearly the
+#   same total for the outline, 15 people apart. CIESIN, which makes
+#   GPWv4, also co-published the WorldPop maps used here, so that close match
+#   is not two independent estimates agreeing.
 # - The ERA5 temperatures are only there to give the grid cells values; this
 #   notebook does not count anyone's exposure to heat.
