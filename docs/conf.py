@@ -15,6 +15,8 @@ copyright = f"{year}, Ben Welsh"
 language = "en"
 templates_path = []
 html_static_path = []
+# The home page globe is a self-contained page. Copy it to the site root.
+html_extra_path = ["globe"]
 exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
 pygments_style = "sphinx"
 
