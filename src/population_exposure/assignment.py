@@ -203,7 +203,8 @@ def assign_population(
       guessed from the coordinate names.
     * Its cell centers must be evenly spaced, with ``x`` values growing from
       left to right and ``y`` values shrinking from top to bottom.
-    * ``NaN`` means no data.
+    * ``NaN`` means no data, and so does the value in a ``_FillValue``
+      attribute, as in a GeoTIFF.
 
     An xarray ``Dataset`` is refused, because it is unclear which layer is the
     footprint. Pass one layer, such as ``result["footprint"]``.

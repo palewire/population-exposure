@@ -44,6 +44,7 @@ _X_NAMES = ("x", "longitude", "lon")
 # How far a cell center may sit from where an evenly spaced grid puts it, as a
 # share of one cell. This allows for rounding in coordinates stored as float32,
 # and still catches grids whose spacing really changes, such as Gaussian grids.
+_LARGEST_EXACT_FLOAT64 = 2**53
 _SPACING_TOLERANCE = 1e-3
 
 _ADD_CRS_EXAMPLE = (
@@ -155,12 +156,13 @@ class DataArrayFootprint:
                 coordinate.
 
         Returns:
-            The footprint values, coordinate system and grid transform. The
-            helpers this calls raise a ``TypeError`` if the values are not
-            numbers, and a ``ValueError`` if the array does not have two
-            dimensions with known names, has no usable ``spatial_ref``
-            coordinate, or its cell centers are not evenly spaced with north at
-            the top.
+            The footprint values, with ``NaN`` in place of any ``_FillValue``,
+            and the coordinate system and grid transform. The helpers this
+            calls raise a ``TypeError`` if the
+            values are not numbers, and a ``ValueError`` if the array does not
+            have two dimensions with known names, has no usable ``spatial_ref``
+            coordinate, has a ``_FillValue`` its values cannot hold, or its
+            cell centers are not evenly spaced with north at the top.
 
         Examples:
             >>> import xarray as xr
@@ -177,7 +179,13 @@ class DataArrayFootprint:
         y_axis = _axis(array, y_name)
         x_axis = _axis(array, x_name)
         transform = _transform(x_axis, y_axis, _stored_transform(array))
-        return cls(_numeric_values(array), crs, transform)
+        source = array.to_numpy()
+        values = _numeric_values(array)
+        # Look for the fill value in the values as they were stored, so a
+        # float16 fill value is rounded the same way as the cells that hold it.
+        stored = source if source.dtype.kind in "iuf" else values
+        values = _without_fill(values, _fill_value(array, stored.dtype), stored)
+        return cls(values, crs, transform)
 
     @contextmanager
     def open(self) -> Generator[DatasetReader]:
@@ -598,3 +606,113 @@ def _numeric_values(array: xr.DataArray) -> np.ndarray:
     if kind in "iuf":
         return values
     raise TypeError(f"The footprint DataArray must hold numbers, not {values.dtype}.")
+
+
+def _fill_value(array: xr.DataArray, dtype: np.dtype) -> int | float | None:
+    """Read the value that marks no data from the ``_FillValue`` attribute.
+
+    xarray moves ``_FillValue`` out of ``attrs`` and turns those cells into
+    ``NaN`` when it decodes a file, so the attribute is only there when the
+    values were not decoded, or when rioxarray's ``write_nodata`` set it.
+    Whole numbers are kept as whole numbers, so even the largest 64-bit ones
+    keep their exact value.
+
+    Args:
+        array: The footprint DataArray.
+        dtype: The type of the footprint values.
+
+    Returns:
+        The no-data value, or None when there is no ``_FillValue``.
+
+    Raises:
+        ValueError: If ``_FillValue`` is not one number, or the values
+            cannot hold it.
+
+    Examples:
+        >>> import xarray as xr
+        >>> footprint = xr.DataArray([[1, -32768]], attrs={"_FillValue": -32768})
+        >>> _fill_value(footprint, np.dtype("int16"))
+        -32768
+        >>> _fill_value(footprint, np.dtype("uint8"))
+        Traceback (most recent call last):
+        ...
+        ValueError: The footprint DataArray's _FillValue, -32768, does not fit its uint8 values. Fix or remove the _FillValue attribute.
+    """
+    if "_FillValue" not in array.attrs:
+        return None
+    raw = array.attrs["_FillValue"]
+    fix = "Fix or remove the _FillValue attribute."
+    number = np.asarray(raw)
+    if number.shape != () or number.dtype.kind not in "iuf":
+        raise ValueError(
+            f"The footprint DataArray's _FillValue must be one number, not {raw!r}. {fix}"
+        )
+    value = number.item()
+    if dtype.kind == "f":
+        if np.isnan(value) or np.isfinite(dtype.type(value)):
+            return float(value)
+    elif isinstance(value, float) and np.isnan(value):
+        raise ValueError(
+            f"The footprint DataArray's _FillValue is NaN, but its values are "
+            f"whole numbers ({dtype}). {fix}"
+        )
+    elif isinstance(value, int) or value.is_integer():
+        whole = int(value)
+        limits = np.iinfo(dtype)
+        if int(limits.min) <= whole <= int(limits.max):
+            return whole
+    raise ValueError(
+        f"The footprint DataArray's _FillValue, {raw!r}, does not fit its "
+        f"{dtype} values. {fix}"
+    )
+
+
+def _without_fill(
+    values: np.ndarray, fill: int | float | None, stored: np.ndarray | None = None
+) -> np.ndarray:
+    """Put ``NaN`` in the cells that hold the fill value.
+
+    The cells are found by comparing the values as they were stored with the
+    exact fill value in the same type, before any whole numbers are turned
+    into decimals and before float16 values are widened. Whole numbers then become float32
+    when they are small and float64 when they are large, the same as when a
+    GeoTIFF footprint is read, so no other value changes. A 64-bit value too
+    large for float64 to hold exactly is refused instead of being rounded.
+
+    Args:
+        values: The footprint values.
+        fill: The value that marks no data, or None.
+        stored: The values as they were stored, with the same shape, to
+            compare with ``fill``. None means ``values``.
+
+    Returns:
+        The values unchanged when ``fill`` is None, or else decimal values with
+        ``NaN`` where the fill value was.
+
+    Raises:
+        ValueError: If a whole number other than the fill value is too large to
+            keep exactly.
+
+    Examples:
+        >>> _without_fill(np.array([[3, -32768]], dtype="int16"), -32768).tolist()
+        [[3.0, nan]]
+    """
+    if fill is None:
+        return values
+    if stored is None:
+        stored = values
+    missing = stored == np.array(fill, dtype=stored.dtype)
+    kept = values[~missing]
+    if values.dtype.kind in "iu" and values.dtype.itemsize == 8 and kept.size:
+        largest = max(abs(int(kept.min())), abs(int(kept.max())))
+        if largest > _LARGEST_EXACT_FLOAT64:
+            raise ValueError(
+                f"The footprint DataArray holds the whole number {largest:,}, "
+                "which is too large to keep exactly in the result. The result "
+                "stores footprint values as decimal numbers, which hold whole "
+                f"numbers exactly only up to {_LARGEST_EXACT_FLOAT64:,}. Use "
+                "smaller values, for example codes that point to a lookup table."
+            )
+    result = values.astype(np.result_type(values.dtype, np.float32))
+    result[missing] = np.nan
+    return result

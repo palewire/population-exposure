@@ -17,6 +17,7 @@ from population_exposure._coverage import MAX_CELLS_IN_MEMORY
 from population_exposure._crs import (
     as_crs,
     boundary_tolerance,
+    cell_size,
     reject_wrapped_geometries,
     require_matching_crs,
     split_wrapped_geometries,
@@ -379,4 +380,5 @@ def _geometries_on_population_grid(
         source_crs=footprint.crs,
         target_crs=population.crs,
         tolerance=boundary_tolerance(population),
+        max_segment_length=cell_size(population),
     )

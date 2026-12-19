@@ -25,6 +25,7 @@ from population_exposure._coverage import (
 )
 from population_exposure._crs import (
     boundary_tolerance,
+    cell_size,
     require_matching_crs,
     transform_geometries,
 )
@@ -600,6 +601,7 @@ def _footprint_on_population_grid(
         source_crs=footprint_crs,
         target_crs=population.crs,
         tolerance=boundary_tolerance(population),
+        max_segment_length=cell_size(population),
     )[0]
 
 

@@ -4,8 +4,29 @@ Estimate how many people are in any given area
 
 ## What it does
 
-This open-source Python library calculates the population of vector shapes and
-raster cells using established scientific techniques.
+This open-source Python library calculates the population of vector shapes, raster bands and gridded cells using established scientific techniques.
+
+```{raw} html
+<div style="width: 100%; height: 780px;">
+  <iframe
+    src="heat-columns.html"
+    title="A rotating globe of columns showing where people live, colored by peak heat stress each day from July 19 to 25, 2024, with the share of people at each level"
+    loading="lazy"
+    style="width: 100%; height: 100%; border: 0; display: block;"
+  ></iframe>
+</div>
+```
+
+## Installation
+
+The population-exposure library requires Python 3.12 or above. You can install
+it directly from the [Python Package Index](https://pypi.org/project/population-exposure/):
+
+```console
+pip install population-exposure
+```
+
+## Quick start
 
 ```python
 import geopandas as gpd
@@ -26,15 +47,6 @@ exposed.set_index("name")[["population"]].head(2).map("{:,}".format)
 | --- | ---: |
 | A | 1,234.0 |
 | B | 5,678.0 |
-
-## Installation
-
-The population-exposure library requires Python 3.12 or above. You can install
-it directly from the [Python Package Index](https://pypi.org/project/population-exposure/):
-
-```console
-pip install population-exposure
-```
 
 ## Population data sources
 
@@ -144,8 +156,10 @@ GeoTIFF.
 import xarray as xr
 from rasterio.crs import CRS
 
-# Read one day of one layer from your file.
-heat = xr.open_dataset("heat.nc")["utci"].sel(time="2024-07-22")
+# Read one layer from your file, and keep each cell's highest value of one
+# day. Selecting a date from hourly data keeps all 24 hours, so reduce them to
+# one grid.
+heat = xr.open_dataset("heat.nc")["utci"].sel(time="2024-07-22").max("time")
 
 # Say which map system the coordinates use. The package never guesses it.
 heat = heat.assign_coords(
@@ -166,7 +180,8 @@ The rules are strict, so nothing is guessed:
 - It needs a `spatial_ref` coordinate that holds its map system.
 - The cell centers must be evenly spaced, with `x` growing from left to right
   and `y` shrinking from top to bottom, so north is at the top.
-- `NaN` means no data. `footprint_band` does not apply.
+- `NaN` means no data, and so does the value in a `_FillValue` attribute, as
+  in a GeoTIFF. `footprint_band` does not apply.
 
 A raster result's `footprint` layer can go straight back in as the footprint of
 another call. A whole `Dataset` is refused, because it is unclear which layer
@@ -242,7 +257,8 @@ exposed = footprints.merge(
 )
 
 # Make sure every cell found a match.
-assert (exposed["_merge"] == "both").all()
+if not (exposed["_merge"] == "both").all():
+    raise ValueError("Some cells did not find a match.")
 
 # Select the highest heat-stress category: 46°C and above.
 extreme = exposed.loc[exposed["utci_max_c"] >= 46]
