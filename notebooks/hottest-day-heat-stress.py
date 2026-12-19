@@ -229,7 +229,8 @@ exposed = heat.merge(
     validate="one_to_one",
     indicator=True,
 )
-assert (exposed["_merge"] == "both").all()
+if not (exposed["_merge"] == "both").all():
+    raise ValueError("Some cells did not find a match.")
 print(f"People on the grid: {exposed['population'].sum():,.0f}")
 
 # %% [markdown]

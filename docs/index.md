@@ -188,7 +188,8 @@ exposed = footprints.merge(
 )
 
 # Make sure every cell found a match.
-assert (exposed["_merge"] == "both").all()
+if not (exposed["_merge"] == "both").all():
+    raise ValueError("Some cells did not find a match.")
 
 # Select the highest heat-stress category: 46°C and above.
 extreme = exposed.loc[exposed["utci_max_c"] >= 46]
