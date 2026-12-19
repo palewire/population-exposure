@@ -49,7 +49,10 @@ _SPACING_TOLERANCE = 1e-3
 # How many of the smallest steps the stored number type can take, at the size of
 # the coordinates, a center may also be off by. A float32 center far from zero,
 # such as 150.005, can be rounded by more than a thousandth of a small cell.
-_ROUNDING_STEPS = 2
+# Storing a center rounds it by at most half a step. Working out the grid from
+# the first and last centers, which are rounded too, adds at most another half.
+# So one step covers rounding, and anything further off is a real gap.
+_ROUNDING_STEPS = 1
 
 _ADD_CRS_EXAMPLE = (
     "For example, for longitude and latitude in WGS 84:\n\n"
