@@ -105,7 +105,8 @@ class _Axis:
             step: The width of one cell, negative when values shrink.
 
         Returns:
-            True if each center is within a small share of a cell of
+            True if the centers run strictly in the direction of ``step`` and
+            each is within a small share of a cell of
             ``origin + (i + 0.5) * step``, or within the rounding of the
             number type the centers were stored in, whichever is larger.
 
@@ -116,8 +117,15 @@ class _Axis:
             False
             >>> _Axis("x", np.array([0.5, 1.5, 2.6]), rounding=0.2).matches(0.0, 1.0)
             True
+            >>> _Axis("x", np.array([0.5, 1.5, 1.5]), rounding=0.6).matches(0.0, 1.0)
+            False
         """
         if step == 0:
+            return False
+        # Each center must move past the last one in the step's direction.
+        # Otherwise the rounding allowance could accept a repeated or
+        # reversed center and put its cell in the wrong place.
+        if not np.all(np.diff(self.centers) * np.sign(step) > 0):
             return False
         expected = origin + (np.arange(self.centers.size) + 0.5) * step
         largest_gap = float(np.max(np.abs(self.centers - expected)))
