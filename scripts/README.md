@@ -38,3 +38,26 @@ All maps share one style, defined at the top of `docs_charts.py`: the same
 width (2560 pixels), the same orange palette and grey outlines as the
 notebooks, and the same small legend. Text is sized to stay readable when a
 phone shrinks the image, and `docs/index.md` shows each image at full width.
+
+## Home page globe
+
+The rotating globe at the top of the home page shows peak heat stress (UTCI) for
+each day from July 19 to 25, 2024, with the share of the world's people in each
+heat category as bars. Two steps rebuild its data:
+
+```sh
+make run ARGS="--group notebooks python scripts/docs_globe_weather.py $DATA/utci-week"
+make run ARGS="--group charts python scripts/docs_globe.py $DATA/utci-week docs/globe/heat-globe.json"
+```
+
+- `docs_globe_weather.py` reads ARCO-ERA5 over the network and takes about three
+  minutes a day. It uses the same method and wind limits as the hottest day
+  notebook, and stops if its July 22 grid differs from the notebook's saved one.
+  The daily grids are large, so they are not committed.
+- `docs_globe.py` shades each day into heat bands and counts the share of
+  LandScan 2024 people in each category with the same `assign_population` call
+  and cutoffs as the notebook. LandScan must already be in the package cache.
+  The July 22 shares match the notebook's table.
+- `docs/globe/heat-globe.html` is the page itself, a MapLibre globe that loads
+  `heat-globe.json`. Sphinx copies both files to the site root, and the home page
+  shows the page in a frame.

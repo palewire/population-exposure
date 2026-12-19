@@ -79,6 +79,7 @@ notebooks = [
     "zarr",
 ]
 charts = [
+    "contourpy>=1.4.0",
     "matplotlib",
 ]
 docs = [
@@ -229,7 +230,7 @@ earthkit-meteo = ["earthkit"]
 
 [tool.deptry.per_rule_ignores]
 # The scripts run only in development; chart dependencies are optional.
-DEP004 = ["click", "earthkit", "matplotlib", "thermofeel"]
+DEP004 = ["click", "contourpy", "earthkit", "matplotlib", "thermofeel"]
 # Affine is only imported under TYPE_CHECKING, and Deptry does not count those imports.
 # It is declared so that installs get affine 3.0 or newer, which the corner math needs.
 DEP002 = ["affine"]

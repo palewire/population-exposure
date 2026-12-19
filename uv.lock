@@ -3239,6 +3239,7 @@ dependencies = [
 
 [package.dev-dependencies]
 charts = [
+    { name = "contourpy" },
     { name = "matplotlib" },
 ]
 dev = [
@@ -3301,7 +3302,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-charts = [{ name = "matplotlib" }]
+charts = [
+    { name = "contourpy", specifier = ">=1.4.0" },
+    { name = "matplotlib" },
+]
 dev = [
     { name = "check-manifest" },
     { name = "check-wheel-contents" },
