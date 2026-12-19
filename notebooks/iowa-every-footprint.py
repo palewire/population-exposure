@@ -101,7 +101,9 @@ for name, selection in POPULATIONS.items():
 # GHS-POP uses a different map system (World Mollweide) from the footprints,
 # which are in longitude and latitude. The package refuses to mix map systems
 # unless told it may convert one to the other, so for GHS-POP we pass
-# `allow_reprojection=True`. That also loosens the check that no people are lost
+# `allow_reprojection=True`. Shapes are converted into Mollweide, while
+# GHS-POP is converted onto the cells of a raster or DataArray footprint. That
+# also loosens the check that no people are lost
 # or added along the way, from one in a million to one in a thousand.
 
 
@@ -359,8 +361,10 @@ edges[["piece", "population"]].style.format({"population": "{:,.0f}"})
 #   same count, and so do the three ERA5 footprints. They cover the same cells,
 #   so the package adds up the same people whichever way they arrive. The one
 #   exception is small: with GHS-POP, the ERA5 DataArray and the ERA5 boxes
-#   differ by about 100 people out of 3 million, because the package converts
-#   grids and shapes into GHS-POP's map system in different ways.
+#   differ by about 100 people out of 3 million, because the conversion runs
+#   in opposite directions. For a grid, the package moves GHS-POP onto the
+#   footprint's longitude and latitude cells. For shapes, it moves the boxes
+#   into GHS-POP's Mollweide map system.
 # - **Outline versus raster.** The raster counts a hundredth-of-a-degree cell as
 #   Iowa when its center is inside the border, so it gains and loses slivers
 #   along the edges. The outline counts the exact share of each population cell
