@@ -15,9 +15,18 @@
       #map { height: 100%; opacity: 0; position: absolute; transition: opacity 0.8s ease; width: 100%; }
       /* The map stays hidden until the globe and columns are drawn, so nobody
          sees the flat map first. */
-      body.ready #map, body.ready .panel { opacity: 1; }
+      body.ready #map, body.ready .panel, body.ready .legend { opacity: 1; }
       /* Fill the bars in without animating until the page is shown. */
       body:not(.ready) .bar { transition: none; }
+      .legend {
+        bottom: calc(var(--panel-height, 0px) + 10px);
+        opacity: 0;
+        pointer-events: none;
+        position: absolute;
+        right: 12px;
+        transition: opacity 0.8s ease;
+        z-index: 1;
+      }
       .panel {
         opacity: 0;
         transition: opacity 0.8s ease;
@@ -49,7 +58,7 @@
         width: 0;
       }
       .percent { color: #222222; font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
-      @media (prefers-reduced-motion: reduce) { .bar, #map, .panel { transition: none; } }
+      @media (prefers-reduced-motion: reduce) { .bar, #map, .panel, .legend { transition: none; } }
       /* Narrower than this, the bars sit under the globe instead of beside it. */
       @media (max-width: 900px) {
         .panel {
@@ -65,6 +74,7 @@
       }
       @media (max-width: 600px) {
         .panel { padding-bottom: 8px; padding-top: 10px; }
+        .legend { height: 82px; width: 121px; }
         .row { grid-template-columns: 96px 1fr 40px; }
         .track { height: 13px; }
         }
@@ -77,6 +87,18 @@
       <p class="date">Peak UTCI on <time id="date"></time></p>
       <div id="rows"></div>
     </section>
+<svg class="legend" role="img" aria-label="Column height shows the number of people in each 55-kilometer square. Examples: 100,000 people, 1 million people and 10 million people." viewBox="0 0 148 100" width="148" height="100">
+      <g fill="none" stroke="#8a8a8a" stroke-width="0.9" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M6 62H142" stroke="#bdbdbd"/>
+        <path d="M18 62V53.1H30V62Z M18 53.1L23 50.1H35L30 53.1 M35 50.1V59L30 62"/><path d="M62 62V39.7H74V62Z M62 39.7L67 36.7H79L74 39.7 M79 36.7V59L74 62"/><path d="M106 62V6.0H118V62Z M106 6.0L111 3.0H123L118 6.0 M123 3.0V59L118 62"/>
+      </g>
+      <g fill="#6b6b6b" font-size="9" text-anchor="middle">
+        <text x="27" y="75">100,000</text>
+        <text x="71" y="75">1 million</text>
+        <text x="115" y="75">10 million</text>
+      </g>
+      <text x="74" y="92" fill="#666666" font-size="8.5" text-anchor="middle" letter-spacing="0.04em">PEOPLE PER SQUARE</text>
+    </svg>
     <script>
       // Show the page after 8 seconds no matter what, in case the map libraries
       // or the data fail to load. This runs before any of them.
@@ -116,6 +138,8 @@
         const narrow = window.innerWidth <= STACKED_WIDTH;
         const panel = document.querySelector(".panel");
         const covered = narrow ? panel.offsetHeight : panel.offsetWidth + 24;
+        // Keep the size legend above the bars when they sit under the globe.
+        document.documentElement.style.setProperty("--panel-height", narrow ? `${covered}px` : "0px");
         const width = narrow ? window.innerWidth : window.innerWidth - covered;
         const height = narrow ? window.innerHeight - covered : window.innerHeight;
         const target = (narrow ? 0.94 : 0.78) * Math.min(width, height);
