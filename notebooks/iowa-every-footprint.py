@@ -376,6 +376,54 @@ def table_total(grid: pd.DataFrame | None, kept: gpd.GeoDataFrame) -> float:
     return float(joined["population"].sum())
 
 
+def table_cells(grid: pd.DataFrame | None, kept: gpd.GeoDataFrame) -> pd.Series:
+    """Look up the people in each ERA5 square in a whole-world grid of people.
+
+    Args:
+        grid: The output of ``pe.sum_population_to_grid``, or None for a
+            population map it cannot read.
+        kept: The ERA5 squares, with their centers in ``longitude`` and
+            ``latitude``.
+
+    Returns:
+        The people in each square, in the order of ``kept``, or all ``NaN``
+        when ``grid`` is None.
+
+    Examples:
+        >>> table_cells(None, touching_squares).isna().all()
+        True
+    """
+    if grid is None:
+        return pd.Series(np.nan, index=kept.index)
+    joined = kept[["longitude", "latitude"]].merge(
+        grid, on=["longitude", "latitude"], how="left", validate="one_to_one"
+    )
+    return pd.Series(joined["population"].to_numpy(), index=kept.index)
+
+
+def grid_cells(exposed: xr.Dataset, kept: gpd.GeoDataFrame) -> pd.Series:
+    """Read the people in each ERA5 square from a DataArray result.
+
+    Args:
+        exposed: The Dataset ``pe.assign_population`` returns for a DataArray
+            footprint.
+        kept: The ERA5 squares, with their centers in ``longitude`` and
+            ``latitude``.
+
+    Returns:
+        The people in each square, in the order of ``kept``.
+
+    Examples:
+        >>> grid_cells(exposed, touching_squares).sum()  # doctest: +SKIP
+        4196064.0
+    """
+    people = exposed["population"].sel(
+        y=xr.DataArray(kept.latitude.to_numpy(), dims="square"),
+        x=xr.DataArray(kept.longitude.to_numpy(), dims="square"),
+    )
+    return pd.Series(people.to_numpy(), index=kept.index)
+
+
 def shapes_total(shapes: gpd.GeoDataFrame, path: Path, extra: dict) -> pd.Series:
     """Count the people in each shape.
 
@@ -396,6 +444,7 @@ def shapes_total(shapes: gpd.GeoDataFrame, path: Path, extra: dict) -> pd.Series
 
 rows = {}
 per_square = {}
+per_cell = {}
 for name, path in paths.items():
     extra = options_for(name)
     grid = (
@@ -406,6 +455,19 @@ for name, path in paths.items():
     whole = shapes_total(touching_squares, path, extra)
     clipped = shapes_total(clipped_squares, path, extra)
     per_square[name] = pd.DataFrame({"whole": whole, "clipped": clipped})
+    for rule, era5_grid, kept in [
+        ("ERA5 centers in Iowa", centered_grid, centered_squares),
+        ("ERA5 touching Iowa", touching_grid, touching_squares),
+    ]:
+        per_cell[(rule, name)] = pd.DataFrame(
+            {
+                "DataArray": grid_cells(
+                    pe.assign_population(era5_grid, path, **extra), kept
+                ),
+                "Squares": shapes_total(kept, path, extra),
+                "Table": table_cells(grid, kept),
+            }
+        )
     rows[name] = {
         ("Iowa", "1. Outline"): float(shapes_total(iowa, path, extra).sum()),
         ("Iowa", "2. Raster file"): inside_total(
@@ -447,6 +509,48 @@ CENSUS_2020 = 3_190_369
 (
     crosstab.drop(index="11. Pieces outside Iowa", level="footprint") / CENSUS_2020
 ).style.format("{:.3f}", na_rep="not available")
+
+# %% [markdown]
+# ## Check that the grid routes agree, square by square
+#
+# The ERA5 squares reach the package three ways: as an xarray `DataArray`, as
+# shapes in a GeoDataFrame, and as a pandas table merged with the output of
+# `sum_population_to_grid()`. They use different code to count the people, so
+# they should agree on every square, not just in total. For each rule and
+# population map, we compare each route with the DataArray, square by square,
+# as a share of that square's people. A square with fewer than one person
+# counts as one, so near-empty squares do not divide by zero.
+#
+# With WorldPop and LandScan the routes must agree to one in a million. With
+# GHS-POP, the DataArray route moves the people onto the ERA5 grid while the
+# shape route moves the squares into GHS-POP's map system. The package allows
+# up to one in a thousand for a conversion like that, so we use the same limit
+# there. The table route cannot read GHS-POP.
+
+# %%
+records = []
+for (rule, name), cells in per_cell.items():
+    limit = 1e-3 if name == "GHS-POP" else 1e-6
+    scale = cells["DataArray"].clip(lower=1)
+    for route in ["Squares", "Table"]:
+        if cells[route].isna().all():
+            continue
+        difference = float(((cells[route] - cells["DataArray"]).abs() / scale).max())
+        assert difference < limit, f"{rule}, {name}: {route}"
+        records.append(
+            {
+                "squares": rule,
+                "comparison": f"{route} vs DataArray",
+                "population map": name,
+                "largest difference": difference,
+            }
+        )
+agreement = pd.DataFrame(records).pivot(
+    index=["squares", "comparison"],
+    columns="population map",
+    values="largest difference",
+)[list(paths)]
+agreement.style.format("{:.2g}", na_rep="not available")
 
 # %% [markdown]
 # ## Check that clipping counts the right share
