@@ -50,11 +50,25 @@ make run ARGS="--group notebooks python scripts/docs_globe_weather.py $DATA/utci
 make run ARGS="--group charts python scripts/docs_globe.py $DATA/utci-week docs/globe/heat-globe.json"
 ```
 
+The bands come from [isobands](https://palewi.re/docs/isobands/), which needs the
+GDAL Python bindings. They are not in the lock file, so install them once into
+the project environment, matching your system GDAL, and skip syncing when you
+run the second step:
+
+```sh
+brew install gdal
+uv pip install "GDAL==$(gdal-config --version)"
+uv run --no-sync --group charts python scripts/docs_globe.py $DATA/utci-week docs/globe/heat-globe.json
+```
+
+`python -m isobands check` may warn that a newer GDAL than the tested ones is
+installed. The bands still build. A later `make bootstrap` removes the bindings.
+
 - `docs_globe_weather.py` reads ARCO-ERA5 over the network and takes about three
   minutes a day. It uses the same method and wind limits as the hottest day
   notebook, and stops if its July 22 grid differs from the notebook's saved one.
   The daily grids are large, so they are not committed.
-- `docs_globe.py` shades each day into heat bands and counts the share of
+- `docs_globe.py` shades each day into heat bands with isobands and counts the share of
   LandScan 2024 people in each category with the same `assign_population` call
   and cutoffs as the notebook. LandScan must already be in the package cache.
   The July 22 shares match the notebook's table.

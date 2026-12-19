@@ -10,26 +10,26 @@ from __future__ import annotations
 
 import argparse
 import json
-from itertools import pairwise
 from pathlib import Path
 
-import contourpy
+import isobands
 import numpy as np
 import pandas as pd
 import shapely
-from contourpy import FillType
+import xarray as xr
 
 import population_exposure as pe
 
 # Cutoffs and wording follow the Reuters Climate Monitor, as in the notebook.
 # Colors are the shared orange scale from scripts/docs_charts.py.
 CATEGORIES = [
-    {"label": "Little or no stress", "range": "Below 26°C", "low": -np.inf, "high": 26},
-    {"label": "Moderate", "range": "26–32°C", "low": 26, "high": 32},
-    {"label": "Strong", "range": "32–38°C", "low": 32, "high": 38},
-    {"label": "Very strong", "range": "38–46°C", "low": 38, "high": 46},
-    {"label": "Extreme", "range": "46°C and above", "low": 46, "high": np.inf},
+    {"label": "Little or no stress", "low": -np.inf, "high": 26},
+    {"label": "Moderate", "low": 26, "high": 32},
+    {"label": "Strong", "low": 32, "high": 38},
+    {"label": "Very strong", "low": 38, "high": 46},
+    {"label": "Extreme", "low": 46, "high": np.inf},
 ]
+LEVELS = [category["high"] for category in CATEGORIES[:-1]]
 COLORS = ["#fed1a8", "#fda265", "#fa6400", "#b84a00", "#5c2500"]
 SIMPLIFY_DEGREES = 0.1
 DECIMALS = 2
@@ -59,7 +59,7 @@ def category_shares(utci: pd.Series, population: pd.Series) -> list[float]:
 def contour_bands(
     utci: np.ndarray, latitude: np.ndarray, longitude: np.ndarray
 ) -> dict:
-    """Turn a global UTCI grid into shaded heat bands.
+    """Turn a global UTCI grid into shaded heat bands with isobands.
 
     Args:
         utci: Latitude by longitude peak UTCI, with ERA5's longitudes from 0
@@ -68,8 +68,8 @@ def contour_bands(
         longitude: Longitude of each column, from 0 up to 360.
 
     Returns:
-        A GeoJSON feature collection with one multipolygon per category and the
-        category's index and color in each feature's properties.
+        A GeoJSON feature collection with one shape per category present and
+        the category's index and color in each feature's properties.
 
     Examples:
         >>> grid = np.array([[20.0, 20.0], [50.0, 50.0]])
@@ -78,28 +78,24 @@ def contour_bands(
         [0, 1, 2, 3, 4]
     """
     # Put longitudes in order from -180, and repeat the first column at 180 so
-    # the bands reach the edge of the map. Order rows from south to north.
+    # the bands reach the edge of the map.
     wrapped = np.where(longitude >= 180, longitude - 360, longitude)
     order = np.argsort(wrapped)
     columns = utci[:, order]
-    x = np.append(wrapped[order], 180.0)
-    columns = np.concatenate([columns, columns[:, :1]], axis=1)
-    rows = np.argsort(latitude)
-    y = latitude[rows]
-    z = np.ma.masked_invalid(columns[rows, :])
-    generator = contourpy.contour_generator(x, y, z, fill_type=FillType.OuterOffset)
+    grid = xr.DataArray(
+        np.concatenate([columns, columns[:, :1]], axis=1),
+        dims=("y", "x"),
+        coords={"x": np.append(wrapped[order], 180.0), "y": latitude},
+    )
     features = []
-    for index, category in enumerate(CATEGORIES):
-        low = category["low"] if np.isfinite(category["low"]) else -1000.0
-        high = category["high"] if np.isfinite(category["high"]) else 1000.0
-        points, offsets = generator.filled(low, high)
-        polygons = []
-        for ring_points, ring_offsets in zip(points, offsets, strict=True):
-            rings = [ring_points[start:end] for start, end in pairwise(ring_offsets)]
-            polygons.append(shapely.Polygon(rings[0], rings[1:]))
-        if not polygons:
-            continue
-        shape = shapely.MultiPolygon(polygons).simplify(SIMPLIFY_DEGREES)
+    if not np.isfinite(utci).any():
+        return {"type": "FeatureCollection", "features": features}
+    bands = isobands.from_raster(grid, levels=LEVELS, crs="EPSG:4326")
+    for _, band in bands.iterrows():
+        index = sum(band["min_value"] >= level for level in LEVELS)
+        # Each cell is drawn half a cell past its center, so trim to the world.
+        shape = shapely.clip_by_rect(band.geometry, -180, -90, 180, 90)
+        shape = shape.simplify(SIMPLIFY_DEGREES)
         shape = shapely.set_precision(shape, 10**-DECIMALS)
         features.append(
             {
@@ -160,7 +156,7 @@ def main() -> None:
             }
         )
     categories = [
-        {"label": c["label"], "range": c["range"], "color": color}
+        {"label": c["label"], "color": color}
         for c, color in zip(CATEGORIES, COLORS, strict=True)
     ]
     args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -4,7 +4,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-pytest.importorskip("contourpy")
+# isobands needs the GDAL Python bindings, which are not in the lock file.
+pytest.importorskip("osgeo")
+pytest.importorskip("isobands")
 pytest.importorskip("shapely")
 
 from shapely.geometry import shape

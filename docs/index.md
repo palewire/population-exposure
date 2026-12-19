@@ -3,7 +3,7 @@
 Estimate how many people are in any given area
 
 ```{raw} html
-<div style="width: 100%; height: 720px;">
+<div style="width: 100%; height: 780px;">
   <iframe
     src="heat-globe.html"
     title="Peak heat stress around the world each day from July 19 to 25, 2024, and the share of people at each level"
