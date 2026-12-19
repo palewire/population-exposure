@@ -186,12 +186,15 @@
         );
         const overlay = new deck.MapLibreOverlay({ interleaved: true, layers: [] });
         map.addControl(overlay);
+        // One data object for every day, so a new day only recolors the columns
+        // instead of rebuilding all of their shapes.
+        const columnData = { length: count };
         function drawColumns(index) {
           overlay.setProps({
             layers: [
               new deck.SolidPolygonLayer({
                 id: "people",
-                data: { length: count },
+                data: columnData,
                 // Each column covers the half-degree square around its center,
                 // pulled in a little so neighbors do not touch.
                 getPolygon: (_, { index: i }) => {
