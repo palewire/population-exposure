@@ -166,7 +166,8 @@ The rules are strict, so nothing is guessed:
 - It needs a `spatial_ref` coordinate that holds its map system.
 - The cell centers must be evenly spaced, with `x` growing from left to right
   and `y` shrinking from top to bottom, so north is at the top.
-- `NaN` means no data. `footprint_band` does not apply.
+- `NaN` means no data, and so does the value in a `_FillValue` attribute, as
+  in a GeoTIFF. `footprint_band` does not apply.
 
 A raster result's `footprint` layer can go straight back in as the footprint of
 another call. A whole `Dataset` is refused, because it is unclear which layer

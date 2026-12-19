@@ -123,6 +123,9 @@ class DataArrayFootprint:
         crs: The coordinate system read from the ``spatial_ref`` coordinate.
         transform: The rule that turns row and column positions into map
             coordinates. It has no rotation.
+        nodata: The value that marks a cell with no data, read from the
+            array's ``_FillValue`` attribute, or None. ``NaN`` always means
+            no data in decimal values.
 
     Examples:
         >>> import xarray as xr
@@ -145,6 +148,7 @@ class DataArrayFootprint:
     values: np.ndarray
     crs: CRS
     transform: Affine
+    nodata: float | None = None
 
     @classmethod
     def from_data_array(cls, array: xr.DataArray) -> DataArrayFootprint:
@@ -155,12 +159,12 @@ class DataArrayFootprint:
                 coordinate.
 
         Returns:
-            The footprint values, coordinate system and grid transform. The
-            helpers this calls raise a ``TypeError`` if the values are not
-            numbers, and a ``ValueError`` if the array does not have two
-            dimensions with known names, has no usable ``spatial_ref``
-            coordinate, or its cell centers are not evenly spaced with north at
-            the top.
+            The footprint values, coordinate system, grid transform and
+            no-data value. The helpers this calls raise a ``TypeError`` if the
+            values are not numbers, and a ``ValueError`` if the array does not
+            have two dimensions with known names, has no usable ``spatial_ref``
+            coordinate, has a ``_FillValue`` its values cannot hold, or its
+            cell centers are not evenly spaced with north at the top.
 
         Examples:
             >>> import xarray as xr
@@ -177,13 +181,15 @@ class DataArrayFootprint:
         y_axis = _axis(array, y_name)
         x_axis = _axis(array, x_name)
         transform = _transform(x_axis, y_axis, _stored_transform(array))
-        return cls(_numeric_values(array), crs, transform)
+        values = _numeric_values(array)
+        return cls(values, crs, transform, _fill_value(array, values.dtype))
 
     @contextmanager
     def open(self) -> Generator[DatasetReader]:
         """Write the footprint to a GeoTIFF in memory and open it.
 
-        ``NaN`` cells are written as no-data, so they read back as no-data.
+        ``NaN`` cells, and cells equal to ``nodata``, are written as no-data,
+        so they read back as no-data, the same as in a GeoTIFF.
 
         Yields:
             rasterio.io.DatasetReader: An open reader for the in-memory GeoTIFF.
@@ -199,7 +205,9 @@ class DataArrayFootprint:
             ...     reader.read(1, masked=True).mask.tolist()
             [[False, True]]
         """
-        nodata = float("nan") if self.values.dtype.kind == "f" else None
+        nodata = self.nodata
+        if nodata is None and self.values.dtype.kind == "f":
+            nodata = float("nan")
         with MemoryFile() as memory:
             with memory.open(
                 driver="GTiff",
@@ -598,3 +606,61 @@ def _numeric_values(array: xr.DataArray) -> np.ndarray:
     if kind in "iuf":
         return values
     raise TypeError(f"The footprint DataArray must hold numbers, not {values.dtype}.")
+
+
+def _fill_value(array: xr.DataArray, dtype: np.dtype) -> float | None:
+    """Read the value that marks no data from the ``_FillValue`` attribute.
+
+    xarray moves ``_FillValue`` out of ``attrs`` and turns those cells into
+    ``NaN`` when it decodes a file, so the attribute is only there when the
+    values were not decoded, or when rioxarray's ``write_nodata`` set it.
+
+    Args:
+        array: The footprint DataArray.
+        dtype: The type the values will be written as.
+
+    Returns:
+        The no-data value, or None when there is no ``_FillValue``.
+
+    Raises:
+        ValueError: If ``_FillValue`` is not one number, or the values
+            cannot hold it.
+
+    Examples:
+        >>> import xarray as xr
+        >>> footprint = xr.DataArray([[1, -32768]], attrs={"_FillValue": -32768})
+        >>> _fill_value(footprint, np.dtype("int16"))
+        -32768.0
+        >>> _fill_value(footprint, np.dtype("uint8"))
+        Traceback (most recent call last):
+        ...
+        ValueError: The footprint DataArray's _FillValue, -32768, does not fit its uint8 values. Fix or remove the _FillValue attribute.
+    """
+    if "_FillValue" not in array.attrs:
+        return None
+    raw = array.attrs["_FillValue"]
+    fix = "Fix or remove the _FillValue attribute."
+    try:
+        value = float(np.asarray(raw).item())
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"The footprint DataArray's _FillValue must be one number, not {raw!r}. {fix}"
+        ) from None
+    if np.isnan(value):
+        if dtype.kind != "f":
+            raise ValueError(
+                f"The footprint DataArray's _FillValue is NaN, but its values are "
+                f"whole numbers ({dtype}). {fix}"
+            )
+        return value
+    if dtype.kind == "f":
+        fits = bool(np.isfinite(dtype.type(value))) and np.isfinite(value)
+    else:
+        limits = np.iinfo(dtype)
+        fits = value.is_integer() and limits.min <= value <= limits.max
+    if not fits:
+        raise ValueError(
+            f"The footprint DataArray's _FillValue, {raw!r}, does not fit its "
+            f"{dtype} values. {fix}"
+        )
+    return value

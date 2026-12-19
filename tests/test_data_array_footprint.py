@@ -118,6 +118,46 @@ def test_whole_numbers_match_a_geotiff(tmp_path: Path, population: Path) -> None
     xr.testing.assert_identical(from_array, from_tif)
 
 
+@pytest.mark.parametrize(
+    ("dtype", "fill"), [("int16", -32768), ("float32", -9999.0), ("uint8", 255)]
+)
+def test_a_fill_value_matches_a_geotiff_nodata(
+    tmp_path: Path, population: Path, dtype: str, fill: float
+) -> None:
+    values = np.arange(12).reshape(3, 4).astype(dtype)
+    values[0, 1] = fill
+    values[2, 3] = fill
+    tif = write_tif(tmp_path / "footprint.tif", values, nodata=fill)
+    array = footprint_array(values)
+    array.attrs["_FillValue"] = fill
+
+    from_tif = assign_population(tif, population)
+    from_array = assign_population(array, population)
+
+    xr.testing.assert_identical(from_array, from_tif)
+    assert np.isnan(from_array["footprint"].values[0, 1])
+    assert np.isnan(from_array["footprint"].values[2, 3])
+
+
+@pytest.mark.parametrize(
+    ("dtype", "fill", "message"),
+    [
+        ("int8", -32768, "does not fit its int8 values"),
+        ("int16", 1.5, "does not fit its int16 values"),
+        ("int16", np.nan, "is NaN, but its values are whole numbers"),
+        ("float32", "none", "must be one number"),
+    ],
+)
+def test_an_unusable_fill_value_is_refused(
+    population: Path, dtype: str, fill: object, message: str
+) -> None:
+    array = footprint_array(np.zeros((3, 4), dtype=dtype))
+    array.attrs["_FillValue"] = fill
+
+    with pytest.raises(ValueError, match=message):
+        assign_population(array, population)
+
+
 def test_columns_first_is_turned_around(tmp_path: Path, population: Path) -> None:
     tif = write_tif(tmp_path / "footprint.tif", FLOAT_VALUES, nodata=np.nan)
     columns_first = footprint_array(FLOAT_VALUES, dims=("lat", "lon")).transpose()
