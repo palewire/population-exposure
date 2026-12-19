@@ -78,6 +78,9 @@ notebooks = [
     "xarray",
     "zarr",
 ]
+charts = [
+    "matplotlib",
+]
 docs = [
     "sphinx",
     "sphinx-autobuild",
@@ -221,9 +224,12 @@ known_first_party = ["population_exposure"]
 # The notebooks use tools from the notebooks dependency group, not the package.
 extend_exclude = ["notebooks"]
 
+[tool.deptry.package_module_name_map]
+earthkit-meteo = ["earthkit"]
+
 [tool.deptry.per_rule_ignores]
-# The scripts/ helpers run only in development, so a dev dependency is enough.
-DEP004 = ["click"]
+# The scripts run only in development; chart dependencies are optional.
+DEP004 = ["click", "earthkit", "matplotlib", "thermofeel"]
 # Affine is only imported under TYPE_CHECKING, and Deptry does not count those imports.
 # It is declared so that installs get affine 3.0 or newer, which the corner math needs.
 DEP002 = ["affine"]
