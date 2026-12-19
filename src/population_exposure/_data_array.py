@@ -179,8 +179,12 @@ class DataArrayFootprint:
         y_axis = _axis(array, y_name)
         x_axis = _axis(array, x_name)
         transform = _transform(x_axis, y_axis, _stored_transform(array))
+        source = array.to_numpy()
         values = _numeric_values(array)
-        values = _without_fill(values, _fill_value(array, values.dtype))
+        # Look for the fill value in the values as they were stored, so a
+        # float16 fill value is rounded the same way as the cells that hold it.
+        stored = source if source.dtype.kind in "iuf" else values
+        values = _without_fill(values, _fill_value(array, stored.dtype), stored)
         return cls(values, crs, transform)
 
     @contextmanager
@@ -663,11 +667,14 @@ def _fill_value(array: xr.DataArray, dtype: np.dtype) -> int | float | None:
     )
 
 
-def _without_fill(values: np.ndarray, fill: int | float | None) -> np.ndarray:
+def _without_fill(
+    values: np.ndarray, fill: int | float | None, stored: np.ndarray | None = None
+) -> np.ndarray:
     """Put ``NaN`` in the cells that hold the fill value.
 
-    The cells are found by comparing with the exact fill value, before any
-    whole numbers are turned into decimals. Whole numbers then become float32
+    The cells are found by comparing the values as they were stored with the
+    exact fill value in the same type, before any whole numbers are turned
+    into decimals and before float16 values are widened. Whole numbers then become float32
     when they are small and float64 when they are large, the same as when a
     GeoTIFF footprint is read, so no other value changes. A 64-bit value too
     large for float64 to hold exactly is refused instead of being rounded.
@@ -675,6 +682,8 @@ def _without_fill(values: np.ndarray, fill: int | float | None) -> np.ndarray:
     Args:
         values: The footprint values.
         fill: The value that marks no data, or None.
+        stored: The values as they were stored, with the same shape, to
+            compare with ``fill``. None means ``values``.
 
     Returns:
         The values unchanged when ``fill`` is None, or else decimal values with
@@ -690,7 +699,9 @@ def _without_fill(values: np.ndarray, fill: int | float | None) -> np.ndarray:
     """
     if fill is None:
         return values
-    missing = values == np.array(fill, dtype=values.dtype)
+    if stored is None:
+        stored = values
+    missing = stored == np.array(fill, dtype=stored.dtype)
     kept = values[~missing]
     if values.dtype.kind in "iu" and values.dtype.itemsize == 8 and kept.size:
         largest = max(abs(int(kept.min())), abs(int(kept.max())))

@@ -144,8 +144,10 @@ GeoTIFF.
 import xarray as xr
 from rasterio.crs import CRS
 
-# Read one day of one layer from your file.
-heat = xr.open_dataset("heat.nc")["utci"].sel(time="2024-07-22")
+# Read one layer from your file, and keep each cell's highest value of one
+# day. Selecting a date from hourly data keeps all 24 hours, so reduce them to
+# one grid.
+heat = xr.open_dataset("heat.nc")["utci"].sel(time="2024-07-22").max("time")
 
 # Say which map system the coordinates use. The package never guesses it.
 heat = heat.assign_coords(

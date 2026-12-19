@@ -141,6 +141,21 @@ def test_a_fill_value_matches_a_geotiff_nodata(
     assert np.isnan(from_array["footprint"].values[2, 3])
 
 
+def test_a_float16_fill_value_is_rounded_like_its_cells(population: Path) -> None:
+    values = np.array(FLOAT_VALUES, dtype="float16")
+    values[0, 0] = -9999  # float16 stores this as -10000
+    array = footprint_array(values)
+    array.attrs["_FillValue"] = -9999.0
+
+    result = assign_population(array, population)
+
+    assert result["footprint"].dtype == np.float32
+    assert np.isnan(result["footprint"].values[0, 0])
+    assert np.isnan(result["footprint"].values).sum() == (
+        np.isnan(FLOAT_VALUES).sum() + 1
+    )
+
+
 @pytest.mark.parametrize("fill", [9_223_372_036_854_775_807, 9_007_199_254_740_993])
 def test_a_large_int64_fill_value_keeps_its_exact_value(
     tmp_path: Path, population: Path, fill: int
