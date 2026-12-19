@@ -421,6 +421,16 @@ def test_dataset_is_refused(population: Path) -> None:
 
 
 @pytest.mark.component
+def test_dataset_with_a_number_for_a_layer_name_shows_a_working_key(
+    population: Path,
+) -> None:
+    dataset = xr.Dataset({1: footprint_array(FLOAT_VALUES)})
+
+    with pytest.raises(TypeError, match=r"footprint\[1\]\. Its layers are: 1\."):
+        assign_population(cast("Any", dataset), population)
+
+
+@pytest.mark.component
 def test_extra_dimension_is_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES).expand_dims(time=2)
 
