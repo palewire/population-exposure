@@ -508,6 +508,28 @@ def test_repeated_coordinates_are_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize("stored", [False, True], ids=["inferred", "stored"])
+def test_a_repeated_float32_center_is_refused_despite_rounding(stored: bool) -> None:
+    """Rounding room must not let a repeated center through.
+
+    Near 6,000,000, float32 numbers are 0.5 apart, so a center one unit out
+    of place is within two rounding steps of where it belongs.
+    """
+    columns = np.array([6000000, 6000001, 6000001, 6000003], dtype="float32")
+    reference = spatial_ref()
+    if stored:
+        reference.attrs["GeoTransform"] = "5999999.5 1 0 6 0 -1"
+    array = xr.DataArray(
+        np.ones((2, 4), dtype="float32"),
+        dims=("y", "x"),
+        coords={"y": [5.5, 4.5], "x": columns, "spatial_ref": reference},
+    )
+
+    with pytest.raises(ValueError, match="not evenly spaced"):
+        DataArrayFootprint.from_data_array(array)
+
+
 @pytest.mark.component
 def test_rows_running_south_to_north_are_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES).sortby("latitude")
