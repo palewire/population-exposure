@@ -64,6 +64,42 @@ def category_shares(utci: pd.Series, population: pd.Series) -> list[float]:
     return people
 
 
+def classify(
+    utci: np.ndarray, latitude: np.ndarray, longitude: np.ndarray, cells: pd.DataFrame
+) -> np.ndarray:
+    """Find each column's heat category from one day's grid.
+
+    Args:
+        utci: Latitude by longitude peak UTCI, in degrees Celsius.
+        latitude: Latitude of each row of ``utci``.
+        longitude: Longitude of each column of ``utci``.
+        cells: The columns, with ``longitude`` and ``latitude``. They may be in
+            any order and need not touch every grid cell.
+
+    Returns:
+        One byte per column: 0 to 4 for the heat category, in the order of
+        ``CATEGORIES``, or 255 where the grid has no value.
+
+    Examples:
+        >>> grid = np.array([[20.0, 30.0], [np.nan, 46.0]])
+        >>> cells = pd.DataFrame({"longitude": [0.5, 0.0], "latitude": [0.0, 1.0]})
+        >>> classify(grid, np.array([1.0, 0.0]), np.array([0.0, 0.5]), cells).tolist()
+        [4, 0]
+    """
+    lon_index = pd.Series(np.arange(len(longitude)), index=longitude.round(2))
+    lat_index = pd.Series(np.arange(len(latitude)), index=latitude.round(2))
+    values = utci[
+        lat_index.reindex(cells["latitude"].round(2)).to_numpy(),
+        lon_index.reindex(cells["longitude"].round(2)).to_numpy(),
+    ]
+    # Cells with no heat value get the missing marker.
+    return np.where(
+        np.isnan(values),
+        MISSING,
+        np.searchsorted(LEVELS, values, side="right"),
+    ).astype(np.uint8)
+
+
 def round_people(people: np.ndarray) -> np.ndarray:
     """Round people counts to three significant digits.
 
@@ -158,18 +194,7 @@ def main() -> None:
     for path in files:
         grid = np.load(path)
         utci, latitude, longitude = grid["utci"], grid["latitude"], grid["longitude"]
-        lon_index = pd.Series(np.arange(len(longitude)), index=longitude.round(2))
-        lat_index = pd.Series(np.arange(len(latitude)), index=latitude.round(2))
-        values = utci[
-            lat_index.reindex(cells["latitude"].round(2)).to_numpy(),
-            lon_index.reindex(cells["longitude"].round(2)).to_numpy(),
-        ]
-        # Cells with no heat value get the missing marker.
-        category = np.where(
-            np.isnan(values),
-            MISSING,
-            np.searchsorted(LEVELS, values, side="right"),
-        ).astype(np.uint8)
+        category = classify(utci, latitude, longitude, cells)
         categories.append(category)
         dates.append(path.stem.removeprefix("utci-"))
         # The bars use the finer grid, with the notebook's cutoffs.

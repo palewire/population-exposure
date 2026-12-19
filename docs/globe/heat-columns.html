@@ -78,6 +78,7 @@
       const FRAME_MS = 2_400;
       const LATITUDE = 28;
       const PITCH = 32;
+      const HALF = 0.25 * 0.9; // half a cell, in degrees, with a small gap
       const HEIGHT_SCALE = 820; // meters of height for each person, to the power 0.4
       const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -183,32 +184,24 @@
         const heatByDay = columns.dates.map(
           (_, day) => new Uint8Array(buffer, count * 8 + day * count, count),
         );
-        const fills = new Uint8Array(count * 4);
-        function fillsFor(day) {
-          heatByDay[day].forEach((heat, i) => {
-            const color = colors[heat] ?? [200, 200, 200];
-            fills.set([...color, 255], i * 4);
-          });
-          return fills.slice();
-        }
         const overlay = new deck.MapLibreOverlay({ interleaved: true, layers: [] });
         map.addControl(overlay);
         function drawColumns(index) {
           overlay.setProps({
             layers: [
-              new deck.GridCellLayer({
+              new deck.SolidPolygonLayer({
                 id: "people",
-                data: {
-                  length: count,
-                  attributes: {
-                    getPosition: { value: positions, size: 2 },
-                    getElevation: { value: heights, size: 1 },
-                    getFillColor: { value: fillsFor(index), size: 4 },
-                  },
+                data: { length: count },
+                // Each column covers the half-degree square around its center,
+                // pulled in a little so neighbors do not touch.
+                getPolygon: (_, { index: i }) => {
+                  const [x, y] = [positions[2 * i], positions[2 * i + 1]];
+                  return [[x - HALF, y - HALF], [x + HALF, y - HALF], [x + HALF, y + HALF], [x - HALF, y + HALF]];
                 },
-                cellSize: window.innerWidth <= 600 ? 70000 : 50000,
+                getElevation: (_, { index: i }) => heights[i],
+                getFillColor: (_, { index: i }) => colors[heatByDay[index][i]] ?? [200, 200, 200],
+                updateTriggers: { getFillColor: index },
                 extruded: true,
-                coverage: 0.9,
                 material: { ambient: 0.6, diffuse: 0.7, shininess: 12, specularColor: [40, 40, 40] },
               }),
             ],

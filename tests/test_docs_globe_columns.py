@@ -8,6 +8,7 @@ from scripts.docs_globe_columns import (
     CATEGORIES,
     COLORS,
     category_shares,
+    classify,
     pack,
     round_people,
 )
@@ -53,3 +54,26 @@ def test_pack_lays_out_positions_people_then_each_day():
     assert positions.tolist() == [-17000, 1050, 1000, -2025]
     assert np.frombuffer(packed, "<u4", 2, 8).tolist() == [12_300, 500]
     assert list(packed[16:]) == [1, 255, 4, 0]
+
+
+@pytest.mark.unit
+def test_classify_uses_the_exact_cutoffs_in_any_cell_order():
+    latitude = np.array([10.0, 0.0])
+    longitude = np.array([0.0, 0.5, 1.0])
+    utci = np.array([[25.99, 26.0, 31.99], [32.0, 38.0, 46.0]])
+    cells = pd.DataFrame(
+        {
+            "longitude": [1.0, 0.0, 0.5, 0.0, 0.5, 1.0],
+            "latitude": [0.0, 0.0, 0.0, 10.0, 10.0, 10.0],
+        }
+    )
+    assert classify(utci, latitude, longitude, cells).tolist() == [4, 2, 3, 0, 1, 1]
+
+
+@pytest.mark.unit
+def test_classify_marks_missing_values_as_255():
+    latitude = np.array([0.0])
+    longitude = np.array([0.0, 0.5])
+    utci = np.array([[np.nan, 40.0]])
+    cells = pd.DataFrame({"longitude": [0.0, 0.5], "latitude": [0.0, 0.0]})
+    assert classify(utci, latitude, longitude, cells).tolist() == [255, 3]
