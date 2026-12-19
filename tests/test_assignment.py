@@ -13,6 +13,8 @@ import pytest
 import population_exposure
 from population_exposure import assign_population
 
+pytestmark = pytest.mark.unit
+
 
 def footprint_frame() -> gpd.GeoDataFrame:
     return gpd.GeoDataFrame({"a": []}, geometry=[], crs="EPSG:4326")

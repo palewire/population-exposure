@@ -706,8 +706,8 @@ def sum_population_to_grid(
     grid cells at a time, so a world file never has to be loaded whole.
 
     The grid always covers the whole globe, whatever part of it the raster
-    reaches, so the result can be handed straight to ``assign_population`` with
-    a table of climate cells. The cells are centered on multiples of
+    reaches, so the result can be merged straight onto a table of climate cells
+    with ``pandas.merge`` on longitude and latitude. The cells are centered on multiples of
     ``cell_size``, so 0.25 degree cells are centered on -0.25, 0.0, 0.25 and
     cover -0.125 to 0.125. Latitudes run from -90 to 90, and the cells next to
     the poles are half cells. The column on the date line covers -180.125 to
