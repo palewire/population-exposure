@@ -12,8 +12,15 @@
         font: 14px/1.35 Arial, Helvetica, sans-serif;
         overflow: hidden;
       }
-      #map { height: 100%; position: absolute; width: 100%; }
+      #map { height: 100%; opacity: 0; position: absolute; transition: opacity 0.8s ease; width: 100%; }
+      /* The map stays hidden until the globe and columns are drawn, so nobody
+         sees the flat map first. */
+      body.ready #map, body.ready .panel { opacity: 1; }
+      /* Fill the bars in without animating until the page is shown. */
+      body:not(.ready) .bar { transition: none; }
       .panel {
+        opacity: 0;
+        transition: opacity 0.8s ease;
         background: rgba(255, 255, 255, 0.94);
         border-radius: 4px;
         box-sizing: border-box;
@@ -42,7 +49,7 @@
         width: 0;
       }
       .percent { color: #222222; font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
-      @media (prefers-reduced-motion: reduce) { .bar { transition: none; } }
+      @media (prefers-reduced-motion: reduce) { .bar, #map, .panel { transition: none; } }
       /* Narrower than this, the bars sit under the globe instead of beside it. */
       @media (max-width: 900px) {
         .panel {
@@ -70,6 +77,11 @@
       <p class="date">Peak UTCI on <time id="date"></time></p>
       <div id="rows"></div>
     </section>
+    <script>
+      // Show the page after 8 seconds no matter what, in case the map libraries
+      // or the data fail to load. This runs before any of them.
+      window.setTimeout(() => document.body.classList.add("ready"), 8000);
+    </script>
     <script src="https://unpkg.com/deck.gl@9.4.2/dist.min.js"></script>
     <script type="module">
       import { MapLibreMap } from "https://unpkg.com/maplibre-gl@6.23.0/dist/maplibre-gl.mjs";
@@ -84,12 +96,18 @@
 
       const map = new MapLibreMap({
         container: "map",
-        style: "https://tiles.openfreemap.org/styles/positron",
         center: [0, LATITUDE],
         zoom: 1.5,
         pitch: PITCH,
         interactive: false,
         attributionControl: false,
+      });
+      // Fade the page in when the globe is ready.
+      const reveal = () => document.body.classList.add("ready");
+
+      // Ask for the globe in the style itself, so the first frame is already round.
+      map.setStyle("https://tiles.openfreemap.org/styles/positron", {
+        transformStyle: (_, style) => ({ ...style, projection: { type: "globe" } }),
       });
 
       // Size the globe to the space the controls leave free. MapLibre's zoom does
@@ -246,6 +264,8 @@
         fitGlobe();
         window.addEventListener("resize", fitGlobe);
         show(0);
+        // Fade the map in once the first full frame has been drawn.
+        map.once("idle", reveal);
 
         let timer = null;
         if (!reduceMotion) {
