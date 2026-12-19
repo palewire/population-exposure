@@ -856,7 +856,9 @@ class GeometryTransformer:
         """Convert one closed outline, adding points where the boundary curves.
 
         First, when ``max_segment_length`` is set, every side longer than that
-        once converted is cut into equal pieces. Then each pass converts the
+        once converted is cut into equal pieces. Equal steps in the source can
+        convert to unequal lengths, so each later pass also splits any
+        converted segment still longer than the limit. Each pass converts the
         middle point of every segment, and compares it
         with the middle of the converted segment. Where the two are farther
         apart than ``tolerance``, the converted middle point is kept and the
@@ -896,6 +898,9 @@ class GeometryTransformer:
             offsets = transformed_middles - chord_middles
             deviation = np.hypot(offsets[:, 0], offsets[:, 1])
             needed = deviation > self.tolerance
+            if self.max_segment_length is not None:
+                steps = np.diff(target_points, axis=0)
+                needed |= np.hypot(steps[:, 0], steps[:, 1]) > self.max_segment_length
             if not needed.any():
                 break
             positions = np.flatnonzero(needed) + 1

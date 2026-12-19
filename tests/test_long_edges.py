@@ -171,6 +171,32 @@ def test_long_sides_are_cut_to_the_requested_length() -> None:
     assert len(points) > 60
 
 
+def test_side_limit_holds_where_the_map_scale_changes() -> None:
+    """Keep every converted side under the limit when the map stretches unevenly.
+
+    In Web Mercator, a degree of latitude near 50 degrees north is longer than
+    one near 40 degrees north, so equal steps in degrees convert to unequal
+    lengths. Equal cuts alone left pieces of about 1,095 meters here.
+
+    Returns:
+        None.
+
+    Examples:
+        Run with ``pytest tests/test_long_edges.py -k map_scale``.
+    """
+    (converted,) = transform_geometries(
+        [shapely.box(0, 40, 1, 50)],
+        source_crs="EPSG:4326",
+        target_crs="EPSG:3857",
+        tolerance=100.0,
+        max_segment_length=CELL,
+    )
+    points = np.asarray(converted.exterior.coords)
+    steps = np.hypot(*np.diff(points, axis=0).T)
+
+    assert steps.max() <= CELL
+
+
 @pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf")])
 def test_max_segment_length_must_be_positive(bad: float) -> None:
     """Reject a side length limit that is not a real number greater than zero.
