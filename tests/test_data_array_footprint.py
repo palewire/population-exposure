@@ -141,6 +141,28 @@ def test_a_fill_value_matches_a_geotiff_nodata(
     assert np.isnan(from_array["footprint"].values[2, 3])
 
 
+def test_a_fill_value_leaves_the_callers_array_alone(population: Path) -> None:
+    values = FLOAT_VALUES.copy()
+    values[2, 2] = -9999.0
+    array = footprint_array(values)
+    array.attrs["_FillValue"] = -9999.0
+
+    result = assign_population(array, population)
+
+    assert np.isnan(result["footprint"].values[2, 2])
+    assert array.values[2, 2] == -9999.0
+
+
+def test_an_unused_fill_value_keeps_the_values_uncopied() -> None:
+    values = FLOAT_VALUES.copy()
+    array = footprint_array(values)
+    array.attrs["_FillValue"] = -9999.0
+
+    footprint = DataArrayFootprint.from_data_array(array)
+
+    assert np.shares_memory(footprint.values, values)
+
+
 def test_the_values_are_read_only_once(
     population: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

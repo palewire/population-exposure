@@ -686,8 +686,9 @@ def _without_fill(
             compare with ``fill``. None means ``values``.
 
     Returns:
-        The values unchanged when ``fill`` is None, or else decimal values with
-        ``NaN`` where the fill value was.
+        The values unchanged, without a copy, when ``fill`` is None or no cell
+        holds it. Otherwise a decimal copy with ``NaN`` where the fill value
+        was, so the caller's array is not changed.
 
     Raises:
         ValueError: If a whole number other than the fill value is too large to
@@ -702,9 +703,13 @@ def _without_fill(
     if stored is None:
         stored = values
     missing = stored == np.array(fill, dtype=stored.dtype)
-    kept = values[~missing]
-    if values.dtype.kind in "iu" and values.dtype.itemsize == 8 and kept.size:
-        largest = max(abs(int(kept.min())), abs(int(kept.max())))
+    if not missing.any():
+        # Nothing to mark, so keep the values without a copy. Whole numbers
+        # are turned into decimals, and checked, when the GeoTIFF is read.
+        return values
+    if values.dtype.kind in "iu" and values.dtype.itemsize == 8:
+        kept = np.ma.masked_array(values, mask=missing)
+        largest = max(abs(int(kept.min())), abs(int(kept.max()))) if kept.count() else 0
         if largest > _LARGEST_EXACT_FLOAT64:
             raise ValueError(
                 f"The footprint DataArray holds the whole number {largest:,}, "
@@ -713,6 +718,7 @@ def _without_fill(
                 f"numbers exactly only up to {_LARGEST_EXACT_FLOAT64:,}. Use "
                 "smaller values, for example codes that point to a lookup table."
             )
+    # A copy, so the caller's own DataArray is never changed.
     result = values.astype(np.result_type(values.dtype, np.float32))
     result[missing] = np.nan
     return result
