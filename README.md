@@ -7,10 +7,7 @@ Estimate how many people are in any given area
 [![Python](https://img.shields.io/pypi/pyversions/population-exposure.svg)](https://pypi.org/project/population-exposure/)
 [![License](https://img.shields.io/pypi/l/population-exposure.svg)](https://github.com/palewire/population-exposure/blob/main/LICENSE)
 
-`population-exposure` adds population counts to your footprint data. The
-footprint is the area you want a population count for, such as a storm's path,
-an alert zone or a county. It can be a set of map shapes (polygons) or a raster,
-which is a map made of a grid of square cells.
+This open-source Python library calculates the population of vector shapes and raster cells using established scientific techniques.
 
 ## Install
 
