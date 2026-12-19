@@ -183,7 +183,7 @@ with rasterio.open(
 print(f"{width:,} by {height:,} cells, {int(np.nansum(cells)):,} of them in Iowa")
 
 # %% [markdown]
-# ## 4. The ERA5 grid as a DataArray
+# ## 4. The ERA5 grid
 #
 # ERA5 has weather for every hour since 1940 on a grid of quarter-degree cells.
 # We read the peak air temperature two meters above the ground on Aug. 24, 2023,
@@ -192,8 +192,7 @@ print(f"{width:,} by {height:,} cells, {int(np.nansum(cells)):,} of them in Iowa
 # to show.
 #
 # ERA5 counts longitude east from 0 to 360, so we renumber it to run from -180
-# to 180 like the population maps. Then we keep the cells whose centers are in
-# Iowa and set the rest to `NaN`, which means no data.
+# to 180 like the population maps.
 
 # %%
 DAY = pd.Timestamp("2023-08-24")
@@ -211,47 +210,116 @@ temperature = temperature.assign_coords(
 ).sortby("longitude")
 temperature = temperature.sel(longitude=slice(west - 0.5, east + 0.5))
 box = (temperature.max("time") - 273.15).load()
-
-lon, lat = np.meshgrid(box.longitude.values, box.latitude.values)
-inside = shapely.contains_xy(iowa.geometry.iloc[0], lon, lat)
-peak = box.where(inside)
-peak.name = "peak_temperature_c"
-peak = peak.assign_coords(
+box.name = "peak_temperature_c"
+box = box.assign_coords(
     spatial_ref=xr.DataArray(0, attrs={"crs_wkt": CRS.from_epsg(4326).to_wkt()})
 )
-print(f"{int(inside.sum()):,} ERA5 cells have their centers in Iowa")
-print(f"Hottest of them: {float(peak.max()):.1f} C")
+print(", ".join(f"{name}: {size:,}" for name, size in box.sizes.items()))
 
 # %% [markdown]
-# ## 5. and 6. The same ERA5 cells as boxes and as a table
+# ## Two ways to pick the ERA5 squares
+#
+# Each ERA5 value stands for a square a quarter of a degree on each side,
+# centered on its longitude and latitude. Here that is about 13 miles wide and
+# 17 miles tall (21 by 28 kilometers). Iowa's border cuts through many of them,
+# so we try two rules:
+#
+# - **Centers in Iowa** keeps a square when its center is inside the border.
+#   It leaves out parts of Iowa and takes in parts of its neighbors.
+# - **Touching Iowa** keeps every square that shares any area with Iowa. It
+#   covers all of Iowa, plus parts of its neighbors.
+#
+# We also measure how much of each square's area is in Iowa, in degrees of
+# longitude and latitude.
+#
+# A square has only four corners. GHS-POP uses a different map system,
+# so the package converts the shapes into it, and it converts only their
+# corners. In GHS-POP's map system the north-south sides of a square are
+# curves, so a side drawn straight between two corners cuts slightly into one
+# neighbor. Splitting each side into short pieces first keeps the curve.
+# Without it, the square holding Council Bluffs gains about 130 people when it
+# is clipped, and the checks below fail.
 
 # %%
+iowa_shape = iowa.geometry.iloc[0]
 HALF = 0.125
-era5_cells = (
-    peak.to_dataframe()
-    .reset_index()
-    .dropna(subset=["peak_temperature_c"])[
-        ["longitude", "latitude", "peak_temperature_c"]
-    ]
-)
-era5_boxes = gpd.GeoDataFrame(
-    era5_cells,
-    geometry=shapely.box(
-        era5_cells.longitude - HALF,
-        era5_cells.latitude - HALF,
-        era5_cells.longitude + HALF,
-        era5_cells.latitude + HALF,
+EDGE_STEP = 0.001  # degrees, about 100 meters
+squares = box.drop_vars("spatial_ref").to_dataframe().reset_index()
+squares = gpd.GeoDataFrame(
+    squares,
+    geometry=shapely.segmentize(
+        shapely.box(
+            squares.longitude - HALF,
+            squares.latitude - HALF,
+            squares.longitude + HALF,
+            squares.latitude + HALF,
+        ),
+        max_segment_length=EDGE_STEP,
     ),
     crs="EPSG:4326",
 )
-print(f"{len(era5_boxes):,} boxes")
+shapes = squares.geometry.to_numpy()
+squares["area_in_iowa"] = shapely.area(
+    shapely.intersection(shapes, iowa_shape)
+) / shapely.area(shapes)
+squares["center_in_iowa"] = shapely.contains_xy(
+    iowa_shape, squares.longitude, squares.latitude
+)
+squares["touches_iowa"] = squares["area_in_iowa"] > 0
+squares["inside_iowa"] = squares.geometry.within(iowa_shape)
+print(f"{int(squares.center_in_iowa.sum()):,} squares have their centers in Iowa")
+print(f"{int(squares.touches_iowa.sum()):,} squares touch Iowa")
+print(f"{int(squares.inside_iowa.sum()):,} squares lie wholly inside Iowa")
+
+# %% [markdown]
+# Each rule becomes three footprints with the same squares:
+#
+# - a `DataArray` on the ERA5 grid, with `NaN` (no data) in the squares it
+#   leaves out,
+# - a GeoDataFrame of the squares as shapes,
+# - a table of square centers, to merge with `sum_population_to_grid()`.
+#
+# The touching squares also get a fourth footprint: each square **clipped** to
+# Iowa's border, so a square half in Iowa keeps only its Iowa half.
+
+
+# %%
+def era5_footprints(keep: pd.Series) -> tuple[xr.DataArray, gpd.GeoDataFrame]:
+    """Turn a choice of ERA5 squares into a DataArray and a GeoDataFrame.
+
+    Args:
+        keep: True for each row of ``squares`` to keep.
+
+    Returns:
+        The ERA5 grid with ``NaN`` in the squares left out, and the kept squares
+        as shapes with their centers in ``longitude`` and ``latitude``.
+
+    Examples:
+        >>> grid, shapes = era5_footprints(squares["touches_iowa"])  # doctest: +SKIP
+    """
+    mask = xr.DataArray(
+        keep.to_numpy().reshape(box.shape), dims=box.dims, coords=box.coords
+    )
+    kept = squares[keep][["longitude", "latitude", "peak_temperature_c", "geometry"]]
+    return box.where(mask), kept.reset_index(drop=True)
+
+
+centered_grid, centered_squares = era5_footprints(squares["center_in_iowa"])
+touching_grid, touching_squares = era5_footprints(squares["touches_iowa"])
+clipped_squares = touching_squares.assign(
+    geometry=touching_squares.geometry.intersection(iowa_shape)
+)
+outside_pieces = touching_squares.assign(
+    geometry=touching_squares.geometry.difference(iowa_shape)
+)
+outside_pieces = outside_pieces[~outside_pieces.geometry.is_empty]
 
 # %% [markdown]
 # ## Count the people
 #
 # For the raster and DataArray footprints, `assign_population()` gives every
-# cell of the grid its people, including the cells outside Iowa that hold no
-# data. We add up only the cells inside Iowa.
+# cell of the grid its people, including the cells that hold no data. We add up
+# only the cells with data.
 #
 # `sum_population_to_grid()` works only with population maps in longitude and
 # latitude, so the table route has no GHS-POP answer. It also adds up the whole
@@ -276,24 +344,25 @@ def inside_total(exposed: xr.Dataset) -> float:
     return float(exposed["population"].where(exposed["footprint"].notnull()).sum())
 
 
-def table_total(name: str) -> float:
-    """Merge the ERA5 cells with a whole-world grid of people and add them up.
+def table_total(grid: pd.DataFrame | None, kept: gpd.GeoDataFrame) -> float:
+    """Merge ERA5 square centers with a whole-world grid of people and add up.
 
     Args:
-        name: A key of ``POPULATIONS``.
+        grid: The output of ``pe.sum_population_to_grid``, or None for a
+            population map it cannot read.
+        kept: The ERA5 squares, with their centers in ``longitude`` and
+            ``latitude``.
 
     Returns:
-        The total population of the ERA5 cells, or ``NaN`` for a population
-        map that ``sum_population_to_grid`` cannot read.
+        The total population of the squares, or ``NaN`` when ``grid`` is None.
 
     Examples:
-        >>> table_total("GHS-POP")  # doctest: +SKIP
+        >>> table_total(None, touching_squares)
         nan
     """
-    if name == "GHS-POP":
+    if grid is None:
         return float("nan")
-    grid = pe.sum_population_to_grid(paths[name], cell_size=0.25)
-    joined = era5_cells.merge(
+    joined = kept[["longitude", "latitude"]].merge(
         grid,
         on=["longitude", "latitude"],
         how="left",
@@ -304,76 +373,178 @@ def table_total(name: str) -> float:
     return float(joined["population"].sum())
 
 
+def shapes_total(shapes: gpd.GeoDataFrame, path: Path, extra: dict) -> pd.Series:
+    """Count the people in each shape.
+
+    Args:
+        shapes: The shapes to count people in.
+        path: The population raster.
+        extra: Extra arguments for ``pe.assign_population``.
+
+    Returns:
+        The people in each shape, in the same order.
+
+    Examples:
+        >>> shapes_total(iowa, paths["WorldPop"], {}).sum()  # doctest: +SKIP
+        3201286.0
+    """
+    return pe.assign_population(shapes, path, **extra)["population"]
+
+
 rows = {}
+per_square = {}
 for name, path in paths.items():
     extra = options_for(name)
+    grid = (
+        None if name == "GHS-POP" else pe.sum_population_to_grid(path, cell_size=0.25)
+    )
     with rasterio.open(iowa_tif) as opened:
         opened_total = inside_total(pe.assign_population(opened, path, **extra))
+    whole = shapes_total(touching_squares, path, extra)
+    clipped = shapes_total(clipped_squares, path, extra)
+    per_square[name] = pd.DataFrame({"whole": whole, "clipped": clipped})
     rows[name] = {
-        "1. Outline": float(
-            pe.assign_population(iowa, path, **extra)["population"].sum()
+        ("Iowa", "1. Outline"): float(shapes_total(iowa, path, extra).sum()),
+        ("Iowa", "2. Raster file"): inside_total(
+            pe.assign_population(iowa_tif, path, **extra)
         ),
-        "2. Raster file": inside_total(pe.assign_population(iowa_tif, path, **extra)),
-        "3. Open raster": opened_total,
-        "4. ERA5 DataArray": inside_total(pe.assign_population(peak, path, **extra)),
-        "5. ERA5 boxes": float(
-            pe.assign_population(era5_boxes, path, **extra)["population"].sum()
+        ("Iowa", "3. Open raster"): opened_total,
+        ("ERA5 centers in Iowa", "4. DataArray"): inside_total(
+            pe.assign_population(centered_grid, path, **extra)
         ),
-        "6. ERA5 table": table_total(name),
+        ("ERA5 centers in Iowa", "5. Squares"): float(
+            shapes_total(centered_squares, path, extra).sum()
+        ),
+        ("ERA5 centers in Iowa", "6. Table"): table_total(grid, centered_squares),
+        ("ERA5 touching Iowa", "7. DataArray"): inside_total(
+            pe.assign_population(touching_grid, path, **extra)
+        ),
+        ("ERA5 touching Iowa", "8. Squares"): float(whole.sum()),
+        ("ERA5 touching Iowa", "9. Table"): table_total(grid, touching_squares),
+        ("ERA5 touching Iowa", "10. Squares clipped to Iowa"): float(clipped.sum()),
+        ("ERA5 touching Iowa", "11. Pieces outside Iowa"): float(
+            shapes_total(outside_pieces, path, extra).sum()
+        ),
     }
 
 crosstab = pd.DataFrame(rows)
-crosstab.index.name = "footprint"
+crosstab.index.names = ["squares", "footprint"]
 crosstab.style.format("{:,.0f}", na_rep="not available")
 
 # %% [markdown]
+# Row 11 is not a way to count Iowa. It counts the parts of the touching squares
+# that lie outside the border, for the checks below.
+#
 # ## Compare with the census
 #
-# Each answer divided by the 2020 Census count for Iowa.
+# Each answer for Iowa divided by the 2020 Census count.
 
 # %%
 CENSUS_2020 = 3_190_369
-(crosstab / CENSUS_2020).style.format("{:.3f}", na_rep="not available")
+(
+    crosstab.drop(index="11. Pieces outside Iowa", level="footprint") / CENSUS_2020
+).style.format("{:.3f}", na_rep="not available")
 
 # %% [markdown]
-# ## Why the ERA5 cells come up short
+# ## Check that clipping counts the right share
 #
-# A quarter-degree cell is about 13 miles wide and 17 miles tall (21 by 28
-# kilometers) here. Keeping the cells whose centers are in Iowa leaves out parts
-# of Iowa near the border and takes in parts of the neighboring states. We count
-# both with WorldPop, using the outline and the ERA5 boxes as shapes.
+# When a shape covers only part of a population cell, the package counts that
+# part of the cell's people, by area. If that is right, three things must hold
+# for every population map:
+#
+# 1. The clipped squares cover exactly Iowa, so they add up to the outline.
+# 2. Cutting a square in two does not lose or add anyone, so the clipped squares
+#    plus the pieces outside Iowa add up to the whole touching squares.
+# 3. No clipped square has more people than the whole square, and a square that
+#    lies wholly inside Iowa keeps all of them.
+#
+# The next cell stops with an error if any of them fails. It prints the largest
+# difference it found for each.
 
 # %%
-iowa_shape = iowa.geometry.iloc[0]
-era5_cover = shapely.union_all(era5_boxes.geometry.values)
-edges = gpd.GeoDataFrame(
-    {"piece": ["Iowa outside the ERA5 cells", "ERA5 cells outside Iowa"]},
-    geometry=[iowa_shape.difference(era5_cover), era5_cover.difference(iowa_shape)],
-    crs="EPSG:4326",
+TOLERANCE = 1e-6
+inside_whole = squares.loc[squares.touches_iowa, "inside_iowa"].to_numpy()
+checks = {}
+for name in paths:
+    totals = crosstab[name]
+    outline = totals[("Iowa", "1. Outline")]
+    clipped = totals[("ERA5 touching Iowa", "10. Squares clipped to Iowa")]
+    whole = totals[("ERA5 touching Iowa", "8. Squares")]
+    outside = totals[("ERA5 touching Iowa", "11. Pieces outside Iowa")]
+    each = per_square[name]
+    checks[name] = {
+        "clipped vs outline": abs(clipped - outline) / outline,
+        "clipped + outside vs whole": abs(clipped + outside - whole) / whole,
+        "most a clipped square gains": float((each.clipped - each.whole).max()),
+        "most a whole-inside square loses": float(
+            (each.whole - each.clipped)[inside_whole].abs().max()
+        ),
+    }
+    assert checks[name]["clipped vs outline"] < TOLERANCE, name
+    assert checks[name]["clipped + outside vs whole"] < TOLERANCE, name
+    assert checks[name]["most a clipped square gains"] < 1e-6 * whole, name
+    assert checks[name]["most a whole-inside square loses"] < 1e-6 * whole, name
+pd.DataFrame(checks).style.format("{:.2g}")
+
+# %% [markdown]
+# ## People follow where people live, not the area
+#
+# Clipping keeps each population cell's share by area, but people are not
+# spread evenly across a square. Here are the border squares with the most
+# people, using WorldPop. The share of a square's area inside Iowa can be far
+# from the share of its people inside Iowa. The busiest square, centered at
+# 96.00 W, 41.25 N, is mostly Omaha, Nebraska: 14% of its area is in Iowa,
+# but only 5% of its people. The square on the Quad Cities has less than 40% of
+# its area in Iowa but about half of its people.
+
+# %%
+border = touching_squares[["longitude", "latitude"]].assign(
+    area_in_iowa=squares.loc[squares.touches_iowa, "area_in_iowa"].to_numpy(),
+    inside_iowa=squares.loc[squares.touches_iowa, "inside_iowa"].to_numpy(),
+    people=per_square["WorldPop"]["whole"].to_numpy(),
+    people_in_iowa=per_square["WorldPop"]["clipped"].to_numpy(),
 )
-edges = pe.assign_population(edges, paths["WorldPop"])
-edges[["piece", "population"]].style.format({"population": "{:,.0f}"})
+border["share_of_people_in_iowa"] = border.people_in_iowa / border.people
+border = border[~border.inside_iowa].drop(columns="inside_iowa").nlargest(8, "people")
+border.style.format(
+    {
+        "longitude": "{:.2f}",
+        "latitude": "{:.2f}",
+        "area_in_iowa": "{:.2f}",
+        "people": "{:,.0f}",
+        "people_in_iowa": "{:,.0f}",
+        "share_of_people_in_iowa": "{:.2f}",
+    }
+).hide(axis="index")
 
 # %% [markdown]
 # ## What this shows
 #
 # - **Same cells, same answer.** The raster file and the open raster give the
-#   same count, and so do the three ERA5 footprints. They cover the same cells,
-#   so the package adds up the same people whichever way they arrive. The one
-#   exception is small: with GHS-POP, the ERA5 DataArray and the ERA5 boxes
-#   differ by about 100 people out of 3 million, because the conversion runs
-#   in opposite directions. For a grid, the package moves GHS-POP onto the
-#   footprint's longitude and latitude cells. For shapes, it moves the boxes
-#   into GHS-POP's Mollweide map system.
+#   same count. For each rule, the DataArray, the squares and the table give
+#   the same count too, to within about one person with GHS-POP. They cover the
+#   same cells, so the package adds up the same people whichever way they
+#   arrive.
+# - **Long straight edges need care when map systems differ.** The package
+#   converts only the corners of a shape into the population map's system.
+#   Split long edges into short pieces first, as we did for the squares, or
+#   the converted shape will be slightly off. Here that was worth about 100
+#   people in the busiest border square.
 # - **Outline versus raster.** The raster counts a hundredth-of-a-degree cell as
 #   Iowa when its center is inside the border, so it gains and loses slivers
 #   along the edges. The outline counts the exact share of each population cell
 #   inside the border. The two differ by less than one person in a thousand.
-# - **Outline versus ERA5.** The ERA5 cells miss far more Iowans than they take
-#   in from next door, because Iowa's larger border cities sit right on its
-#   edges: the Quad Cities and Burlington on the Mississippi, and Sioux City and
-#   Council Bluffs on the Missouri. A coarse grid is fine for weather, but its
-#   cells will not add up to a state.
+# - **Squares with centers in Iowa come up short.** They miss more Iowans than
+#   they take in from next door, because Iowa's larger border cities sit right
+#   on its edges: the Quad Cities and Burlington on the Mississippi, and Sioux
+#   City and Council Bluffs on the Missouri.
+# - **Squares touching Iowa come up long.** They take in all of Iowa plus
+#   nearly a million people next door, most of them in Omaha.
+# - **Clipped squares add up to the outline.** Cutting the touching squares to
+#   the border gives back the outline's total, and the pieces inside and outside
+#   add up to the whole squares. A coarse grid is fine for weather, but to add
+#   its squares up to a state, clip them to the state as shapes. A DataArray or a
+#   table can only keep or drop whole squares.
 # - **Population maps differ.** WorldPop and GHS-POP estimate where people
 #   live. LandScan estimates where people are over a whole day and night, so it
 #   is not expected to match the census.
