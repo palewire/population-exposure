@@ -49,7 +49,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `spatial_ref` coordinate with its map system and evenly spaced, north-up cell
   centers. A raster result's `footprint` layer can be passed back in. A
   `Dataset`, extra dimensions such as time, and `footprint_band` raise clear
-  errors. See #159.
+  errors. See #159. A new notebook, `notebooks/europe-heat-wave-xarray.ipynb`,
+  counts people under a day of ERA5 heat this way.
 - Table `assign_population()` accepts `NaN` in the population as "no data". A
   footprint row that lands on one raises `MissingPopulationDataError` with the
   count and a few example keys, unless `allow_missing_population_data=True`,
