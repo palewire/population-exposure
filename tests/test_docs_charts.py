@@ -28,6 +28,21 @@ def test_globe_cells_keeps_heat_threshold_zero_and_missing_distinct():
 
 
 @pytest.mark.unit
+def test_globe_cells_keeps_missing_population_missing_at_any_heat():
+    data = pd.DataFrame(
+        {
+            "longitude": [0.0, 0.25],
+            "latitude": [0.0] * 2,
+            "population": [np.nan, np.nan],
+            "utci_max_c": [45.0, 50.0],
+        }
+    )
+    cells = globe_cells(data, heat=True)
+    assert np.isnan(cells[360, 720])
+    assert np.isnan(cells[360, 721])
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("longitude", [0.1, 180.0, np.nan])
 def test_globe_cells_rejects_bad_coordinates(longitude):
     data = pd.DataFrame(

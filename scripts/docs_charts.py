@@ -170,15 +170,20 @@ def states_charts(states_path: Path, worldpop: Path, output: Path) -> None:
     exposed = pe.assign_population(states, worldpop)
     exposed = exposed.assign(millions=exposed.population / 1_000_000)
     fig, ax, cax = new_map(4.0, legend=True)
+    norm = mpl.colors.Normalize(0, exposed.millions.max())
     exposed.to_crs("EPSG:5070").plot(
-        ax=ax, column="millions", cmap=POPULATION_CMAP, edgecolor=OUTLINE, linewidth=0.5
+        ax=ax,
+        column="millions",
+        cmap=POPULATION_CMAP,
+        vmin=norm.vmin,
+        vmax=norm.vmax,
+        edgecolor=OUTLINE,
+        linewidth=0.5,
     )
     small_colorbar(
         fig,
         cax,
-        mpl.cm.ScalarMappable(
-            norm=mpl.colors.Normalize(0, exposed.millions.max()), cmap=POPULATION_CMAP
-        ),
+        mpl.cm.ScalarMappable(norm=norm, cmap=POPULATION_CMAP),
         "Population (millions)",
     )
     save(fig, output / "us-states-population.png")
