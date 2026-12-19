@@ -101,7 +101,8 @@ def _run_heat_chart(
     tmp_path: Path,
     utci: pd.DataFrame,
     grid: pd.DataFrame,
-) -> list[pd.DataFrame]:
+    drawn: list[pd.DataFrame],
+) -> None:
     """Run the heat chart command with the drawing step replaced by a recorder.
 
     Args:
@@ -109,11 +110,13 @@ def _run_heat_chart(
         tmp_path: Temporary folder for the CSV files.
         utci: Peak UTCI table with longitude and latitude columns.
         grid: Population grid table.
+        drawn: List that receives each table the command hands to the drawing
+            step. The caller owns it, so it can be read even if the command
+            exits early.
 
     Returns:
-        The tables the command handed to the drawing step.
+        None.
     """
-    drawn: list[pd.DataFrame] = []
     utci.to_csv(tmp_path / "utci.csv", index=False)
     grid.to_csv(tmp_path / "grid.csv", index=False)
     monkeypatch.setattr(
@@ -136,7 +139,6 @@ def _run_heat_chart(
         ],
     )
     docs_charts.main()
-    return drawn
 
 
 @pytest.mark.unit
@@ -150,7 +152,7 @@ def test_heat_chart_stops_before_drawing_when_a_utci_cell_has_no_population_row(
     drawn: list[pd.DataFrame] = []
 
     with pytest.raises(SystemExit):
-        drawn = _run_heat_chart(monkeypatch, tmp_path, utci, grid)
+        _run_heat_chart(monkeypatch, tmp_path, utci, grid, drawn)
 
     assert drawn == []
     assert "1 cells in --utci have no match" in capsys.readouterr().err
@@ -167,7 +169,9 @@ def test_heat_chart_accepts_a_matched_cell_with_a_missing_count(
         {"longitude": [0.0, 0.25], "latitude": [0.0, 0.0], "population": [5.0, None]}
     )
 
-    drawn = _run_heat_chart(monkeypatch, tmp_path, utci, grid)
+    drawn: list[pd.DataFrame] = []
+
+    _run_heat_chart(monkeypatch, tmp_path, utci, grid, drawn)
 
     assert len(drawn) == 1
     assert drawn[0]["population"].isna().tolist() == [False, True]
