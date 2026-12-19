@@ -95,6 +95,11 @@
         interactive: false,
         attributionControl: false,
       });
+      // Fade the page in when the globe is ready. The timer starts now, so the page
+      // still appears if the map style or the data never load.
+      const reveal = () => document.body.classList.add("ready");
+      window.setTimeout(reveal, 8000);
+
       // Ask for the globe in the style itself, so the first frame is already round.
       map.setStyle("https://tiles.openfreemap.org/styles/positron", {
         transformStyle: (_, style) => ({ ...style, projection: { type: "globe" } }),
@@ -255,9 +260,7 @@
         window.addEventListener("resize", fitGlobe);
         show(0);
         // Fade the map in once the first full frame has been drawn.
-        const reveal = () => document.body.classList.add("ready");
         map.once("idle", reveal);
-        window.setTimeout(reveal, 8000);
 
         let timer = null;
         if (!reduceMotion) {
