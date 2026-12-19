@@ -184,17 +184,14 @@ human approval.
 
 The example notebooks live in `notebooks/`. Each one is paired with a `.py` twin
 by Jupytext (`notebooks/jupytext.toml`), so reviewers read the twin. They show
-the package on a real event and end in a chart that can go in the docs or on
-social media.
+the package on a real event.
 
 - **Run locally, not in CI.** The notebooks read footprint files and population
   rasters from the local cache, which are too big to commit. CI never runs
   them. Run one top to bottom (restart the kernel first) before you commit.
-- **Do not commit footprint data or population rasters.** Commit the notebook,
-  its `.py` twin and the finished charts in `notebooks/charts/`.
-- **One shared chart style.** Call `style.apply()` first and save charts with
-  `style.save(chart, name)`, which writes an interactive `.html` page and a
-  `.png`. Keep it plain: grey text, light grid lines, one orange accent.
+- **Do not commit footprint data or population rasters.** Commit the notebook
+  and its `.py` twin. The one exception is a small computed result that saves
+  a long download, such as `notebooks/data/utci-2024-07-22.csv.gz` (about 9 MB).
 - **Install through the lock file.** Packages come from the `notebooks`
   dependency group and `uv.lock`. Never `%pip install` in a cell.
 - **Never print credentials.** Read paths and keys from the environment.
