@@ -95,6 +95,7 @@ FLOAT_VALUES = np.array(
 )
 
 
+@pytest.mark.component
 def test_matches_the_same_grid_written_to_a_geotiff(
     tmp_path: Path, population: Path
 ) -> None:
@@ -110,6 +111,7 @@ def test_matches_the_same_grid_written_to_a_geotiff(
     )
 
 
+@pytest.mark.component
 def test_whole_numbers_match_a_geotiff(tmp_path: Path, population: Path) -> None:
     values = np.arange(12, dtype="int16").reshape(3, 4)
     tif = write_tif(tmp_path / "footprint.tif", values)
@@ -120,6 +122,7 @@ def test_whole_numbers_match_a_geotiff(tmp_path: Path, population: Path) -> None
     xr.testing.assert_identical(from_array, from_tif)
 
 
+@pytest.mark.component
 @pytest.mark.parametrize(
     ("dtype", "fill"), [("int16", -32768), ("float32", -9999.0), ("uint8", 255)]
 )
@@ -141,6 +144,31 @@ def test_a_fill_value_matches_a_geotiff_nodata(
     assert np.isnan(from_array["footprint"].values[2, 3])
 
 
+@pytest.mark.component
+def test_a_fill_value_leaves_the_callers_array_alone(population: Path) -> None:
+    values = FLOAT_VALUES.copy()
+    values[2, 2] = -9999.0
+    array = footprint_array(values)
+    array.attrs["_FillValue"] = -9999.0
+
+    result = assign_population(array, population)
+
+    assert np.isnan(result["footprint"].values[2, 2])
+    assert array.values[2, 2] == -9999.0
+
+
+@pytest.mark.unit
+def test_an_unused_fill_value_keeps_the_values_uncopied() -> None:
+    values = FLOAT_VALUES.copy()
+    array = footprint_array(values)
+    array.attrs["_FillValue"] = -9999.0
+
+    footprint = DataArrayFootprint.from_data_array(array)
+
+    assert np.shares_memory(footprint.values, values)
+
+
+@pytest.mark.component
 def test_the_values_are_read_only_once(
     population: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -162,6 +190,7 @@ def test_the_values_are_read_only_once(
     assert len(reads) == 1
 
 
+@pytest.mark.component
 def test_a_float16_fill_value_is_rounded_like_its_cells(population: Path) -> None:
     values = np.array(FLOAT_VALUES, dtype="float16")
     values[0, 0] = -9999  # float16 stores this as -10000
@@ -177,6 +206,7 @@ def test_a_float16_fill_value_is_rounded_like_its_cells(population: Path) -> Non
     )
 
 
+@pytest.mark.component
 @pytest.mark.parametrize("fill", [9_223_372_036_854_775_807, 9_007_199_254_740_993])
 def test_a_large_int64_fill_value_keeps_its_exact_value(
     tmp_path: Path, population: Path, fill: int
@@ -194,6 +224,7 @@ def test_a_large_int64_fill_value_keeps_its_exact_value(
     xr.testing.assert_identical(result, assign_population(tif, population))
 
 
+@pytest.mark.component
 def test_a_fill_value_next_to_it_is_not_missing(population: Path) -> None:
     values = np.full((3, 4), 7, dtype="int64")
     values[0, 1] = 9_007_199_254_740_993
@@ -204,6 +235,7 @@ def test_a_fill_value_next_to_it_is_not_missing(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 @pytest.mark.parametrize(
     ("dtype", "fill", "message"),
     [
@@ -223,6 +255,7 @@ def test_an_unusable_fill_value_is_refused(
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_columns_first_is_turned_around(tmp_path: Path, population: Path) -> None:
     tif = write_tif(tmp_path / "footprint.tif", FLOAT_VALUES, nodata=np.nan)
     columns_first = footprint_array(FLOAT_VALUES, dims=("lat", "lon")).transpose()
@@ -232,6 +265,7 @@ def test_columns_first_is_turned_around(tmp_path: Path, population: Path) -> Non
     xr.testing.assert_identical(result, assign_population(tif, population))
 
 
+@pytest.mark.component
 def test_a_result_goes_straight_back_in(population: Path) -> None:
     first = assign_population(footprint_array(FLOAT_VALUES), population)
 
@@ -240,6 +274,7 @@ def test_a_result_goes_straight_back_in(population: Path) -> None:
     xr.testing.assert_identical(again, first)
 
 
+@pytest.mark.component
 def test_a_sliced_result_ignores_the_old_grid(tmp_path: Path, population: Path) -> None:
     first = assign_population(footprint_array(FLOAT_VALUES), population)
     part = first["footprint"].isel(y=slice(1, 3), x=slice(1, 4))
@@ -256,6 +291,7 @@ def test_a_sliced_result_ignores_the_old_grid(tmp_path: Path, population: Path) 
     xr.testing.assert_identical(result, assign_population(tif, population))
 
 
+@pytest.mark.component
 def test_one_row_uses_the_stored_grid(tmp_path: Path, population: Path) -> None:
     tif = write_tif(tmp_path / "row.tif", FLOAT_VALUES[:1], nodata=np.nan)
     first = assign_population(tif, population)
@@ -265,6 +301,7 @@ def test_one_row_uses_the_stored_grid(tmp_path: Path, population: Path) -> None:
     xr.testing.assert_identical(again, first)
 
 
+@pytest.mark.component
 @pytest.mark.parametrize(
     ("rows", "columns", "west", "north"),
     [
@@ -297,6 +334,7 @@ def test_a_sliced_single_row_or_column_keeps_the_stored_cell_size(
     xr.testing.assert_identical(result, assign_population(tif, population))
 
 
+@pytest.mark.component
 def test_a_one_row_result_sliced_across_keeps_both_cell_sizes(
     tmp_path: Path, population: Path
 ) -> None:
@@ -312,6 +350,7 @@ def test_a_one_row_result_sliced_across_keeps_both_cell_sizes(
     xr.testing.assert_identical(result, assign_population(tif, population))
 
 
+@pytest.mark.component
 def test_float32_coordinates_with_rounding_are_accepted(population: Path) -> None:
     values = np.ones((30, 30), dtype="float32")
     array = footprint_array(values, west=9.0, north=6.0, size=0.1)
@@ -326,6 +365,7 @@ def test_float32_coordinates_with_rounding_are_accepted(population: Path) -> Non
     np.testing.assert_allclose(result["x"].to_numpy()[[0, -1]], [9.05, 11.95])
 
 
+@pytest.mark.component
 def test_true_and_false_become_one_and_zero(population: Path) -> None:
     values = np.array([[True, False], [False, True]])
 
@@ -334,6 +374,7 @@ def test_true_and_false_become_one_and_zero(population: Path) -> None:
     np.testing.assert_array_equal(result["footprint"], [[1, 0], [0, 1]])
 
 
+@pytest.mark.component
 def test_dataset_is_refused(population: Path) -> None:
     dataset = footprint_array(FLOAT_VALUES).to_dataset(name="heat")
 
@@ -341,6 +382,7 @@ def test_dataset_is_refused(population: Path) -> None:
         assign_population(cast("Any", dataset), population)
 
 
+@pytest.mark.component
 def test_extra_dimension_is_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES).expand_dims(time=2)
 
@@ -348,6 +390,7 @@ def test_extra_dimension_is_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_single_band_dimension_is_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES).expand_dims(band=1)
 
@@ -355,6 +398,7 @@ def test_single_band_dimension_is_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_unknown_dimension_names_are_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES, dims=("row", "column"))
 
@@ -362,6 +406,7 @@ def test_unknown_dimension_names_are_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_missing_spatial_ref_is_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES, crs=None)
 
@@ -369,6 +414,7 @@ def test_missing_spatial_ref_is_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_spatial_ref_without_wkt_is_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES).assign_coords(spatial_ref=0)
 
@@ -376,6 +422,7 @@ def test_spatial_ref_without_wkt_is_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_spatial_ref_with_bad_wkt_is_refused(population: Path) -> None:
     bad = xr.DataArray(0, attrs={"crs_wkt": "not a map system"})
     array = footprint_array(FLOAT_VALUES).assign_coords(spatial_ref=bad)
@@ -384,6 +431,7 @@ def test_spatial_ref_with_bad_wkt_is_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_gdal_spatial_ref_attribute_is_read(tmp_path: Path, population: Path) -> None:
     gdal_style = xr.DataArray(0, attrs={"spatial_ref": WGS84.to_wkt()})
     array = footprint_array(FLOAT_VALUES).assign_coords(spatial_ref=gdal_style)
@@ -394,6 +442,7 @@ def test_gdal_spatial_ref_attribute_is_read(tmp_path: Path, population: Path) ->
     xr.testing.assert_identical(result, assign_population(tif, population))
 
 
+@pytest.mark.component
 def test_uneven_spacing_is_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES)
     array = array.assign_coords(longitude=[10.5, 11.5, 12.5, 14.5])
@@ -402,6 +451,7 @@ def test_uneven_spacing_is_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_repeated_coordinates_are_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES[:, :2])
     array = array.assign_coords(longitude=[10.5, 10.5])
@@ -410,6 +460,7 @@ def test_repeated_coordinates_are_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_rows_running_south_to_north_are_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES).sortby("latitude")
 
@@ -417,6 +468,7 @@ def test_rows_running_south_to_north_are_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_columns_running_east_to_west_are_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES).sortby("longitude", ascending=False)
 
@@ -424,6 +476,7 @@ def test_columns_running_east_to_west_are_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_one_cell_without_a_stored_grid_is_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES[:1])
 
@@ -431,6 +484,7 @@ def test_one_cell_without_a_stored_grid_is_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_missing_coordinate_values_are_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES).drop_vars("longitude")
 
@@ -438,6 +492,7 @@ def test_missing_coordinate_values_are_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_coordinates_on_the_wrong_dimension_are_refused(population: Path) -> None:
     array = xr.DataArray(
         np.zeros((2, 3)),
@@ -453,6 +508,7 @@ def test_coordinates_on_the_wrong_dimension_are_refused(population: Path) -> Non
         assign_population(array, population)
 
 
+@pytest.mark.component
 @pytest.mark.parametrize("dim", ["latitude", "longitude"])
 def test_an_empty_selection_is_refused(population: Path, dim: str) -> None:
     array = footprint_array(FLOAT_VALUES).isel({dim: slice(0, 0)})
@@ -461,6 +517,7 @@ def test_an_empty_selection_is_refused(population: Path, dim: str) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_text_values_are_refused(population: Path) -> None:
     array = footprint_array(np.array([["a", "b"], ["c", "d"]]))
 
@@ -468,11 +525,13 @@ def test_text_values_are_refused(population: Path) -> None:
         assign_population(array, population)
 
 
+@pytest.mark.component
 def test_footprint_band_is_refused(population: Path) -> None:
     with pytest.raises(ValueError, match="footprint_band does not apply"):
         assign_population(footprint_array(FLOAT_VALUES), population, footprint_band=1)
 
 
+@pytest.mark.unit
 @given(
     rows=st.integers(min_value=2, max_value=40),
     columns=st.integers(min_value=2, max_value=40),
@@ -505,6 +564,7 @@ GRID_LAYOUTS = {
 }
 
 
+@pytest.mark.component
 @pytest.mark.parametrize("layout", sorted(GRID_LAYOUTS))
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_matches_the_gridded_table_route(
