@@ -4,8 +4,7 @@ Estimate how many people are in any given area
 
 ## What it does
 
-This open-source Python library calculates the population of vector shapes and
-raster cells using established scientific techniques.
+This open-source Python library calculates the population of vector shapes, raster bands and gridded cells using established scientific techniques.
 
 ```{raw} html
 <div style="width: 100%; height: 780px;">
