@@ -538,6 +538,31 @@ def test_misplaced_float32_centers_are_refused_despite_rounding(
         DataArrayFootprint.from_data_array(array)
 
 
+@pytest.mark.unit
+def test_a_stored_grid_off_by_float32_rounding_is_not_reused() -> None:
+    """A stored grid that misses the centers by more than rounding is replaced.
+
+    Near 6,000,000, float32 numbers are 0.5 apart and these centers are held
+    exactly. The stored GeoTransform's 0.75 rows put the last center a whole
+    0.5 away, so the grid must come from the centers instead.
+    """
+    reference = spatial_ref()
+    reference.attrs["GeoTransform"] = "10 1 0 6000001.375 0 -0.75"
+    array = xr.DataArray(
+        np.ones((3, 2), dtype="float32"),
+        dims=("y", "x"),
+        coords={
+            "y": np.array([6000001, 6000000.5, 6000000], dtype="float32"),
+            "x": [10.5, 11.5],
+            "spatial_ref": reference,
+        },
+    )
+
+    transform = DataArrayFootprint.from_data_array(array).transform
+
+    assert (transform.f, transform.e) == (6000001.25, -0.5)
+
+
 @pytest.mark.component
 def test_rows_running_south_to_north_are_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES).sortby("latitude")
