@@ -16,6 +16,8 @@
       /* The map stays hidden until the globe and columns are drawn, so nobody
          sees the flat map first. */
       body.ready #map, body.ready .panel { opacity: 1; }
+      /* Fill the bars in without animating until the page is shown. */
+      body:not(.ready) .bar { transition: none; }
       .panel {
         opacity: 0;
         transition: opacity 0.8s ease;
@@ -75,6 +77,11 @@
       <p class="date">Peak UTCI on <time id="date"></time></p>
       <div id="rows"></div>
     </section>
+    <script>
+      // Show the page after 8 seconds no matter what, in case the map libraries
+      // or the data fail to load. This runs before any of them.
+      window.setTimeout(() => document.body.classList.add("ready"), 8000);
+    </script>
     <script src="https://unpkg.com/deck.gl@9.4.2/dist.min.js"></script>
     <script type="module">
       import { MapLibreMap } from "https://unpkg.com/maplibre-gl@6.23.0/dist/maplibre-gl.mjs";
@@ -95,10 +102,8 @@
         interactive: false,
         attributionControl: false,
       });
-      // Fade the page in when the globe is ready. The timer starts now, so the page
-      // still appears if the map style or the data never load.
+      // Fade the page in when the globe is ready.
       const reveal = () => document.body.classList.add("ready");
-      window.setTimeout(reveal, 8000);
 
       // Ask for the globe in the style itself, so the first frame is already round.
       map.setStyle("https://tiles.openfreemap.org/styles/positron", {
