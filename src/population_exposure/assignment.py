@@ -92,8 +92,31 @@ def assign_population(
     ...
 
 
+@overload
 def assign_population(
-    footprint: gpd.GeoDataFrame | str | PathLike[str] | DatasetReader,
+    footprint: xr.DataArray,
+    population: PopulationSource,
+    *,
+    population_column: str = "population",
+    antimeridian: Literal["error", "split"] = "error",
+    allow_overlaps: bool = False,
+    allow_reprojection: bool = False,
+    allow_partial_coverage: bool = False,
+    allow_missing_population_data: bool = False,
+    footprint_band: int | None = None,
+    conservation_tolerance: float | None = None,
+) -> xr.Dataset:
+    # Add population to a two-dimensional xarray DataArray.
+    #
+    # This signature covers a DataArray footprint with a population raster. It
+    # returns an xarray ``Dataset``, the same one a GeoTIFF of the same grid
+    # gives. It is listed on its own so that editors and type checkers know
+    # what this kind of input gives.
+    ...
+
+
+def assign_population(
+    footprint: gpd.GeoDataFrame | str | PathLike[str] | DatasetReader | xr.DataArray,
     population: PopulationSource,
     *,
     population_column: str = "population",
@@ -161,15 +184,34 @@ def assign_population(
          - An xarray ``Dataset``
        * - A file path
          - An xarray ``Dataset``
+       * - An xarray ``DataArray``
+         - An xarray ``Dataset``
 
     A file path must be a GeoTIFF ending in ``.tif`` or ``.tiff``. The package
     does not open map-shape files or guess file types. To use map shapes, load
     the file yourself, for example with ``geopandas.read_file``, and pass the
     GeoDataFrame.
 
+    An xarray ``DataArray`` is treated as a raster with one band, and gives the
+    same result as the same grid saved as a GeoTIFF. The rules are strict:
+
+    * It must have exactly two dimensions, named ``y`` and ``x``,
+      ``latitude`` and ``longitude``, or ``lat`` and ``lon``. Choose one step
+      of any others first, for example with ``.sel(time=...)``.
+    * Its coordinate system must be given in a ``spatial_ref`` coordinate, as
+      raster results and rioxarray's ``write_crs()`` write it. It is never
+      guessed from the coordinate names.
+    * Its cell centers must be evenly spaced, with ``x`` values growing from
+      left to right and ``y`` values shrinking from top to bottom.
+    * ``NaN`` means no data, and so does the value in a ``_FillValue``
+      attribute, as in a GeoTIFF.
+
+    An xarray ``Dataset`` is refused, because it is unclear which layer is the
+    footprint. Pass one layer, such as ``result["footprint"]``.
+
     Args:
-        footprint: A GeoDataFrame, a path to a GeoTIFF, or an open Rasterio
-            reader.
+        footprint: A GeoDataFrame, a path to a GeoTIFF, an open Rasterio
+            reader, or a two-dimensional xarray ``DataArray``.
         population: A path to a population-count GeoTIFF, a ``PopulationGrid``
             (opened and checked once, for many calls), or a catalog choice
             such as ``"worldpop-global-1km:2020"``. An open Rasterio reader is
@@ -203,7 +245,8 @@ def assign_population(
             people. Partly missing data needs no option. It is always allowed
             and always reported.
         footprint_band: The band number to use, starting at 1, for a footprint
-            raster with more than one band.
+            raster with more than one band. It does not apply to a
+            ``DataArray``, which has one layer.
         conservation_tolerance: How far apart two totals may be, as a share
             of the total. The two totals are the population under the footprint,
             and the population after it is lined up with the

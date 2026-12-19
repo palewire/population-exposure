@@ -7,7 +7,8 @@ instructions, see `AGENTS.md`. For examples and details, see the
 ## Choose inputs
 
 - Use `population_exposure.assign_population(footprint, population)`.
-  Footprints can be GeoPandas shapes or raster paths, with population counts
+  Footprints can be GeoPandas shapes, raster paths, or two-dimensional xarray
+  `DataArray` grids with a `spatial_ref` coordinate, with population counts
   from a raster path, `PopulationGrid`, or a `source-id:YYYY` choice. Plain
   tables are not footprints. To add population to a table of grid cells, merge
   it with `sum_population_to_grid()` output using `pandas.merge`.
