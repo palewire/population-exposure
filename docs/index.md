@@ -2,6 +2,17 @@
 
 Estimate how many people are in any given area
 
+```{raw} html
+<div style="width: 100%; height: 780px;">
+  <iframe
+    src="heat-globe.html"
+    title="Peak heat stress around the world each day from July 19 to 25, 2024, and the share of people at each level"
+    loading="lazy"
+    style="width: 100%; height: 100%; border: 0; display: block;"
+  ></iframe>
+</div>
+```
+
 ## What it does
 
 This open-source Python library calculates the population of vector shapes and
