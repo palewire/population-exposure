@@ -139,6 +139,33 @@ def test_a_fill_value_matches_a_geotiff_nodata(
     assert np.isnan(from_array["footprint"].values[2, 3])
 
 
+@pytest.mark.parametrize("fill", [9_223_372_036_854_775_807, 9_007_199_254_740_993])
+def test_a_large_int64_fill_value_keeps_its_exact_value(
+    tmp_path: Path, population: Path, fill: int
+) -> None:
+    values = np.arange(12, dtype="int64").reshape(3, 4)
+    values[0, 1] = fill
+    array = footprint_array(values)
+    array.attrs["_FillValue"] = fill
+    expected = values.astype("float64")
+    expected[0, 1] = np.nan
+    tif = write_tif(tmp_path / "footprint.tif", expected, nodata=np.nan)
+
+    result = assign_population(array, population)
+
+    xr.testing.assert_identical(result, assign_population(tif, population))
+
+
+def test_a_fill_value_next_to_it_is_not_missing(population: Path) -> None:
+    values = np.full((3, 4), 7, dtype="int64")
+    values[0, 1] = 9_007_199_254_740_993
+    array = footprint_array(values)
+    array.attrs["_FillValue"] = 9_007_199_254_740_992
+
+    with pytest.raises(ValueError, match="too large to keep exactly"):
+        assign_population(array, population)
+
+
 @pytest.mark.parametrize(
     ("dtype", "fill", "message"),
     [
