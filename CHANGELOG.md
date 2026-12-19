@@ -8,6 +8,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- With `allow_reprojection=True`, cut every converted side of a footprint into
+  pieces no longer than one population cell, on top of the existing
+  one-tenth-of-a-cell allowance. Long, gently curved sides, such as the
+  north-south sides of a quarter-degree weather square in World Mollweide,
+  used to be drawn as one straight line, which could add or drop hundreds of
+  people in a dense place and made a shape and the pieces cut from it disagree.
+  Sides are read as straight lines on a flat map of the source coordinates, so
+  a side along a line of latitude stays on that line. Totals for shapes with
+  long sides change slightly.
 - `sum_population_to_grid()` now always returns the whole globe for its
   `cell_size` and `longitude_range`, so its result merges straight into a table
   of climate cells with `pandas.merge`. Places the source does
