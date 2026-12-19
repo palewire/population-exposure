@@ -101,30 +101,47 @@ def daily_peak(era5: xr.Dataset, day: pd.Timestamp) -> np.ndarray:
     return peak
 
 
-def check_against_notebook(peak: np.ndarray, hours: xr.Dataset) -> float:
+def check_against_notebook(
+    peak: np.ndarray, latitude: np.ndarray, longitude: np.ndarray
+) -> float:
     """Compare a July 22, 2024 grid with the one saved by the notebook.
 
     Args:
         peak: Latitude by longitude peak UTCI for July 22, 2024.
-        hours: A dataset whose coordinates give the grid's latitude and
-            longitude.
+        latitude: Latitude of each row.
+        longitude: Longitude of each column.
 
     Returns:
-        The largest absolute difference in degrees Celsius.
+        The largest absolute difference in degrees Celsius, over the cells that
+        have a value in both grids.
+
+    Raises:
+        ValueError: If the two grids cover different cells, or if one has a
+            missing value where the other does not.
 
     Examples:
-        >>> check_against_notebook(peak, hours)  # doctest: +SKIP
+        >>> check_against_notebook(peak, latitude, longitude)  # doctest: +SKIP
     """
     saved = pd.read_csv(NOTEBOOK_GRID)
-    longitude, latitude = np.meshgrid(hours.longitude.values, hours.latitude.values)
+    lon, lat = np.meshgrid(longitude, latitude)
     mine = pd.DataFrame(
         {
-            "longitude": longitude.ravel().round(2),
-            "latitude": latitude.ravel().round(2),
+            "longitude": lon.ravel().round(2),
+            "latitude": lat.ravel().round(2),
             "mine": peak.ravel(),
         }
     )
-    both = saved.merge(mine, on=["longitude", "latitude"], validate="one_to_one")
+    both = saved.merge(
+        mine,
+        on=["longitude", "latitude"],
+        how="outer",
+        indicator=True,
+        validate="one_to_one",
+    )
+    if (both["_merge"] != "both").any():
+        raise ValueError("The grids do not cover the same cells as the notebook's.")
+    if (both["utci_max_c"].isna() != both["mine"].isna()).any():
+        raise ValueError("The grids have missing values in different cells.")
     return float((both["utci_max_c"] - both["mine"]).abs().max())
 
 
@@ -156,7 +173,9 @@ def main() -> None:
             continue
         peak = daily_peak(era5, day)
         if day == pd.Timestamp("2024-07-22"):
-            worst = check_against_notebook(peak, era5)
+            worst = check_against_notebook(
+                peak, era5.latitude.values, era5.longitude.values
+            )
             print(f"{day:%Y-%m-%d}: largest difference from notebook {worst:.5f} C")
             if worst > 1e-3:
                 raise ValueError("July 22 does not match the notebook's saved grid.")

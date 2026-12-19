@@ -244,13 +244,19 @@
           pause();
         } else {
           play();
-          const start = performance.now();
-          const spin = (now) => {
-            map.jumpTo({ center: [-360 * ((now - start) / ROTATION_MS), LATITUDE] });
-            requestAnimationFrame(spin);
-          };
-          requestAnimationFrame(spin);
         }
+
+        // The globe turns only while playing. Adding up the playing time keeps it
+        // from jumping ahead when play resumes.
+        let turned = 0;
+        let last = performance.now();
+        const spin = (now) => {
+          if (timer) turned += now - last;
+          last = now;
+          map.jumpTo({ center: [-360 * (turned / ROTATION_MS), LATITUDE] });
+          requestAnimationFrame(spin);
+        };
+        requestAnimationFrame(spin);
       });
     </script>
   </body>
