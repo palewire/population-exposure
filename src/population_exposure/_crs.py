@@ -136,6 +136,38 @@ def require_matching_crs(
     )
 
 
+def cell_size(population: DatasetReader) -> float:
+    """Return the shorter side of one population cell.
+
+    Converted boundaries are cut into pieces no longer than this, so that a
+    long, gently curved side cannot drift across a whole row of cells.
+
+    Args:
+        population: An open population raster.
+
+    Returns:
+        float: The cell size, in the units the population raster uses.
+
+    Raises:
+        ValueError: If the population raster cell size cannot be used.
+
+    Examples:
+        >>> import rasterio
+        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+        ...     cell_size(raster)
+        1.0
+    """
+    transform = population.transform
+    column = math.hypot(transform.a, transform.d)
+    row = math.hypot(transform.b, transform.e)
+    smaller = min(column, row)
+    if not math.isfinite(smaller) or smaller <= 0:  # pragma: no cover
+        raise ValueError(
+            "The population raster must have a cell size greater than zero."
+        )
+    return smaller
+
+
 def boundary_tolerance(population: DatasetReader) -> float:
     """Return how far a converted boundary may stray from the true curve.
 
@@ -149,8 +181,9 @@ def boundary_tolerance(population: DatasetReader) -> float:
     Returns:
         float: The allowed distance, in the units the population raster uses.
 
-    Raises:
-        ValueError: If the population raster cell size cannot be used.
+    Note:
+        ``cell_size`` raises ``ValueError`` if the population raster cell size
+        cannot be used.
 
     Examples:
         >>> import rasterio
@@ -158,15 +191,7 @@ def boundary_tolerance(population: DatasetReader) -> float:
         ...     boundary_tolerance(raster)
         0.1
     """
-    transform = population.transform
-    column = math.hypot(transform.a, transform.d)
-    row = math.hypot(transform.b, transform.e)
-    smaller = min(column, row)
-    if not math.isfinite(smaller) or smaller <= 0:  # pragma: no cover
-        raise ValueError(
-            "The population raster must have a cell size greater than zero."
-        )
-    return _CELL_FRACTION * smaller
+    return _CELL_FRACTION * cell_size(population)
 
 
 def transform_geometries(
@@ -175,6 +200,7 @@ def transform_geometries(
     source_crs: object,
     target_crs: object,
     tolerance: float,
+    max_segment_length: float | None = None,
 ) -> list[BaseGeometry]:
     """Convert polygons to another coordinate system and keep their curves.
 
@@ -183,6 +209,12 @@ def transform_geometries(
     function adds points along every boundary until the converted edge is
     within ``tolerance`` of the true curve, then converts the result.
 
+    A long side can bow less than ``tolerance`` and still shift a sliver of
+    area big enough to matter. When ``max_segment_length`` is given, every
+    side is also cut into pieces no longer than that once converted. The new
+    points are spaced evenly along the side as it is written in the source
+    coordinate system, so a side along a line of latitude stays on that line.
+
     Args:
         geometries: ``Polygon`` or ``MultiPolygon`` shapes in the source
             coordinate system.
@@ -190,13 +222,16 @@ def transform_geometries(
         target_crs: The coordinate system to convert into.
         tolerance: The allowed distance between the converted boundary and
             the true curve, in the units of the target coordinate system.
+        max_segment_length: The longest a converted side may be, in the units
+            of the target coordinate system, or None for no limit.
 
     Returns:
         list[shapely.geometry.base.BaseGeometry]: The converted shapes, in
         the same order as the input.
 
     Raises:
-        ValueError: If ``tolerance`` is not a real number greater than zero.
+        ValueError: If ``tolerance`` or ``max_segment_length`` is not a real
+            number greater than zero.
 
     Note:
         Helper functions raise ``CrsMismatchError`` when a coordinate system
@@ -218,12 +253,17 @@ def transform_geometries(
     """
     if not math.isfinite(tolerance) or tolerance <= 0:
         raise ValueError("tolerance must be a real number greater than zero.")
+    if max_segment_length is not None and not (
+        math.isfinite(max_segment_length) and max_segment_length > 0
+    ):
+        raise ValueError("max_segment_length must be a real number greater than zero.")
     source = as_crs(source_crs, parameter="source")
     target = as_crs(target_crs, parameter="target")
     converter = GeometryTransformer(
         Transformer.from_crs(source, target, always_xy=True),
         tolerance,
         LongitudeCircle.from_crs(target, parameter="target"),
+        max_segment_length,
     )
     return [converter.transform(geometry) for geometry in geometries]
 
@@ -735,6 +775,8 @@ class GeometryTransformer:
             the target.
         circle: The longitude unit of the target, or None when the target is
             not in longitude and latitude.
+        max_segment_length: The longest a converted side may be, in the units
+            of the target, or None for no limit.
 
     Examples:
         >>> transformer = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
@@ -745,6 +787,7 @@ class GeometryTransformer:
     transformer: Transformer
     tolerance: float
     circle: LongitudeCircle | None
+    max_segment_length: float | None = None
 
     def transform(self, geometry: BaseGeometry) -> BaseGeometry:
         """Convert one polygon or multipolygon to the new coordinate system.
@@ -812,7 +855,9 @@ class GeometryTransformer:
     def _transform_ring(self, source_points: np.ndarray) -> np.ndarray:
         """Convert one closed outline, adding points where the boundary curves.
 
-        Each pass converts the middle point of every segment, and compares it
+        First, when ``max_segment_length`` is set, every side longer than that
+        once converted is cut into equal pieces. Then each pass converts the
+        middle point of every segment, and compares it
         with the middle of the converted segment. Where the two are farther
         apart than ``tolerance``, the converted middle point is kept and the
         segment is split again. If the shape stays straight, the work ends
@@ -841,6 +886,9 @@ class GeometryTransformer:
             (4, 2)
         """
         target_points = self._transform_points(source_points)
+        source_points, target_points = self._split_long_sides(
+            source_points, target_points
+        )
         for _ in range(_MAX_REFINEMENTS):
             middles = 0.5 * (source_points[:-1] + source_points[1:])
             transformed_middles = self._transform_points(middles)
@@ -864,6 +912,51 @@ class GeometryTransformer:
             )
         self._reject_wrapped(target_points)
         return target_points
+
+    def _split_long_sides(
+        self, source_points: np.ndarray, target_points: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Cut every side that is too long once converted into equal pieces.
+
+        The new points are spaced evenly in the source coordinates, so each
+        side keeps the meaning it has in the source map system.
+
+        Args:
+            source_points: An ``(n, 2)`` array of outline coordinates in the
+                source coordinate system.
+            target_points: The same points, converted.
+
+        Returns:
+            tuple[numpy.ndarray, numpy.ndarray]: The source and converted
+            points, with the new points added. When no side is too long, or
+            there is no limit, the inputs come back unchanged.
+
+        Examples:
+            >>> transformer = Transformer.from_crs(
+            ...     "EPSG:4326", "EPSG:4326", always_xy=True
+            ... )
+            >>> ring = np.array([[0, 0], [4, 0], [4, 1], [0, 1], [0, 0]], dtype=float)
+            >>> converter = GeometryTransformer(transformer, 1.0, None, 2.0)
+            >>> source, target = converter._split_long_sides(ring, ring)
+            >>> source.tolist()
+            [[0.0, 0.0], [2.0, 0.0], [4.0, 0.0], [4.0, 1.0], [2.0, 1.0], [0.0, 1.0], [0.0, 0.0]]
+        """
+        if self.max_segment_length is None:
+            return source_points, target_points
+        steps = np.diff(target_points, axis=0)
+        lengths = np.hypot(steps[:, 0], steps[:, 1])
+        pieces = np.maximum(np.ceil(lengths / self.max_segment_length), 1).astype(int)
+        if (pieces == 1).all():
+            return source_points, target_points
+        side = np.repeat(np.arange(pieces.size), pieces)
+        first = np.repeat(np.cumsum(pieces) - pieces, pieces)
+        fraction = (np.arange(side.size) - first) / pieces[side]
+        starts = source_points[:-1][side]
+        ends = source_points[1:][side]
+        split = np.vstack(
+            [starts + fraction[:, None] * (ends - starts), source_points[-1:]]
+        )
+        return split, self._transform_points(split)
 
     def _transform_points(self, points: np.ndarray) -> np.ndarray:
         """Convert an array of coordinates and reject results that cannot be used.
