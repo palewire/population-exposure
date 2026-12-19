@@ -232,13 +232,16 @@ print(", ".join(f"{name}: {size:,}" for name, size in box.sizes.items()))
 # We also measure how much of each square's area is in Iowa, in degrees of
 # longitude and latitude.
 #
-# A square has only four corners. GHS-POP uses a different map system,
-# so the package converts the shapes into it, and it converts only their
-# corners. In GHS-POP's map system the north-south sides of a square are
-# curves, so a side drawn straight between two corners cuts slightly into one
-# neighbor. Splitting each side into short pieces first keeps the curve.
-# Without it, the square holding Council Bluffs gains about 130 people when it
-# is clipped, and the checks below fail.
+# A square has only four corners. GHS-POP uses a different map system, so the
+# package converts the shapes into it. In that system the north-south sides of
+# a square are gentle curves. The package adds points along a side only where
+# it bows more than a tenth of a population cell, which is 100 meters for
+# GHS-POP. A 28-kilometer side bows less than that, about 17 meters, so it is
+# drawn as one straight line and leaves out a thin sliver. A shorter side bows
+# even less, so a whole square and its clipped piece leave out different
+# slivers. Splitting each side into short pieces first keeps the curve. Without
+# it, the square holding Council Bluffs gains about 130 people when it is
+# clipped, and the checks below fail.
 
 # %%
 iowa_shape = iowa.geometry.iloc[0]
@@ -528,9 +531,10 @@ border.style.format(
 #   same cells, so the package adds up the same people whichever way they
 #   arrive.
 # - **Long straight edges need care when map systems differ.** The package
-#   converts only the corners of a shape into the population map's system.
-#   Split long edges into short pieces first, as we did for the squares, or
-#   the converted shape will be slightly off. Here that was worth about 100
+#   adds points along an edge only where it bows more than a tenth of a
+#   population cell, so a long, gently curving edge can still come out
+#   straight. Split long edges into short pieces first, as we did for the
+#   squares, or the converted shape will be slightly off. Here that was worth about 100
 #   people in the busiest border square.
 # - **Outline versus raster.** The raster counts a hundredth-of-a-degree cell as
 #   Iowa when its center is inside the border, so it gains and loses slivers
