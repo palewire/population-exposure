@@ -367,6 +367,27 @@ def test_a_one_row_result_sliced_across_keeps_both_cell_sizes(
     xr.testing.assert_identical(result, assign_population(tif, population))
 
 
+@pytest.mark.unit
+def test_float32_centers_far_from_zero_are_accepted() -> None:
+    """Accept a fine float32 grid near 150 degrees east, rounded only by float32.
+
+    Thirty 0.01-degree centers at ``150 + (i + 0.5) * 0.01`` stored as float32
+    sit up to about 1.1e-5 degrees from an even grid, more than a thousandth of
+    a cell, only because float32 cannot hold them exactly near 150.
+    """
+    centers = 150 + (np.arange(30) + 0.5) * 0.01
+    array = footprint_array(np.ones((30, 30)), west=150.0, north=-30.0, size=0.01)
+    array = array.assign_coords(
+        longitude=centers.astype("float32"),
+        latitude=array["latitude"].astype("float32"),
+    )
+
+    footprint = DataArrayFootprint.from_data_array(array)
+
+    assert footprint.transform.a == pytest.approx(0.01, rel=1e-4)
+    assert footprint.transform.c == pytest.approx(150.0, abs=1e-4)
+
+
 @pytest.mark.component
 def test_float32_coordinates_with_rounding_are_accepted(population: Path) -> None:
     values = np.ones((30, 30), dtype="float32")
