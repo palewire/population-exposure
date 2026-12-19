@@ -184,8 +184,8 @@ heat = heat.sortby("longitude")
 ```
 
 For a whole-globe grid, use `sum_population_to_grid()` with
-`longitude_range=pe.LongitudeRange.STARTS_AT_ZERO` and match the cells as a
-table, as shown in the next section.
+`longitude_range=pe.LongitudeRange.STARTS_AT_ZERO` and merge it with a table of
+your cells using pandas, as shown in the next section.
 
 ## Gridded footprints
 
@@ -221,9 +221,10 @@ population = pe.sum_population_to_grid("worldpop-global-1km:2020", cell_size=0.2
 :width: 100%
 ```
 
-The result always covers the whole globe, so it lines up with a table of
-climate cells with no steps in between. Put the two together using the same
-assignment as vectors and rasters.
+The result always covers the whole globe, with cell centers on whole multiples
+of `cell_size`, so it lines up with a table of climate cells that uses the same
+centers, such as ECMWF's. Add the people with an ordinary pandas merge on
+longitude and latitude.
 
 ```python
 import pandas as pd
@@ -231,13 +232,28 @@ import pandas as pd
 # Read your quarter-degree UTCI data.
 footprints = pd.read_csv("utci-grid.csv")
 
-# Add population estimates to the footprint.
-exposed = pe.assign_population(
-    footprints, population, allow_missing_population_data=True
+# Add population estimates to each cell.
+exposed = footprints.merge(
+    population,
+    on=["longitude", "latitude"],
+    how="left",
+    validate="one_to_one",
+    indicator=True,
 )
+
+# Make sure every cell found a match.
+assert (exposed["_merge"] == "both").all()
 
 # Select the highest heat-stress category: 46°C and above.
 extreme = exposed.loc[exposed["utci_max_c"] >= 46]
+```
+
+```{sidebar} Why check the merge?
+A merge gives `NaN` to a cell it cannot find, which looks the same as a cell
+with no population data. A table with longitudes written in a different range,
+such as 0 to 360 against -180 to 180, would quietly turn into missing data. So
+would a grid with different cell centers, such as 0.125, 0.375 and so on against
+0, 0.25 and so on.
 ```
 
 Count the people in each of the standard UTCI heat-stress categories:
@@ -271,9 +287,8 @@ api
 
 | Option | Description |
 | --- | --- |
-| `footprint` | The area to count people in: a pandas table, a GeoDataFrame, a path to a GeoTIFF, or an open Rasterio reader. |
-| `population` | For a table footprint, a pandas table. Otherwise a population GeoTIFF path, a `PopulationGrid`, or a catalog choice such as `"worldpop-global-1km:2020"`. |
-| `cell_columns` | The key column or columns that match table rows. Table footprints only. |
+| `footprint` | The area to count people in: a GeoDataFrame, a path to a GeoTIFF, an open Rasterio reader, or a two-dimensional xarray `DataArray`. |
+| `population` | A population GeoTIFF path, a `PopulationGrid`, or a catalog choice such as `"worldpop-global-1km:2020"`. |
 | `population_column` | Name of the population column or raster variable to add. Defaults to `"population"`. |
 | `antimeridian` | `"error"` (default) rejects vector shapes that cross the 180° line. `"split"` fixes them for the calculation only. |
 | `allow_overlaps` | `True` allows vector polygons that overlap each other. |

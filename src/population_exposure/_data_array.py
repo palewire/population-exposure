@@ -532,7 +532,7 @@ def _even_step(axis: _Axis) -> float:
         >>> _even_step(_Axis("x", np.array([0.0, 0.25, 1.0])))
         Traceback (most recent call last):
         ...
-        ValueError: The footprint DataArray's 'x' values are not evenly spaced. A raster footprint needs a regular grid. Steps range from 0.25 to 0.75. Resample it to a regular grid first, or use sum_population_to_grid and match the cells as a table.
+        ValueError: The footprint DataArray's 'x' values are not evenly spaced. A raster footprint needs a regular grid. Steps range from 0.25 to 0.75. Resample it to a regular grid first, or merge a table of its cells with the output of sum_population_to_grid using pandas.
     """
     step = axis.step()
     if step is None:
@@ -548,7 +548,8 @@ def _even_step(axis: _Axis) -> float:
             f"The footprint DataArray's {axis.name!r} values are not evenly "
             "spaced. A raster footprint needs a regular grid. Steps range from "
             f"{gaps.min():.6g} to {gaps.max():.6g}. Resample it to a regular grid "
-            "first, or use sum_population_to_grid and match the cells as a table."
+            "first, or merge a table of its cells with the output of "
+            "sum_population_to_grid using pandas."
         )
     return step
 

@@ -7,9 +7,11 @@ instructions, see `AGENTS.md`. For examples and details, see the
 ## Choose inputs
 
 - Use `population_exposure.assign_population(footprint, population)`.
-  Footprints can be pandas tables, GeoPandas shapes, or raster paths. Tables
-  match a population table by exact keys; shapes and rasters use population
-  counts from a raster path, `PopulationGrid`, or a `source-id:YYYY` choice.
+  Footprints can be GeoPandas shapes, raster paths, or two-dimensional xarray
+  `DataArray` grids with a `spatial_ref` coordinate, with population counts
+  from a raster path, `PopulationGrid`, or a `source-id:YYYY` choice. Plain
+  tables are not footprints. To add population to a table of grid cells, merge
+  it with `sum_population_to_grid()` output using `pandas.merge`.
 - Use `populations.list()` to see sources and available years, and
   `populations.info("source-id:YYYY")` to check a particular choice. Record
   the source and year, and distinguish residential estimates from ambient

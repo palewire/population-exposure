@@ -356,7 +356,7 @@ def test_matches_the_gridded_table_route(tmp_path: Path, seed: int) -> None:
     """Both ways of counting people on a longitude-latitude grid agree.
 
     The table route sums the population into whole-globe cells with its own
-    windowing code and joins on exact keys. The DataArray route moves the
+    windowing code and merges them on exact keys with pandas, as the docs show. The DataArray route moves the
     population onto the footprint grid with GDAL. They should give the same
     people and the same missing-data share in every cell.
     """
@@ -377,7 +377,14 @@ def test_matches_the_gridded_table_route(tmp_path: Path, seed: int) -> None:
     raster = assign_population(footprint, population)
     people = sum_population_to_grid(population, cell_size=1.0)
     table = footprint.drop_vars("spatial_ref").to_dataframe(name="heat").reset_index()
-    joined = assign_population(table, people, allow_missing_population_data=True)
+    joined = table.merge(
+        people,
+        on=["longitude", "latitude"],
+        how="left",
+        validate="one_to_one",
+        indicator=True,
+    )
+    assert (joined["_merge"] == "both").all()
 
     from_table = joined.set_index(["latitude", "longitude"])["population"]
     from_raster = (

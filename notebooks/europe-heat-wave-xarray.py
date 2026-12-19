@@ -199,5 +199,5 @@ print(again["people"].equals(exposed["population"]))
 # - WorldPop 2020 counts where people live, three years before the heat wave.
 #   It is not where they were that day.
 # - For a grid that covers the whole globe, use `sum_population_to_grid()` with
-#   `LongitudeRange.STARTS_AT_ZERO` and match the cells as a table, as the
-#   hottest-day notebook does.
+#   `LongitudeRange.STARTS_AT_ZERO` and merge it with a table of cells using
+#   pandas, as the hottest-day notebook does.

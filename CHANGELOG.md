@@ -9,8 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - `sum_population_to_grid()` now always returns the whole globe for its
-  `cell_size` and `longitude_range`, so its result goes straight into
-  `assign_population()` with a table of climate cells. Places the source does
+  `cell_size` and `longitude_range`, so its result merges straight into a table
+  of climate cells with `pandas.merge`. Places the source does
   not reach are `NaN` with a data fraction of 0, the same as no-data cells such
   as ocean. A cell with partial data keeps the sum of the pixels that have data,
   and real zeros stay zero.
@@ -24,11 +24,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   is under 0.001 of one source pixel, in the grid, vector and raster paths. It
   was one billionth of a pixel, which flagged about 80,000 fully land WorldPop
   cells as incomplete because of rounding noise.
-- Update the docs and the hottest-day notebook to put the grid straight into
-  `assign_population()` with `allow_missing_population_data=True`.
+- Update the docs and the hottest-day notebook to merge the grid into a table of
+  climate cells with `pandas.merge`, and to check that every row found a match.
 
 ### Removed
 
+- Remove table inputs from `assign_population()`, and with them the
+  `cell_columns` option. The function now takes map shapes and rasters only, and
+  a plain table raises a `TypeError` that points to the fix. To add population
+  to a table of grid cells, merge it with the output of
+  `sum_population_to_grid()` using `pandas.merge`, as the docs show.
 - Remove `fill_value` from `sum_population_to_grid()`. Filling zeros merged
   "nobody lives here" with "we don't know".
 - Drop support for Python 3.11. The package now needs Python 3.12 or newer,
@@ -51,14 +56,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `Dataset`, extra dimensions such as time, and `footprint_band` raise clear
   errors. See #159. A new notebook, `notebooks/europe-heat-wave-xarray.ipynb`,
   counts people under a day of ERA5 heat this way.
-- Table `assign_population()` accepts `NaN` in the population as "no data". A
-  footprint row that lands on one raises `MissingPopulationDataError` with the
-  count and a few example keys, unless `allow_missing_population_data=True`,
-  which gives the row `NaN`. `NaN` on rows no footprint uses is ignored.
-- Table `assign_population()` copies `population_data_fraction` and
-  `population_data_complete` from the population table when it has them. It
-  carries `attrs["population_source"]` across and adds
-  `attrs["population_assignment"]`.
 - Warn before population shorthand starts a download, showing the source,
   year, estimated size, and cache location. Add optional logs for cache reuse,
   download start, retries, and completion, and lead the quick start with

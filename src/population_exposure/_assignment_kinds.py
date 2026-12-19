@@ -2,7 +2,7 @@
 
 ``assign_population`` builds one options object, asks ``_pick_kind`` which kind
 of footprint it was given, lets that kind check the options, and then lets it do
-the work. The three kinds are a table, map shapes (vector) and a raster.
+the work. The two kinds are map shapes (vector) and a raster.
 
 .. rubric:: Adding an option
 
@@ -35,19 +35,11 @@ import pandas as pd
 import xarray as xr
 from rasterio.io import DatasetReader
 
-from population_exposure._errors import MissingPopulationDataError
-from population_exposure._validation import (
-    normalize_columns,
-    numeric_values,
-    require_columns,
-    require_complete_keys,
-    require_unique_keys,
-)
 from population_exposure.raster import assign_raster_population
 from population_exposure.vector import assign_vector_population
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable
 
     from population_exposure.grid import PopulationSource
 
@@ -67,7 +59,6 @@ class Scope(Flag):
         False
     """
 
-    TABLE = auto()
     VECTOR = auto()
     RASTER = auto()
 
@@ -81,8 +72,8 @@ class Scope(Flag):
         Examples:
             >>> Scope.VECTOR.describe()
             'vector footprints'
-            >>> (Scope.TABLE | Scope.VECTOR | Scope.RASTER).describe()
-            'table, vector and raster footprints'
+            >>> (Scope.VECTOR | Scope.RASTER).describe()
+            'vector and raster footprints'
         """
         names = [str(member.name).lower() for member in Scope if member in self]
         if len(names) > 1:
@@ -226,7 +217,7 @@ def _option[Value](
 
     Examples:
         >>> _option(False, Scope.VECTOR, _check_flag).metadata["scope"]
-        <Scope.VECTOR: 2>
+        <Scope.VECTOR: 1>
     """
     return field(
         default=default,
@@ -249,8 +240,6 @@ class AssignmentOptions:
     footprint it applies to and how to check it.
 
     Attributes:
-        cell_columns: One key column, or a sequence of key columns. Table
-            footprints only.
         population_column: Name of the population column to add.
         antimeridian: ``"error"`` or ``"split"``. Vector footprints only.
         allow_overlaps: True to allow overlapping vector polygons.
@@ -258,7 +247,7 @@ class AssignmentOptions:
         allow_partial_coverage: True to allow footprints that are only partly
             covered.
         allow_missing_population_data: True to allow footprints the population
-            has no values for. A table row whose population is NaN gets NaN.
+            has no values for. Vector features then get NaN.
         footprint_band: A one-based band number, or None. Raster footprints only.
         conservation_tolerance: The allowed difference as a share of the
             total, or None to use the default. Raster footprints only.
@@ -278,9 +267,8 @@ class AssignmentOptions:
         TypeError: allow_overlaps must be a boolean (True or False).
     """
 
-    cell_columns: str | Sequence[str] = _option(("longitude", "latitude"), Scope.TABLE)
     population_column: str = _option(
-        "population", Scope.TABLE | Scope.VECTOR | Scope.RASTER, _check_column_name
+        "population", Scope.VECTOR | Scope.RASTER, _check_column_name
     )
     antimeridian: Literal["error", "split"] = _option(
         "error", Scope.VECTOR, _check_antimeridian
@@ -293,7 +281,7 @@ class AssignmentOptions:
         False, Scope.VECTOR | Scope.RASTER, _check_flag
     )
     allow_missing_population_data: bool = _option(
-        False, Scope.TABLE | Scope.VECTOR | Scope.RASTER, _check_flag
+        False, Scope.VECTOR | Scope.RASTER, _check_flag
     )
     footprint_band: int | None = _option(
         None, Scope.RASTER, _check_band, rejected_late=True
@@ -333,7 +321,9 @@ class AssignmentOptions:
             True
             >>> AssignmentOptions().turned_on("allow_overlaps")
             False
-            >>> AssignmentOptions(cell_columns=["a", "b"]).turned_on("cell_columns")
+            >>> AssignmentOptions(population_column="people").turned_on(
+            ...     "population_column"
+            ... )
             True
         """
         value = getattr(self, name)
@@ -349,16 +339,10 @@ class AssignmentOptions:
 
 _DEFAULTS = {item.name: item.default for item in fields(AssignmentOptions)}
 
-# Columns that ``sum_population_to_grid`` adds and a table assignment copies.
-_DATA_COLUMNS = ("population_data_fraction", "population_data_complete")
-
-# How many example keys an error about missing data shows.
-_EXAMPLE_KEYS = 5
-
 
 @dataclass(frozen=True)
 class _Kind(ABC):
-    """Shared behavior of the three kinds of footprint.
+    """Shared behavior of the two kinds of footprint.
 
     A kind knows which population it accepts, which options apply to it, and
     how to run the assignment by calling the worker function for its type.
@@ -366,21 +350,18 @@ class _Kind(ABC):
 
     Attributes:
         scope: The scope that options must overlap with to apply to this kind.
-        needs_table: True if this kind needs a population table, False if it
-            needs a population raster.
         population_message: Error text used when the population is the wrong
             type.
     """
 
     scope: ClassVar[Scope]
-    needs_table: ClassVar[bool] = False
     population_message: ClassVar[str]
 
     def run(
         self,
         population: pd.DataFrame | PopulationSource,
         options: AssignmentOptions,
-    ) -> pd.DataFrame | gpd.GeoDataFrame | xr.Dataset:
+    ) -> gpd.GeoDataFrame | xr.Dataset:
         """Check the population and the options, then add population.
 
         Args:
@@ -393,18 +374,18 @@ class _Kind(ABC):
             if an option that this kind does not use is turned on.
 
         Examples:
-            >>> footprint = pd.DataFrame({"cell": ["A"]})
-            >>> population = pd.DataFrame({"cell": ["A"], "population": [10.0]})
-            >>> options = AssignmentOptions(cell_columns="cell")
-            >>> _TableKind(footprint).run(population, options)["population"].tolist()
-            [10.0]
+            >>> kind = _RasterKind(Path("grid.tif"))
+            >>> kind.run(pd.DataFrame(), AssignmentOptions())
+            Traceback (most recent call last):
+            ...
+            TypeError: Raster footprints require a population raster, not a table.
         """
         self.check_population(population)
         self.check_options(options)
         return self.assign(population, options)
 
     def check_population(self, population: object) -> None:
-        """Make sure the population is a table or a raster, as this kind needs.
+        """Make sure the population is a raster and not a table.
 
         Args:
             population: The population given to ``assign_population``.
@@ -413,8 +394,7 @@ class _Kind(ABC):
             None.
 
         Raises:
-            TypeError: If a table was given where a raster is needed, or the
-                other way around.
+            TypeError: If a table was given where a raster is needed.
 
         Examples:
             >>> _VectorKind(gpd.GeoDataFrame()).check_population(pd.DataFrame())
@@ -422,10 +402,7 @@ class _Kind(ABC):
             ...
             TypeError: Vector footprints require a population raster, not a table.
         """
-        given_a_table = isinstance(population, pd.DataFrame)
-        if self.needs_table and not given_a_table:
-            raise TypeError(self.population_message)
-        if given_a_table and not self.needs_table:
+        if isinstance(population, pd.DataFrame):
             raise TypeError(self.population_message)
 
     def check_options(self, options: AssignmentOptions) -> None:
@@ -466,7 +443,7 @@ class _Kind(ABC):
         self,
         population: pd.DataFrame | PopulationSource,
         options: AssignmentOptions,
-    ) -> pd.DataFrame | gpd.GeoDataFrame | xr.Dataset:
+    ) -> gpd.GeoDataFrame | xr.Dataset:
         """Add population to the footprint, after the checks have passed.
 
         Args:
@@ -476,51 +453,6 @@ class _Kind(ABC):
         Returns:
             The footprint with population added.
         """
-
-
-@dataclass(frozen=True)
-class _TableKind(_Kind):
-    """A plain table of footprint rows, matched to population by key values.
-
-    Attributes:
-        footprint: The table of footprint rows.
-    """
-
-    footprint: pd.DataFrame
-    scope = Scope.TABLE
-    needs_table = True
-    population_message = (
-        "For a table footprint, population must also be a pandas DataFrame."
-    )
-
-    def assign(
-        self,
-        population: pd.DataFrame | PopulationSource,
-        options: AssignmentOptions,
-    ) -> pd.DataFrame:
-        """Add population to table rows by matching exact key values.
-
-        Args:
-            population: A pandas table of population values.
-            options: The options given to ``assign_population``.
-
-        Returns:
-            The footprint table with the population column added.
-
-        Examples:
-            >>> footprint = pd.DataFrame({"cell": ["A"]})
-            >>> population = pd.DataFrame({"cell": ["A"], "population": [10.0]})
-            >>> options = AssignmentOptions(cell_columns="cell")
-            >>> _TableKind(footprint).assign(population, options)["population"].tolist()
-            [10.0]
-        """
-        return _assign_tabular_population(
-            self.footprint,
-            cast("pd.DataFrame", population),
-            cell_columns=options.cell_columns,
-            population_column=options.population_column,
-            allow_missing_population_data=options.allow_missing_population_data,
-        )
 
 
 @dataclass(frozen=True)
@@ -618,11 +550,12 @@ def _pick_kind(footprint: object) -> _Kind:
 
     The choice is made by the type of the footprint, so the order of the handlers
     below does not matter. A GeoDataFrame is also a pandas table, and it is
-    sent to the map-shape kind because that type is the more specific one.
+    sent to the map-shape kind because that type is the more specific one. A
+    plain table is refused.
 
     Args:
-        footprint: A pandas table, a GeoDataFrame, a path to a GeoTIFF, an
-            open Rasterio reader, or an xarray DataArray.
+        footprint: A GeoDataFrame, a path to a GeoTIFF, an open Rasterio
+            reader, or an xarray DataArray.
 
     Returns:
         The kind that will handle this footprint. A path that does not point to
@@ -633,43 +566,52 @@ def _pick_kind(footprint: object) -> _Kind:
         TypeError: If the footprint is not one of the supported types.
 
     Examples:
-        >>> type(_pick_kind(pd.DataFrame())).__name__
-        '_TableKind'
+        >>> type(_pick_kind(gpd.GeoDataFrame())).__name__
+        '_VectorKind'
         >>> _pick_kind(42)
         Traceback (most recent call last):
         ...
-        TypeError: footprint must be a pandas DataFrame, a GeoDataFrame, a path to a GeoTIFF, an open Rasterio DatasetReader, or an xarray DataArray.
+        TypeError: footprint must be a GeoDataFrame, a path to a GeoTIFF, an open Rasterio DatasetReader, or an xarray DataArray.
     """
     # Dispatch goes by ``footprint.__class__``, which a path wrapper may point
     # at some other type. Anything that still acts as a path is read as a path.
     if isinstance(footprint, (str, PathLike)):
         return _pick_path(footprint)
     raise TypeError(
-        "footprint must be a pandas DataFrame, a GeoDataFrame, a path to a GeoTIFF, "
+        "footprint must be a GeoDataFrame, a path to a GeoTIFF, "
         "an open Rasterio DatasetReader, or an xarray DataArray."
     )
 
 
 @_pick_kind.register(pd.DataFrame)
-def _pick_table(footprint: pd.DataFrame) -> _Kind:
-    """Pick the table kind.
+def _reject_table(footprint: pd.DataFrame) -> _Kind:
+    """Refuse a plain table, and say what to do instead.
 
-    A table that is also a file path (an unusual mix) is treated as a path,
-    as it always has been.
+    A table that is also a file path (an unusual mix) is treated as a path.
 
     Args:
         footprint: A pandas table.
 
     Returns:
-        A table kind holding the footprint.
+        Nothing for a plain table. A table that is also a path goes to the
+        raster kind.
+
+    Raises:
+        TypeError: If the footprint is a plain table.
 
     Examples:
-        >>> type(_pick_table(pd.DataFrame())).__name__
-        '_TableKind'
+        >>> _reject_table(pd.DataFrame())
+        Traceback (most recent call last):
+        ...
+        TypeError: assign_population does not accept a plain table. To add population to a table of grid cells, merge it with the output of sum_population_to_grid(). See the documentation for an example.
     """
     if isinstance(footprint, PathLike):
         return _pick_path(footprint)
-    return _TableKind(footprint)
+    raise TypeError(
+        "assign_population does not accept a plain table. To add population to "
+        "a table of grid cells, merge it with the output of "
+        "sum_population_to_grid(). See the documentation for an example."
+    )
 
 
 @_pick_kind.register(gpd.GeoDataFrame)
@@ -792,176 +734,6 @@ def _pick_path(footprint: str | PathLike[str]) -> _Kind:
     return _RasterKind(path)
 
 
-def _assign_tabular_population(
-    footprint: pd.DataFrame,
-    population: pd.DataFrame,
-    *,
-    cell_columns: str | Sequence[str],
-    population_column: str,
-    allow_missing_population_data: bool = False,
-) -> pd.DataFrame:
-    """Add population to table footprint rows by matching exact key values.
-
-    A ``NaN`` population on a row that a footprint row uses means "no data".
-    That raises an error unless the caller allows it, and then the footprint
-    row gets ``NaN``. A ``NaN`` on a population row no footprint row uses is
-    ignored. Infinity and negative values are rejected anywhere in the table.
-    If the population table has ``population_data_fraction`` or
-    ``population_data_complete`` columns, they are copied onto the result.
-
-    Args:
-        footprint: Table of footprint rows. Each row has key values.
-        population: Table of population values. It has the same key columns.
-        cell_columns: One key column, or a sequence of key columns, shared by
-            both tables.
-        population_column: Name of the population column to read from the
-            population table and add to the footprint table.
-        allow_missing_population_data: True to give ``NaN`` to footprint rows
-            whose population is ``NaN``, instead of raising an error.
-
-    Returns:
-        The footprint rows, in their original order, with the population column
-        added, and the data columns when the population table has them. Its
-        ``attrs`` carry ``population_source`` from the population table when it
-        has one, and add ``population_assignment``.
-
-    Raises:
-        ValueError: If the population column is also a key column, a column is
-            missing, a key is empty or repeated, a population value is infinite
-            or negative, or a footprint row has no matching population row.
-        MissingPopulationDataError: If a footprint row's population is ``NaN``
-            and missing data was not allowed.
-
-    Examples:
-        >>> import pandas as pd
-        >>> footprint = pd.DataFrame({"cell": ["A"]})
-        >>> population = pd.DataFrame({"cell": ["A"], "population": [10.0]})
-        >>> _assign_tabular_population(
-        ...     footprint,
-        ...     population,
-        ...     cell_columns="cell",
-        ...     population_column="population",
-        ... )["population"].tolist()
-        [10.0]
-    """
-    cells = normalize_columns(cell_columns, parameter="cell_columns")
-    if population_column in cells:
-        raise ValueError("population_column cannot also be one of the cell_columns.")
-
-    require_columns(footprint, cells, frame_name="footprint")
-    require_columns(population, (*cells, population_column), frame_name="population")
-    _require_new_population_column(footprint, population_column)
-
-    require_complete_keys(footprint, cells, frame_name="footprint")
-    require_complete_keys(population, cells, frame_name="population")
-    require_unique_keys(footprint, cells, frame_name="footprint")
-    require_unique_keys(population, cells, frame_name="population")
-
-    population_values = numeric_values(
-        population,
-        population_column,
-        frame_name="population",
-    )
-    if np.isinf(population_values).any():
-        raise ValueError(
-            "Population values must be real numbers or NaN (no data), not infinity."
-        )
-    if (population_values < 0).any():
-        raise ValueError("Population values cannot be negative.")
-
-    cell_aliases = tuple(f"__cell_{index}" for index in range(len(cells)))
-    footprint_keys = footprint.loc[:, list(cells)].rename(
-        columns=dict(zip(cells, cell_aliases, strict=True))
-    )
-    footprint_keys["__row_order"] = np.arange(len(footprint), dtype=np.int64)
-
-    population_work = population.loc[:, list(cells)].rename(
-        columns=dict(zip(cells, cell_aliases, strict=True))
-    )
-    population_work["__population"] = population_values
-    extras = [name for name in _DATA_COLUMNS if name in population.columns]
-    for name in extras:
-        if name in footprint.columns:
-            raise ValueError(
-                f"footprint already has a column named {name!r}, which the "
-                "population table would add."
-            )
-        population_work[name] = population[name].to_numpy()
-
-    assigned = footprint_keys.merge(
-        population_work,
-        how="left",
-        on=list(cell_aliases),
-        sort=False,
-        validate="one_to_one",
-        indicator="__match",
-    ).sort_values("__row_order", kind="stable")
-    unmatched = assigned["__match"].eq("left_only")
-    if unmatched.any():
-        count = int(unmatched.sum())
-        noun = "row" if count == 1 else "rows"
-        raise ValueError(
-            f"{count} footprint {noun} had no population row with the same key values."
-        )
-
-    values = assigned["__population"].to_numpy(dtype=float)
-    no_data = np.isnan(values)
-    if no_data.any() and not allow_missing_population_data:
-        raise MissingPopulationDataError(
-            _missing_data_message(assigned.loc[no_data, list(cell_aliases)], cells)
-        )
-
-    result = footprint.copy(deep=False)
-    result[population_column] = values
-    for name in extras:
-        result[name] = assigned[name].to_numpy()
-    result.attrs = {
-        **footprint.attrs,
-        **(
-            {"population_source": population.attrs["population_source"]}
-            if "population_source" in population.attrs
-            else {}
-        ),
-        "population_assignment": {
-            "kind": "table",
-            "missing_population_data_allowed": allow_missing_population_data,
-            "rows_without_population_data": int(no_data.sum()),
-        },
-    }
-    return result
-
-
-def _missing_data_message(rows: pd.DataFrame, cells: tuple[str, ...]) -> str:
-    """Explain which footprint rows have no population data.
-
-    Args:
-        rows: The key values of the footprint rows with NaN population, one
-            column per key, in the same order as ``cells``.
-        cells: The names of the key columns.
-
-    Returns:
-        A plain message with the count, a few example keys, and the option that
-        accepts them.
-
-    Examples:
-        >>> rows = pd.DataFrame({"__cell_0": ["A", "B"]})
-        >>> "2 footprint rows" in _missing_data_message(rows, ("cell",))
-        True
-    """
-    count = len(rows)
-    noun = "row" if count == 1 else "rows"
-    examples = "; ".join(
-        ", ".join(f"{name}={value!r}" for name, value in zip(cells, key, strict=True))
-        for key in rows.head(_EXAMPLE_KEYS).itertuples(index=False, name=None)
-    )
-    more = f", and {count - _EXAMPLE_KEYS} more" if count > _EXAMPLE_KEYS else ""
-    return (
-        f"{count} footprint {noun} matched a population row with no data (NaN). "
-        f"No data does not mean zero people. For example: {examples}{more}. "
-        "Pass allow_missing_population_data=True to give those rows NaN."
-    )
-
-
 def _existing_path(value: str | PathLike[str], *, parameter: str) -> Path:
     """Check that a path points to an existing file and return it.
 
@@ -985,27 +757,3 @@ def _existing_path(value: str | PathLike[str], *, parameter: str) -> Path:
             f"The {parameter} path does not exist or is not a file: {path}."
         )
     return path
-
-
-def _require_new_population_column(
-    footprint: pd.DataFrame,
-    population_column: str,
-) -> None:
-    """Make sure the new population column will not overwrite a footprint column.
-
-    Args:
-        footprint: Table of footprint rows.
-        population_column: Name of the column that will be added.
-
-    Raises:
-        ValueError: If the footprint table already has a column with this name.
-
-    Examples:
-        >>> import pandas as pd
-        >>> _require_new_population_column(pd.DataFrame({"a": [1]}), "population")
-    """
-    if population_column in footprint.columns:
-        raise ValueError(
-            f"footprint already has a column named {population_column!r}. "
-            "Choose a different population_column."
-        )
