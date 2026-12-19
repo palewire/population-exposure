@@ -459,7 +459,8 @@ CENSUS_2020 = 3_190_369
 #    lies wholly inside Iowa keeps all of them.
 #
 # The next cell stops with an error if any of them fails. It prints the largest
-# difference it found for each.
+# difference it found for each, as a share of the total, or for check 3, as a
+# share of that one square's people. The limit is one in a million.
 
 # %%
 TOLERANCE = 1e-6
@@ -472,18 +473,19 @@ for name in paths:
     whole = totals[("ERA5 touching Iowa", "8. Squares")]
     outside = totals[("ERA5 touching Iowa", "11. Pieces outside Iowa")]
     each = per_square[name]
+    # Each square is judged against its own people. The floor of one person
+    # keeps squares with almost nobody from dividing by zero.
+    scale = each.whole.clip(lower=1)
+    gain = (each.clipped - each.whole) / scale
+    loss = ((each.whole - each.clipped).abs() / scale)[inside_whole]
     checks[name] = {
         "clipped vs outline": abs(clipped - outline) / outline,
         "clipped + outside vs whole": abs(clipped + outside - whole) / whole,
-        "most a clipped square gains": float((each.clipped - each.whole).max()),
-        "most a whole-inside square loses": float(
-            (each.whole - each.clipped)[inside_whole].abs().max()
-        ),
+        "most a clipped square gains": float(gain.max()),
+        "most a whole-inside square loses": float(loss.max()),
     }
-    assert checks[name]["clipped vs outline"] < TOLERANCE, name
-    assert checks[name]["clipped + outside vs whole"] < TOLERANCE, name
-    assert checks[name]["most a clipped square gains"] < 1e-6 * whole, name
-    assert checks[name]["most a whole-inside square loses"] < 1e-6 * whole, name
+    for check, difference in checks[name].items():
+        assert difference < TOLERANCE, f"{name}: {check}"
 pd.DataFrame(checks).style.format("{:.2g}")
 
 # %% [markdown]
