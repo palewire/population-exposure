@@ -122,6 +122,7 @@ def count(shapes: list[shapely.Polygon], population: Path) -> list[float]:
     return [float(value) for value in result["population"]]
 
 
+@pytest.mark.component
 def test_whole_square_and_its_pieces_add_up(tmp_path: Path) -> None:
     """Count the same people in a square as in the two halves cut from it.
 
@@ -148,6 +149,7 @@ def test_whole_square_and_its_pieces_add_up(tmp_path: Path) -> None:
     assert whole_total == pytest.approx(best_total, abs=5.0)
 
 
+@pytest.mark.unit
 def test_long_sides_are_cut_to_the_requested_length() -> None:
     """Cut a converted side into pieces no longer than the limit.
 
@@ -171,6 +173,7 @@ def test_long_sides_are_cut_to_the_requested_length() -> None:
     assert len(points) > 60
 
 
+@pytest.mark.unit
 def test_side_limit_holds_where_the_map_scale_changes() -> None:
     """Keep every converted side under the limit when the map stretches unevenly.
 
@@ -197,6 +200,7 @@ def test_side_limit_holds_where_the_map_scale_changes() -> None:
     assert steps.max() <= CELL
 
 
+@pytest.mark.unit
 @pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf")])
 def test_max_segment_length_must_be_positive(bad: float) -> None:
     """Reject a side length limit that is not a real number greater than zero.
