@@ -105,7 +105,6 @@ if RECALCULATE:
 # harm.
 
 # %%
-
 # UTCI is only defined for 10 m wind speeds from 0.5 to 17 meters per second.
 # thermofeel does not clamp wind speeds outside that range. It extrapolates, and
 # a wild value from one hour could become a cell's daily peak. So calm air is
