@@ -46,6 +46,10 @@ _X_NAMES = ("x", "longitude", "lon")
 # and still catches grids whose spacing really changes, such as Gaussian grids.
 _LARGEST_EXACT_FLOAT64 = 2**53
 _SPACING_TOLERANCE = 1e-3
+# How many of the smallest steps the stored number type can take, at the size of
+# the coordinates, a center may also be off by. A float32 center far from zero,
+# such as 150.005, can be rounded by more than a thousandth of a small cell.
+_ROUNDING_STEPS = 2
 
 _ADD_CRS_EXAMPLE = (
     "For example, for longitude and latitude in WGS 84:\n\n"
@@ -68,10 +72,13 @@ class _Axis:
     Attributes:
         name: The name of the dimension, such as ``"latitude"``.
         centers: The cell centers, as float64.
+        rounding: How far a center may be off only because of the number type
+            it was stored in, such as float32. Zero for whole numbers.
     """
 
     name: Hashable
     centers: np.ndarray
+    rounding: float = 0.0
 
     def step(self) -> float | None:
         """Work out the distance between neighboring cell centers.
@@ -99,19 +106,22 @@ class _Axis:
 
         Returns:
             True if each center is within a small share of a cell of
-            ``origin + (i + 0.5) * step``.
+            ``origin + (i + 0.5) * step``, or within the rounding of the
+            number type the centers were stored in, whichever is larger.
 
         Examples:
             >>> _Axis("x", np.array([0.5, 1.5, 2.5])).matches(0.0, 1.0)
             True
             >>> _Axis("x", np.array([0.5, 1.5, 3.5])).matches(0.0, 1.0)
             False
+            >>> _Axis("x", np.array([0.5, 1.5, 2.6]), rounding=0.2).matches(0.0, 1.0)
+            True
         """
         if step == 0:
             return False
         expected = origin + (np.arange(self.centers.size) + 0.5) * step
         largest_gap = float(np.max(np.abs(self.centers - expected)))
-        return largest_gap <= _SPACING_TOLERANCE * abs(step)
+        return largest_gap <= max(_SPACING_TOLERANCE * abs(step), self.rounding)
 
 
 @dataclass(frozen=True, slots=True)
@@ -402,7 +412,11 @@ def _axis(array: xr.DataArray, name: Hashable) -> _Axis:
             f"The footprint DataArray's {name!r} coordinate must hold finite "
             "numbers, with no NaN or infinity."
         )
-    return _Axis(name, centers)
+    rounding = 0.0
+    if raw.dtype.kind == "f":
+        largest = raw.dtype.type(np.max(np.abs(raw)))
+        rounding = _ROUNDING_STEPS * float(np.spacing(largest))
+    return _Axis(name, centers, rounding)
 
 
 def _stored_transform(array: xr.DataArray) -> Affine | None:
