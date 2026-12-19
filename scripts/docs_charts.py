@@ -21,6 +21,124 @@ import population_exposure as pe
 mpl.use("Agg")
 import matplotlib.pyplot as plt
 
+# The peak heat-stress grid saved by notebooks/hottest-day-heat-stress.py, so
+# the homepage and the notebook start from the same numbers.
+UTCI = Path(__file__).parent.parent / "notebooks" / "data" / "utci-2024-07-22.csv.gz"
+
+# Shared look for every homepage map. Change a value here and all maps follow.
+# Colors match notebooks/style.py: grey for context, one orange for the thing
+# to look at.
+ORANGE_RAMP = ["#fff1e6", "#fed1a8", "#fda265", "#fa6400", "#b84a00", "#5c2500"]
+OUTLINE = "#a3a3a3"
+NO_DATA = "#f2f2f2"
+CONTEXT = "#d9d9d9"
+TEXT = "#555555"
+POPULATION_CMAP = LinearSegmentedColormap.from_list("population", ORANGE_RAMP)
+
+# Every image is the same width, so they line up and scale together when the
+# page shrinks. The figure is small in inches and sharp in pixels (6.4 x 400 =
+# 2560 wide), so text stays readable when a phone shrinks the image.
+WIDTH = 6.4
+DPI = 400
+MARGIN = 0.02
+LEGEND_HEIGHT = 0.8
+
+mpl.rcParams.update(
+    {
+        "font.family": "sans-serif",
+        "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
+        "text.color": TEXT,
+        "axes.labelcolor": TEXT,
+        "xtick.color": TEXT,
+        "axes.edgecolor": TEXT,
+    }
+)
+
+
+def new_map(
+    height: float, *, legend: bool = False
+) -> tuple[plt.Figure, plt.Axes, plt.Axes | None]:
+    """Start a map on the shared canvas.
+
+    The map area has the same width in every chart. A chart with a legend is
+    taller by the legend's height, so the map itself stays the same size.
+
+    Args:
+        height: Height of the map area, in inches.
+        legend: Whether to leave room for a legend under the map.
+
+    Returns:
+        The figure, the map axes and the legend axes, or None without a legend.
+
+    Examples:
+        >>> fig, ax, cax = new_map(4, legend=True)
+        >>> round(fig.get_figheight(), 1), cax is not None
+        (4.8, True)
+        >>> plt.close(fig)
+    """
+    extra = LEGEND_HEIGHT if legend else 0
+    total = height + extra
+    fig = plt.figure(figsize=(WIDTH, total), facecolor="white")
+    ax = fig.add_axes((MARGIN, extra / total, 1 - 2 * MARGIN, height / total))
+    ax.set_axis_off()
+    cax = None
+    if legend:
+        cax = fig.add_axes((0.2, 0.42 / total, 0.6, 0.14 / total))
+    return fig, ax, cax
+
+
+def small_colorbar(
+    fig: plt.Figure,
+    cax: plt.Axes,
+    mappable: mpl.cm.ScalarMappable,
+    label: str,
+    ticks: list[float] | None = None,
+    tick_labels: list[str] | None = None,
+) -> None:
+    """Draw the small legend bar shared by every chart.
+
+    Args:
+        fig: The figure that holds the legend.
+        cax: The axes to draw the legend in.
+        mappable: The colors and scale to show.
+        label: Text under the bar.
+        ticks: Where to put tick marks. Uses automatic ticks when omitted.
+        tick_labels: Text for each tick. Uses the numbers when omitted.
+
+    Examples:
+        >>> fig, ax, cax = new_map(4, legend=True)
+        >>> small_colorbar(
+        ...     fig,
+        ...     cax,
+        ...     mpl.cm.ScalarMappable(cmap=POPULATION_CMAP),
+        ...     "Example",
+        ... )
+        >>> plt.close(fig)
+    """
+    bar = fig.colorbar(mappable, cax=cax, orientation="horizontal")
+    if ticks is not None:
+        bar.set_ticks(ticks)
+    if tick_labels is not None:
+        bar.set_ticklabels(tick_labels)
+    bar.outline.set_visible(False)
+    bar.ax.minorticks_off()
+    bar.ax.tick_params(labelsize=10, length=2, pad=2)
+    bar.set_label(label, fontsize=11, labelpad=3)
+
+
+def save(fig: plt.Figure, path: Path) -> None:
+    """Save a finished chart at the shared resolution.
+
+    Args:
+        fig: The figure to write.
+        path: Image file to write.
+
+    Examples:
+        >>> save(plt.figure(), Path("chart.png"))  # doctest: +SKIP
+    """
+    fig.savefig(path, dpi=DPI, facecolor="white")
+    plt.close(fig)
+
 
 def states_charts(states_path: Path, worldpop: Path, output: Path) -> None:
     """Draw the contiguous states and their WorldPop population estimates.
@@ -45,51 +163,49 @@ def states_charts(states_path: Path, worldpop: Path, output: Path) -> None:
     )
     if len(states) != 48 or not states["NAME"].is_unique:
         raise ValueError("Expected 48 unique contiguous Census states.")
-    ax = states.to_crs("EPSG:5070").plot(
-        figsize=(8, 5), color="white", edgecolor="#8ba4b5"
-    )
-    ax.set_axis_off()
-    ax.figure.savefig(output / "us-states-outline.png", dpi=200, bbox_inches="tight")
-    plt.close(ax.figure)
+    projected = states.to_crs("EPSG:5070")
+    fig, ax, _ = new_map(4.0)
+    projected.plot(ax=ax, color="white", edgecolor=OUTLINE, linewidth=0.5)
+    save(fig, output / "us-states-outline.png")
     exposed = pe.assign_population(states, worldpop)
-    ax = (
-        exposed.assign(millions=exposed.population / 1_000_000)
-        .to_crs("EPSG:5070")
-        .plot(
-            column="millions",
-            cmap="Blues",
-            edgecolor="#8ba4b5",
-            figsize=(8, 5),
-            legend=True,
-            legend_kwds={
-                "label": "Population (millions)",
-                "orientation": "horizontal",
-                "fraction": 0.04,
-            },
-        )
+    exposed = exposed.assign(millions=exposed.population / 1_000_000)
+    fig, ax, cax = new_map(4.0, legend=True)
+    norm = mpl.colors.Normalize(0, exposed.millions.max())
+    exposed.to_crs("EPSG:5070").plot(
+        ax=ax,
+        column="millions",
+        cmap=POPULATION_CMAP,
+        vmin=norm.vmin,
+        vmax=norm.vmax,
+        edgecolor=OUTLINE,
+        linewidth=0.5,
     )
-    ax.set_axis_off()
-    ax.figure.savefig(output / "us-states-population.png", dpi=200, bbox_inches="tight")
-    plt.close(ax.figure)
+    small_colorbar(
+        fig,
+        cax,
+        mpl.cm.ScalarMappable(norm=norm, cmap=POPULATION_CMAP),
+        "Population (millions)",
+    )
+    save(fig, output / "us-states-population.png")
 
 
-def flood_charts(
-    states_path: Path, mask_path: Path, worldpop: Path, output: Path
-) -> None:
+def flood_charts(states_path: Path, worldpop: Path, output: Path) -> None:
     """Recreate the fictional flood and its WorldPop overlay.
 
     Args:
         states_path: Census 2023 state boundary archive.
-        mask_path: Original public state GeoJSON used for the simulated mask.
         worldpop: WorldPop Global 2020 one-kilometer raster.
         output: Directory for the resulting images.
 
     Examples:
         >>> flood_charts(
-        ...     Path("census.zip"), Path("states.json"), Path("worldpop.tif"), Path(".")
+        ...     Path("census.zip"), Path("worldpop.tif"), Path(".")
         ... )  # doctest: +SKIP
     """
-    geometry = gpd.read_file(mask_path).query("name == 'Louisiana'").geometry.iloc[0]
+    louisiana = (
+        gpd.read_file(states_path).query("NAME == 'Louisiana'").to_crs("EPSG:4326")
+    )
+    geometry = louisiana.geometry.iloc[0]
     west, south, east, north = geometry.bounds
     longitude, latitude = np.meshgrid(
         np.linspace(west, east, 500), np.linspace(north, south, 500)
@@ -108,9 +224,6 @@ def flood_charts(
     transform = from_bounds(
         west - dx / 2, south - dy / 2, east + dx / 2, north + dy / 2, 500, 500
     )
-    louisiana = (
-        gpd.read_file(states_path).query("NAME == 'Louisiana'").to_crs("EPSG:4326")
-    )
     with tempfile.TemporaryDirectory() as directory:
         raster_path = Path(directory) / "louisiana-flood-depth.tif"
         with rasterio.open(
@@ -127,41 +240,36 @@ def flood_charts(
         ) as raster:
             raster.write(depth, 1)
         with rasterio.open(raster_path) as raster:
-            image = plt.imshow(
+            fig, ax, cax = new_map(4.8, legend=True)
+            image = ax.imshow(
                 raster.read(1, masked=True),
                 extent=plotting_extent(raster),
-                cmap="Blues",
+                cmap=POPULATION_CMAP,
                 vmin=0,
             )
-        plt.colorbar(
-            image,
-            label="Flood depth (inches)",
-            orientation="horizontal",
-            shrink=0.4,
-            pad=0.08,
-        )
-        louisiana.boundary.plot(
-            ax=plt.gca(), color="#555555", linewidth=0.5, aspect=None
-        )
-        plt.axis("off")
-        plt.savefig(output / "louisiana-flood-depth.png", dpi=150, bbox_inches="tight")
-        plt.close()
+        louisiana.boundary.plot(ax=ax, color=OUTLINE, linewidth=0.5, aspect=None)
+        small_colorbar(fig, cax, image, "Flood depth (inches)")
+        save(fig, output / "louisiana-flood-depth.png")
         exposed = pe.assign_population(raster_path, worldpop)
+    fig, ax, _ = new_map(4.8)
     exposed.population.plot(
-        cmap=LinearSegmentedColormap.from_list("population", ["#e5e5e5", "#999999"]),
+        ax=ax,
+        cmap=LinearSegmentedColormap.from_list("context", [NO_DATA, OUTLINE]),
         robust=True,
         add_labels=False,
         add_colorbar=False,
     )
     exposed.population.where(exposed.footprint > 6).plot(
-        cmap=LinearSegmentedColormap.from_list("flooded", ["#c6dbef", "#08306b"]),
+        ax=ax,
+        cmap=LinearSegmentedColormap.from_list("flooded", ORANGE_RAMP[2:5]),
         robust=True,
         add_labels=False,
         add_colorbar=False,
     )
-    plt.axis("off")
-    plt.savefig(output / "louisiana-population.png", dpi=150, bbox_inches="tight")
-    plt.close()
+    louisiana.boundary.plot(ax=ax, color=OUTLINE, linewidth=0.5, aspect=None)
+    ax.set_aspect("equal")
+    ax.set_axis_off()
+    save(fig, output / "louisiana-population.png")
 
 
 def coastlines(path: Path) -> gpd.GeoSeries:
@@ -200,14 +308,13 @@ def grid_points_chart(coast_path: Path, output: Path) -> None:
     lon, lat = np.meshgrid(
         np.linspace(-np.pi, np.pi, 100), np.linspace(-np.pi / 2, np.pi / 2, 50)
     )
-    fig, ax = plt.subplots(
-        figsize=(5, 5), subplot_kw={"projection": "3d", "computed_zorder": False}
-    )
+    fig = plt.figure(figsize=(WIDTH, WIDTH), facecolor="white")
+    ax = fig.add_axes((0, 0, 1, 1), projection="3d", computed_zorder=False)
     ax.plot_surface(
         np.cos(lat) * np.cos(lon),
         np.cos(lat) * np.sin(lon),
         np.sin(lat),
-        color="#f4f6f7",
+        color="white",
         edgecolor="none",
         shade=False,
         zorder=1,
@@ -222,8 +329,8 @@ def grid_points_chart(coast_path: Path, output: Path) -> None:
             np.where(front, cx, np.nan),
             np.where(front, cy, np.nan),
             np.where(front, cz, np.nan),
-            color="#8ba4b5",
-            linewidth=0.5,
+            color=OUTLINE,
+            linewidth=0.6,
             zorder=2,
         )
     visible = x * np.cos(np.radians(20)) + z * np.sin(np.radians(20)) > 0
@@ -231,18 +338,17 @@ def grid_points_chart(coast_path: Path, output: Path) -> None:
         x[visible],
         y[visible],
         z[visible],
-        color="#175a96",
-        s=2,
+        color=ORANGE_RAMP[3],
+        s=4,
         linewidths=0,
         depthshade=False,
         zorder=3,
     )
     ax.set_proj_type("ortho")
     ax.view_init(elev=20, azim=0)
-    ax.set_box_aspect((1, 1, 1), zoom=1.8)
+    ax.set_box_aspect((1, 1, 1), zoom=1.55)
     ax.set_axis_off()
-    fig.savefig(output / "grid-points.png", dpi=150, bbox_inches="tight", pad_inches=0)
-    plt.close(fig)
+    save(fig, output / "grid-points.png")
 
 
 def globe_cells(data: pd.DataFrame, *, heat: bool = False) -> np.ndarray:
@@ -289,9 +395,8 @@ def globe_cells(data: pd.DataFrame, *, heat: bool = False) -> np.ndarray:
     rows = 360 - np.rint(latitude * 4).astype(int)
     values = data.population.to_numpy()
     if heat:
-        values = np.where(
-            data.utci_max_c.isna(), np.nan, np.where(data.utci_max_c >= 46, values, -1)
-        )
+        no_data = data.utci_max_c.isna() | data.population.isna()
+        values = np.where(no_data, np.nan, np.where(data.utci_max_c >= 46, values, -1))
     cells[rows, columns] = values
     return cells
 
@@ -314,7 +419,7 @@ def globe_chart(
     """
     cells = globe_cells(data, heat=heat)
     elevation = np.radians(20)
-    axis = (np.arange(1600) + 0.5) * 2 / 1600 - 1
+    axis = (np.arange(2400) + 0.5) * 2 / 2400 - 1
     u, v = np.meshgrid(axis, axis)
     inside = u**2 + v**2 < 1
     depth = np.sqrt(np.maximum(0, 1 - u**2 - v**2))
@@ -326,17 +431,13 @@ def globe_chart(
         360 - np.rint(latitude * 4).astype(int),
         (np.rint(longitude * 4).astype(int) + 720) % 1440,
     ]
-    colors = plt.get_cmap("viridis_r")(np.linspace(0, 1, 256))
-    strength = 0.18 + 0.82 * np.linspace(0, 1, 256) ** 0.8
-    colors[:, :3] = colors[:, :3] * strength[:, None] + (1 - strength[:, None])
-    cmap = LinearSegmentedColormap.from_list("population", colors)
+    cmap = POPULATION_CMAP
     norm = LogNorm(vmin=101, vmax=10_000_001, clip=True)
     rgba = cmap(norm(np.maximum(np.nan_to_num(people, nan=0), 0) + 1))
-    rgba[people == -1] = mpl.colors.to_rgba("#c6ced3")
-    rgba[np.isnan(people)] = mpl.colors.to_rgba("#f4f6f7")
+    rgba[people == -1] = mpl.colors.to_rgba(CONTEXT)
+    rgba[np.isnan(people)] = mpl.colors.to_rgba(NO_DATA)
     rgba[~inside, 3] = 0
-    fig = plt.figure(figsize=(5.77, 6.25))
-    ax = fig.add_axes((0.04, 0.105, 0.92, 0.85))
+    fig, ax, cax = new_map(6.1, legend=True)
     ax.imshow(rgba, origin="lower", extent=(-1, 1, -1, 1), interpolation="nearest")
     for coast in coastlines(coast_path):
         coords = np.radians(np.asarray(coast.coords))
@@ -347,23 +448,19 @@ def globe_chart(
         ax.plot(
             np.where(front, cy, np.nan),
             np.where(front, -cx * np.sin(elevation) + cz * np.cos(elevation), np.nan),
-            color="#8ba4b5",
-            linewidth=0.5,
+            color=OUTLINE,
+            linewidth=0.6,
         )
     ax.set(xlim=(-1, 1), ylim=(-1, 1), aspect="equal")
-    ax.set_axis_off()
-    bar = fig.colorbar(
+    small_colorbar(
+        fig,
+        cax,
         mpl.cm.ScalarMappable(norm=norm, cmap=cmap),
-        cax=fig.add_axes((0.27, 0.065, 0.46, 0.015)),
-        orientation="horizontal",
+        "Estimated people per cell",
+        [101, 1_001, 10_001, 100_001, 1_000_001, 10_000_001],
+        ["0-100", "1k", "10k", "100k", "1m", "10m+"],
     )
-    bar.set_ticks([101, 1_001, 10_001, 100_001, 1_000_001, 10_000_001])
-    bar.set_ticklabels(["0-100", "1k", "10k", "100k", "1m", "10m+"])
-    bar.ax.minorticks_off()
-    bar.ax.tick_params(labelsize=8, length=2)
-    bar.set_label("Estimated people per cell", fontsize=9, labelpad=2)
-    fig.savefig(output, dpi=300, facecolor="white")
-    plt.close(fig)
+    save(fig, output)
 
 
 def main() -> None:
@@ -378,22 +475,24 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--census", type=Path)
-    parser.add_argument("--mask", type=Path)
     parser.add_argument("--coast", type=Path)
     parser.add_argument("--worldpop", type=Path)
     parser.add_argument(
         "--grid", type=Path, help="Precomputed WorldPop quarter-degree CSV"
     )
     parser.add_argument(
-        "--utci", type=Path, help="Peak UTCI CSV from docs_chart_utci.py"
+        "--utci",
+        type=Path,
+        default=UTCI,
+        help="Peak UTCI CSV shared with the hottest day notebook",
     )
     args = parser.parse_args()
     required = {
         "states": ["census", "worldpop"],
-        "flood": ["census", "mask", "worldpop"],
+        "flood": ["census", "worldpop"],
         "grid": ["coast"],
         "population": ["coast"],
-        "heat": ["coast", "utci"],
+        "heat": ["coast"],
     }[args.chart]
     if args.chart in {"population", "heat"} and not (args.grid or args.worldpop):
         parser.error("population and heat require --grid or --worldpop")
@@ -404,7 +503,7 @@ def main() -> None:
     if args.chart == "states":
         states_charts(args.census, args.worldpop, args.output)
     elif args.chart == "flood":
-        flood_charts(args.census, args.mask, args.worldpop, args.output)
+        flood_charts(args.census, args.worldpop, args.output)
     elif args.chart == "grid":
         grid_points_chart(args.coast, args.output)
     else:
@@ -416,11 +515,9 @@ def main() -> None:
         if args.chart == "heat":
             heat = pd.read_csv(args.utci)
             heat["longitude"] = (heat["longitude"] + 180) % 360 - 180
-            population = population.dropna(subset=["population"])
-            heat = heat.merge(
-                population[["longitude", "latitude"]], validate="one_to_one"
+            population = pe.assign_population(
+                heat, population, allow_missing_population_data=True
             )
-            population = pe.assign_population(heat, population)
         globe_chart(
             population,
             args.coast,

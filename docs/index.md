@@ -87,7 +87,7 @@ footprints = gpd.read_file("states.geojson")
 
 ```{image} images/us-states-outline.png
 :alt: Outlines of the 48 contiguous U.S. states.
-:width: 577px
+:width: 100%
 ```
 
 ```python
@@ -97,7 +97,7 @@ exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 
 ```{image} images/us-states-population.png
 :alt: WorldPop 2020 residential population estimates for the 48 contiguous U.S. states.
-:width: 577px
+:width: 100%
 ```
 
 ## Raster band footprints
@@ -115,7 +115,10 @@ exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 
 This simulated example shows fictional flood depths in Louisiana.
 
-![Simulated flood depths across Louisiana, with a scale in inches.](images/louisiana-flood-depth.png)
+```{image} images/louisiana-flood-depth.png
+:alt: Simulated flood depths across Louisiana, with a scale in inches.
+:width: 100%
+```
 
 For a GeoTIFF, `assign_population()` returns an xarray Dataset with the footprint
 value and population estimate for each cell. This example highlights cells
@@ -125,7 +128,10 @@ where the simulated flood exceeds six inches:
 affected = exposed.population.where(exposed.footprint > 6)
 ```
 
-![WorldPop 2020 population estimates, with those in the simulated flood area in blue.](images/louisiana-population.png)
+```{image} images/louisiana-population.png
+:alt: WorldPop 2020 population estimates for Louisiana, with those in the simulated flood area in orange.
+:width: 100%
+```
 
 ## Gridded footprints
 
@@ -143,7 +149,10 @@ latitude = np.arange(-85, 90, 5)
 grid = np.meshgrid(longitude, latitude)
 ```
 
-![Evenly spaced longitude and latitude points on a globe.](images/grid-points.png)
+```{image} images/grid-points.png
+:alt: Evenly spaced longitude and latitude points on a globe.
+:width: 100%
+```
 
 You can add up population estimates for each grid cell with
 `sum_population_to_grid()`. The `cell_size` option sets the width and height in
@@ -155,7 +164,7 @@ population = pe.sum_population_to_grid("worldpop-global-1km:2020", cell_size=0.2
 
 ```{image} images/worldpop-quarter-degree.png
 :alt: WorldPop 2020 population estimates in quarter-degree cells on a globe.
-:width: 577px
+:width: 100%
 ```
 
 The result always covers the whole globe, so it lines up with a table of
@@ -177,19 +186,25 @@ exposed = pe.assign_population(
 extreme = exposed.loc[exposed["utci_max_c"] >= 46]
 ```
 
-Missing is not zero. Cells with no population data at all, such as open ocean
-or places the source does not reach, come back as `NaN`, with a
-`population_data_fraction` of 0. A real zero stays `0`. Without
-`allow_missing_population_data=True`, `assign_population()` raises
-`MissingPopulationDataError` if a footprint row lands on a `NaN` cell, so you
-choose what to do about it. Sums and averages skip `NaN`, so people counts are
-unchanged. The `population_data_fraction` and `population_data_complete`
-columns are copied onto the result, and `exposed.attrs` records the source and
-the grid.
+Count the people in each of the standard UTCI heat-stress categories:
+
+```python
+import numpy as np
+
+bins = [-np.inf, 26, 32, 38, 46, np.inf]
+labels = ["Below 26", "26-32", "32-38", "38-46", "46 and above"]
+exposed["category"] = pd.cut(exposed["utci_max_c"], bins, labels=labels, right=False)
+
+summary = (
+    exposed.groupby("category", observed=False)["population"].sum().to_frame("people")
+)
+summary["percent"] = (100 * summary["people"] / summary["people"].sum()).round(1)
+print(summary.round({"people": 0}))
+```
 
 ```{image} images/worldpop-extreme-heat.png
 :alt: Estimated residential population in cells with peak UTCI at or above 46 degrees Celsius on July 22, 2024.
-:width: 577px
+:width: 100%
 ```
 
 ```{toctree}
@@ -200,10 +215,19 @@ api
 
 ## Input options
 
-```{eval-rst}
-.. autofunction:: population_exposure.assign_population
-   :no-index:
-```
+| Option | Description |
+| --- | --- |
+| `footprint` | The area to count people in: a pandas table, a GeoDataFrame, a path to a GeoTIFF, or an open Rasterio reader. |
+| `population` | For a table footprint, a pandas table. Otherwise a population GeoTIFF path, a `PopulationGrid`, or a catalog choice such as `"worldpop-global-1km:2020"`. |
+| `cell_columns` | The key column or columns that match table rows. Table footprints only. |
+| `population_column` | Name of the population column or raster variable to add. Defaults to `"population"`. |
+| `antimeridian` | `"error"` (default) rejects vector shapes that cross the 180° line. `"split"` fixes them for the calculation only. |
+| `allow_overlaps` | `True` allows vector polygons that overlap each other. |
+| `allow_reprojection` | `True` converts to a matching coordinate system instead of raising an error. Vector and raster footprints only. |
+| `allow_partial_coverage` | `True` allows a footprint that reaches outside the population raster and reports how much was covered. |
+| `allow_missing_population_data` | `True` allows footprints with no population values anywhere under them. The result is `NaN`, not zero. |
+| `footprint_band` | Band number to use, starting at 1, for a raster footprint with more than one band. |
+| `conservation_tolerance` | How far the two raster totals may differ, as a share of the total. Raster footprints only. Defaults to `1e-6`, or `1e-3` with reprojection. |
 
 ## Links
 
