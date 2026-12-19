@@ -43,6 +43,13 @@
       "count": 2
     },
     {
+      "path": "tests/test_notebooks_target.py",
+      "tool": "ruff",
+      "rule": "S603",
+      "reason": "fixed argument list, no shell",
+      "count": 1
+    },
+    {
       "path": "tests/test_populations.py",
       "tool": "ty",
       "rule": "arg-type",
