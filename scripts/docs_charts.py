@@ -476,7 +476,8 @@ def check_counts(data: pd.DataFrame) -> pd.DataFrame:
         The same table, unchanged.
 
     Raises:
-        ValueError: If a count is not a number, is negative, or is infinite.
+        ValueError: If a count is not a number, is true or false, is negative,
+            or is infinite.
 
     Examples:
         >>> frame = pd.DataFrame({"population": [1.0, None, 0.0]})
@@ -487,6 +488,8 @@ def check_counts(data: pd.DataFrame) -> pd.DataFrame:
         ...
         ValueError: Population counts must not be negative.
     """
+    if data["population"].map(lambda value: isinstance(value, (bool, np.bool_))).any():
+        raise ValueError("Population counts must be numbers, not True or False.")
     counts = pd.to_numeric(data["population"], errors="coerce")
     if (counts.isna() & data["population"].notna()).any():
         raise ValueError("Population counts must be numbers.")
