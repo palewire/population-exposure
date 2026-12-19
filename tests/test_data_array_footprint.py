@@ -169,6 +169,23 @@ def test_an_unused_fill_value_keeps_the_values_uncopied() -> None:
 
 
 @pytest.mark.component
+@pytest.mark.component
+@pytest.mark.parametrize(
+    "geo_transform",
+    ["nan 1 0 5 0 -1", "10 inf 0 5 0 -1", "10 1 0 5 0 -inf", "10 1 0 nan 0 -1"],
+)
+def test_a_stored_grid_that_is_not_finite_is_ignored(
+    tmp_path: Path, population: Path, geo_transform: str
+) -> None:
+    tif = write_tif(tmp_path / "footprint.tif", FLOAT_VALUES, nodata=np.nan)
+    array = footprint_array(FLOAT_VALUES)
+    array.coords["spatial_ref"].attrs["GeoTransform"] = geo_transform
+
+    result = assign_population(array, population)
+
+    xr.testing.assert_equal(result, assign_population(tif, population))
+
+
 def test_the_values_are_read_only_once(
     population: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

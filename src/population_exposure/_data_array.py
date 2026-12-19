@@ -410,7 +410,7 @@ def _stored_transform(array: xr.DataArray) -> Affine | None:
 
     Results of ``assign_population`` and files written by rioxarray store the
     grid there. It is returned only when it has no rotation and north is at the
-    top. Whether it still fits the cell centers is checked later, axis by axis,
+    top, with every number finite. Whether it still fits the cell centers is checked later, axis by axis,
     because slicing an array keeps the old attribute.
 
     Args:
@@ -441,6 +441,8 @@ def _stored_transform(array: xr.DataArray) -> Affine | None:
         numbers = [float(part) for part in text.split()]
         transform = Affine.from_gdal(*numbers)
     except (TypeError, ValueError):
+        return None
+    if not np.all(np.isfinite(numbers)):
         return None
     if transform.b != 0 or transform.d != 0:
         return None
