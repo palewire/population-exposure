@@ -28,6 +28,10 @@ from population_exposure._crs import (
     require_matching_crs,
     transform_geometries,
 )
+from population_exposure._data_array import (
+    DataArrayFootprint,
+    reject_footprint_band,
+)
 from population_exposure._errors import MissingPopulationDataError
 from population_exposure._raster_checks import ConservationTolerance, RasterChecks
 
@@ -221,7 +225,7 @@ def _footprint_values(reader: DatasetReader, band: int) -> np.ndarray:
 
 
 def assign_raster_population(
-    footprint: RasterSource,
+    footprint: RasterSource | xr.DataArray,
     population: PopulationSource,
     *,
     population_column: str,
@@ -256,12 +260,13 @@ def assign_raster_population(
     at all.
 
     Args:
-        footprint: A footprint GeoTIFF path or open Rasterio reader.
+        footprint: A footprint GeoTIFF path, open Rasterio reader, or
+            two-dimensional xarray DataArray with a ``spatial_ref`` coordinate.
         population: A population-count raster path, a ``PopulationGrid``, or a
             catalog choice.
         population_column: Name of the population variable in the result.
         footprint_band: The footprint band number, starting at 1, or None for a
-            footprint raster with one band.
+            footprint raster with one band. It must be None for a DataArray.
         conservation_tolerance: How far apart the two population totals may be, as a
             share of the total. The totals are the population under the footprint,
             and the population after it is moved onto the footprint
@@ -282,7 +287,8 @@ def assign_raster_population(
         ValueError: If a raster cannot be used, if the footprint raster is
             rotated, if ``population_column`` is a name the result already
             uses (``"footprint"``, ``"x"``, ``"y"`` or ``"spatial_ref"``), if a
-            64-bit footprint value is too large to keep exactly, or if
+            DataArray footprint cannot be used or is given a ``footprint_band``,
+            if a 64-bit footprint value is too large to keep exactly, or if
             population was lost or added while moving it onto the footprint
             grid by more than the allowed difference.
 
@@ -305,9 +311,7 @@ def assign_raster_population(
             f"footprint, because the result already uses that name. The names "
             f"{names} are taken."
         )
-    footprint_source = normalize_raster_source(footprint, parameter="footprint")
-
-    with open_raster(footprint_source, parameter="footprint") as footprint_reader:
+    with _open_footprint(footprint, footprint_band) as footprint_reader:
         checks = RasterChecks(footprint_reader)
         selected_band = checks.select_footprint_band(footprint_band)
         checks.validate_grid(name="footprint")
@@ -434,6 +438,45 @@ def assign_raster_population(
         },
         attrs,
     )
+
+
+@contextmanager
+def _open_footprint(
+    footprint: RasterSource | xr.DataArray,
+    footprint_band: int | None,
+) -> Generator[DatasetReader]:
+    """Open a footprint raster, whether it is a file, a reader or a DataArray.
+
+    A DataArray is checked and written to a GeoTIFF in memory first, so the
+    rest of the raster code reads it exactly as it reads a file.
+
+    Args:
+        footprint: A GeoTIFF path, an open Rasterio reader, or an xarray
+            DataArray.
+        footprint_band: The band number given by the caller, which must be
+            None for a DataArray.
+
+    Yields:
+        rasterio.io.DatasetReader: An open reader for the footprint. The
+        helpers this calls raise a ``TypeError`` if the footprint is not a
+        supported type or a DataArray does not hold numbers, and a
+        ``ValueError`` if the footprint cannot be used.
+
+    Examples:
+        >>> with _open_footprint(  # doctest: +SKIP
+        ...     "footprint.tif", None
+        ... ) as reader:
+        ...     reader.count
+        1
+    """
+    if isinstance(footprint, xr.DataArray):
+        reject_footprint_band(footprint_band)
+        with DataArrayFootprint.from_data_array(footprint).open() as reader:
+            yield reader
+        return
+    source = normalize_raster_source(footprint, parameter="footprint")
+    with open_raster(source, parameter="footprint") as reader:
+        yield reader
 
 
 def normalize_raster_source(source: RasterSource, *, parameter: str) -> RasterSource:
