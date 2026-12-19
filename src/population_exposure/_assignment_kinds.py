@@ -682,7 +682,9 @@ def _pick_xarray_dataset(footprint: xr.Dataset) -> _Kind:
         ...
         TypeError: footprint is an xarray Dataset, which can hold several layers, so it is unclear which one is the footprint. Pass one layer as a DataArray, for example footprint['depth']. Its layers are: 'depth'.
     """
-    names = [str(name) for name in footprint.data_vars]
+    # Keep the names as they are, so a name such as 1 is shown as 1, the key
+    # that works, not as the text '1'.
+    names = list(footprint.data_vars)
     example = names[0] if names else "name"
     listed = ", ".join(repr(name) for name in names) or "none"
     raise TypeError(
