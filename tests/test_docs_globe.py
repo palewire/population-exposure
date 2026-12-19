@@ -1,17 +1,20 @@
 """Tests for the home page globe's data."""
 
+import importlib.util
+
 import numpy as np
 import pandas as pd
 import pytest
 
-# isobands needs the GDAL Python bindings, which are not in the lock file.
-pytest.importorskip("osgeo")
-pytest.importorskip("isobands")
-pytest.importorskip("shapely")
-
-from shapely.geometry import shape
-
 from scripts.docs_globe import CATEGORIES, category_shares, contour_bands
+
+# isobands needs the GDAL Python bindings, which are not in the lock file, so
+# only the contour tests are skipped when they are missing.
+needs_gdal = pytest.mark.skipif(
+    importlib.util.find_spec("osgeo") is None
+    or importlib.util.find_spec("isobands") is None,
+    reason="isobands needs the GDAL Python bindings",
+)
 
 
 @pytest.mark.unit
@@ -29,7 +32,10 @@ def test_category_shares_skips_missing_values():
 
 
 @pytest.mark.unit
+@needs_gdal
 def test_contour_bands_reach_both_edges_of_the_map():
+    from shapely.geometry import shape
+
     longitude = np.arange(0, 360, 90.0)
     latitude = np.array([90.0, 0.0, -90.0])
     utci = np.full((3, 4), 40.0)
@@ -41,6 +47,7 @@ def test_contour_bands_reach_both_edges_of_the_map():
 
 
 @pytest.mark.unit
+@needs_gdal
 def test_contour_bands_leave_out_missing_cells():
     longitude = np.arange(0, 360, 90.0)
     latitude = np.array([90.0, 0.0, -90.0])

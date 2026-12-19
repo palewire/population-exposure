@@ -13,9 +13,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import thermofeel as tf
 import xarray as xr
-from earthkit.meteo import solar, wind
 
 ERA5 = "gs://gcp-public-data-arco-era5/ar/full_37-1h-0p25deg-chunk-1.zarr-v3"
 FIELDS = {
@@ -69,6 +67,10 @@ def daily_peak(era5: xr.Dataset, day: pd.Timestamp) -> np.ndarray:
     Examples:
         >>> daily_peak(era5, pd.Timestamp("2024-07-22"))  # doctest: +SKIP
     """
+    # Imported here so the helpers below can be tested without these packages.
+    import thermofeel as tf
+    from earthkit.meteo import solar, wind
+
     hours = era5[list(FIELDS.values())].sel(
         time=slice(day, day + pd.Timedelta(hours=23))
     )

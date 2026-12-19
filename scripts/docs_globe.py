@@ -12,7 +12,6 @@ import argparse
 import json
 from pathlib import Path
 
-import isobands
 import numpy as np
 import pandas as pd
 import shapely
@@ -77,6 +76,9 @@ def contour_bands(
         >>> [f["properties"]["category"] for f in bands["features"]]
         [0, 1, 2, 3, 4]
     """
+    # Imported here because isobands needs the GDAL Python bindings.
+    import isobands
+
     # Put longitudes in order from -180, and repeat the first column at 180 so
     # the bands reach the edge of the map.
     wrapped = np.where(longitude >= 180, longitude - 360, longitude)
