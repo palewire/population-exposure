@@ -192,6 +192,21 @@ def test_a_sliced_single_row_or_column_keeps_the_stored_cell_size(
     xr.testing.assert_identical(result, assign_population(tif, population))
 
 
+def test_a_one_row_result_sliced_across_keeps_both_cell_sizes(
+    tmp_path: Path, population: Path
+) -> None:
+    row = write_tif(tmp_path / "row.tif", FLOAT_VALUES[:1], nodata=np.nan)
+    first = assign_population(row, population)
+    part = first["footprint"].isel(x=slice(1, 3))
+    tif = write_tif(
+        tmp_path / "part.tif", FLOAT_VALUES[:1, 1:3], west=11.0, nodata=np.nan
+    )
+
+    result = assign_population(part, population)
+
+    xr.testing.assert_identical(result, assign_population(tif, population))
+
+
 def test_float32_coordinates_with_rounding_are_accepted(population: Path) -> None:
     values = np.ones((30, 30), dtype="float32")
     array = footprint_array(values, west=9.0, north=6.0, size=0.1)
@@ -315,6 +330,29 @@ def test_missing_coordinate_values_are_refused(population: Path) -> None:
     array = footprint_array(FLOAT_VALUES).drop_vars("longitude")
 
     with pytest.raises(ValueError, match="no coordinate values for its 'longitude'"):
+        assign_population(array, population)
+
+
+def test_coordinates_on_the_wrong_dimension_are_refused(population: Path) -> None:
+    array = xr.DataArray(
+        np.zeros((2, 3)),
+        dims=("y", "x"),
+        coords={
+            "x": ("y", [10.5, 11.5]),
+            "y": ("x", [4.5, 3.5, 2.5]),
+            "spatial_ref": spatial_ref(),
+        },
+    )
+
+    with pytest.raises(ValueError, match="must run along the 'y' dimension"):
+        assign_population(array, population)
+
+
+@pytest.mark.parametrize("dim", ["latitude", "longitude"])
+def test_an_empty_selection_is_refused(population: Path, dim: str) -> None:
+    array = footprint_array(FLOAT_VALUES).isel({dim: slice(0, 0)})
+
+    with pytest.raises(ValueError, match=f"no cells along '{dim}'"):
         assign_population(array, population)
 
 

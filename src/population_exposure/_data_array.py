@@ -350,8 +350,9 @@ def _axis(array: xr.DataArray, name: Hashable) -> _Axis:
         The cell centers along that dimension.
 
     Raises:
-        ValueError: If the dimension has no coordinate values, or they are not
-            finite numbers.
+        ValueError: If the dimension has no cells, has no coordinate values,
+            has coordinate values laid along another dimension, or they are
+            not finite numbers.
 
     Examples:
         >>> import xarray as xr
@@ -365,7 +366,21 @@ def _axis(array: xr.DataArray, name: Hashable) -> _Axis:
             "dimension. Each dimension needs the map position of each cell "
             "center."
         )
-    raw = array.coords[name].to_numpy()
+    coordinate = array.coords[name]
+    if coordinate.dims != (name,):
+        laid_along = ", ".join(repr(dim) for dim in coordinate.dims) or "none"
+        raise ValueError(
+            f"The footprint DataArray's {name!r} coordinate must run along the "
+            f"{name!r} dimension, but it runs along {laid_along}. Rebuild the "
+            "array so each coordinate labels its own dimension."
+        )
+    if array.sizes[name] == 0:
+        raise ValueError(
+            f"The footprint DataArray has no cells along {name!r}. Check the "
+            "selection that made it, for example a .sel() range that missed "
+            "the grid."
+        )
+    raw = coordinate.to_numpy()
     if raw.dtype.kind not in "iuf":
         raise ValueError(
             f"The footprint DataArray's {name!r} coordinate must hold numbers, "
