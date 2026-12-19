@@ -12,8 +12,13 @@
         font: 14px/1.35 Arial, Helvetica, sans-serif;
         overflow: hidden;
       }
-      #map { height: 100%; position: absolute; width: 100%; }
+      #map { height: 100%; opacity: 0; position: absolute; transition: opacity 0.8s ease; width: 100%; }
+      /* The map stays hidden until the globe and columns are drawn, so nobody
+         sees the flat map first. */
+      body.ready #map, body.ready .panel { opacity: 1; }
       .panel {
+        opacity: 0;
+        transition: opacity 0.8s ease;
         background: rgba(255, 255, 255, 0.94);
         border-radius: 4px;
         box-sizing: border-box;
@@ -42,7 +47,7 @@
         width: 0;
       }
       .percent { color: #222222; font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
-      @media (prefers-reduced-motion: reduce) { .bar { transition: none; } }
+      @media (prefers-reduced-motion: reduce) { .bar, #map, .panel { transition: none; } }
       /* Narrower than this, the bars sit under the globe instead of beside it. */
       @media (max-width: 900px) {
         .panel {
@@ -84,12 +89,15 @@
 
       const map = new MapLibreMap({
         container: "map",
-        style: "https://tiles.openfreemap.org/styles/positron",
         center: [0, LATITUDE],
         zoom: 1.5,
         pitch: PITCH,
         interactive: false,
         attributionControl: false,
+      });
+      // Ask for the globe in the style itself, so the first frame is already round.
+      map.setStyle("https://tiles.openfreemap.org/styles/positron", {
+        transformStyle: (_, style) => ({ ...style, projection: { type: "globe" } }),
       });
 
       // Size the globe to the space the controls leave free. MapLibre's zoom does
@@ -246,6 +254,10 @@
         fitGlobe();
         window.addEventListener("resize", fitGlobe);
         show(0);
+        // Fade the map in once the first full frame has been drawn.
+        const reveal = () => document.body.classList.add("ready");
+        map.once("idle", reveal);
+        window.setTimeout(reveal, 8000);
 
         let timer = null;
         if (!reduceMotion) {
