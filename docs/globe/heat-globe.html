@@ -120,9 +120,9 @@
       map.on("load", async () => {
         map.setProjection({ type: "globe" });
         const { categories, days } = await (await fetch("heat-globe.json")).json();
-        // Keep country names only, and put the heat bands under them.
+        // Hide every label, and put the heat bands under where they would be.
         map.getStyle().layers.forEach((layer) => {
-          if (layer.type === "symbol" && !layer.id.includes("country")) {
+          if (layer.type === "symbol") {
             map.setLayoutProperty(layer.id, "visibility", "none");
           }
         });
