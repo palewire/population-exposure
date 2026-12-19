@@ -23,7 +23,7 @@ import population_exposure as pe
 # Cutoffs and wording follow the Reuters Climate Monitor, as in the notebook.
 # Colors are the shared orange scale from scripts/docs_charts.py.
 CATEGORIES = [
-    {"label": "Little or no stress", "low": -np.inf, "high": 26},
+    {"label": "Little or none", "low": -np.inf, "high": 26},
     {"label": "Moderate", "low": 26, "high": 32},
     {"label": "Strong", "low": 32, "high": 38},
     {"label": "Very strong", "low": 38, "high": 46},
