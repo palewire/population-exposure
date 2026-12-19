@@ -43,7 +43,7 @@ TURNED_ON = {
     "conservation_tolerance": 0.0,
 }
 VECTOR_ONLY = ("antimeridian", "allow_overlaps")
-SPATIAL_ONLY = ("allow_partial_coverage", "allow_missing_population_data")
+SPATIAL_ONLY = ("allow_partial_coverage",)
 VECTOR_AND_RASTER = (*SPATIAL_ONLY, "allow_reprojection")
 # The rejections that have always existed, written out by hand: the kind of
 # footprint, the option, and the exact message.
@@ -137,7 +137,7 @@ ACCEPTED_BY = {
     "antimeridian": {"vector"},
     "allow_overlaps": {"vector"},
     "allow_partial_coverage": {"vector", "raster"},
-    "allow_missing_population_data": {"vector", "raster"},
+    "allow_missing_population_data": {"table", "vector", "raster"},
     "allow_reprojection": {"vector", "raster"},
     "footprint_band": {"raster"},
     "conservation_tolerance": {"raster"},

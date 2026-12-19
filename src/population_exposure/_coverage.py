@@ -30,9 +30,13 @@ if TYPE_CHECKING:
 # forgives that, and is far too small to hide a real sliver of missing ground.
 COVERAGE_TOLERANCE = 1e-4
 
-# Rounding noise allowed when comparing the area of cells that have data with
-# the area they should cover. It is a share of one cell's area.
-_AREA_ROUNDING = 1e-9
+# A cell, feature or footprint counts as having complete data when the area
+# missing is under this share of one source pixel. Measuring in source pixels
+# keeps the rule the same at any output cell size. Real files hold rounding
+# noise well under a millionth of a pixel (WorldPop does, for example), and one
+# thousandth of a pixel is far too small to hide a real gap in the data.
+# The grid, vector and raster paths all use this one number.
+DATA_COMPLETE_TOLERANCE = 0.001
 
 # The largest number just below 1. It stops a share that is not complete from
 # rounding up to a complete-looking 1.0.
@@ -235,8 +239,57 @@ class RasterCoverage:
         supported = np.asarray(valid_cells, dtype=float) * cell_area
         needed = self.required_data_areas(geometries)
         return (np.asarray(valid_cells) > 0) & (
-            needed - supported <= _AREA_ROUNDING * cell_area
+            needed - supported <= DATA_COMPLETE_TOLERANCE * cell_area
         )
+
+    def data_fractions(
+        self,
+        valid_cells: np.ndarray,
+        geometries: np.ndarray,
+    ) -> np.ndarray:
+        """Return the share of each shape's area that has real population values.
+
+        This is the one place that measures data support, so the grid, vector
+        and raster paths agree. No-data cells and area outside the raster both
+        count as having no data. The share is measured on the flat map of the
+        raster, not on the ground, and it is not a share of the population.
+
+        Args:
+            valid_cells: The count of cells with values under each shape, in
+                whole and partial cells, from exactextract.
+            geometries: An array of shapes in the raster's coordinate system.
+
+        Returns:
+            numpy.ndarray: One share from 0 to 1 per shape. It is exactly 1
+            when ``population_data_complete`` says so, and just under 1 otherwise, so the
+            share and the "complete" flag can never disagree.
+
+        Examples:
+            >>> import numpy as np
+            >>> import rasterio
+            >>> from shapely.geometry import box
+            >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+            ...     RasterCoverage(raster).data_fractions(
+            ...         np.array([1.0]),
+            ...         np.asarray([box(0, 0, 1, 1)], dtype=object),
+            ...     )
+            array([1.])
+        """
+        cell_area = abs(self.dataset.transform.determinant)
+        areas = np.asarray(shapely.area(geometries), dtype=float)
+        supported = np.asarray(valid_cells, dtype=float) * cell_area
+        fractions = np.clip(
+            np.divide(
+                supported,
+                areas,
+                out=np.zeros(len(areas), dtype=float),
+                where=areas > 0,
+            ),
+            0.0,
+            1.0,
+        )
+        complete = self.data_complete(valid_cells, geometries)
+        return np.where(complete, 1.0, np.minimum(fractions, _JUST_BELOW_ONE))
 
     def require_covered(
         self,
@@ -311,7 +364,7 @@ class RasterCoverage:
             f"({population_bounds}). Use a population raster that reaches past the "
             "footprint grid, clip the footprint raster, or allow partial coverage with "
             "pe.assign_population(footprint, population, allow_partial_coverage=True). "
-            "That records 'coverage_fraction' and 'coverage_complete' in "
+            "That records 'population_coverage_fraction' and 'population_coverage_complete' in "
             "attrs['population_assignment'] of the result."
         )
 

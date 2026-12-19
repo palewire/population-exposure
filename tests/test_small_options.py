@@ -188,12 +188,14 @@ def test_footprint_raster_outside_the_grid_with_partial_coverage(
 
     result = pe.assign_population(footprint, population, allow_partial_coverage=True)
 
-    assert result.attrs["population_assignment"]["coverage_fraction"] == 0.0
+    assert result.attrs["population_assignment"]["population_coverage_fraction"] == 0.0
     assert result.attrs["population_assignment"]["aligned_total"] == 0.0
     assert result.attrs["population_assignment"]["covered_total"] == 0.0
-    assert result.attrs["population_assignment"]["coverage_complete"] is False
-    assert result.attrs["population_assignment"]["data_fraction"] == 0.0
-    assert result.attrs["population_assignment"]["data_complete"] is False
+    assert (
+        result.attrs["population_assignment"]["population_coverage_complete"] is False
+    )
+    assert result.attrs["population_assignment"]["population_data_fraction"] == 0.0
+    assert result.attrs["population_assignment"]["population_data_complete"] is False
     _, aligned = raster_arrays(result)
     assert aligned.mask.all()
 

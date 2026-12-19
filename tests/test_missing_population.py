@@ -420,10 +420,10 @@ class TestRasterSupport:
         result = pe.assign_population(footprint, population)
         _, aligned = raster_arrays(result)
 
-        assert result.attrs["population_assignment"]["data_fraction"] == pytest.approx(
-            1.0
-        )
-        assert result.attrs["population_assignment"]["data_complete"] is True
+        assert result.attrs["population_assignment"][
+            "population_data_fraction"
+        ] == pytest.approx(1.0)
+        assert result.attrs["population_assignment"]["population_data_complete"] is True
         assert not np.ma.getmaskarray(aligned).any()
         assert float(aligned.sum()) == pytest.approx(0.0)
 
@@ -458,11 +458,16 @@ class TestRasterSupport:
         )
         _, aligned = raster_arrays(result)
 
-        assert result.attrs["population_assignment"]["data_fraction"] == pytest.approx(
-            0.0
+        assert result.attrs["population_assignment"][
+            "population_data_fraction"
+        ] == pytest.approx(0.0)
+        assert (
+            result.attrs["population_assignment"]["population_data_complete"] is False
         )
-        assert result.attrs["population_assignment"]["data_complete"] is False
-        assert result.attrs["population_assignment"]["coverage_complete"] is True
+        assert (
+            result.attrs["population_assignment"]["population_coverage_complete"]
+            is True
+        )
         assert np.ma.getmaskarray(aligned).all()
 
     def test_the_message_stays_accurate_for_a_partly_covered_grid(
@@ -506,10 +511,12 @@ class TestRasterSupport:
         # The aligned cell reads as a plain 5.0 with nothing masked, so support
         # has to be measured on the population raster's own cells.
         assert bool(np.ma.getmaskarray(aligned).item()) is False
-        assert result.attrs["population_assignment"]["data_fraction"] == pytest.approx(
-            0.5
+        assert result.attrs["population_assignment"][
+            "population_data_fraction"
+        ] == pytest.approx(0.5)
+        assert (
+            result.attrs["population_assignment"]["population_data_complete"] is False
         )
-        assert result.attrs["population_assignment"]["data_complete"] is False
 
     def test_a_coarse_footprint_grid_over_only_nodata_is_refused(
         self,
@@ -536,11 +543,16 @@ class TestRasterSupport:
 
         result = pe.assign_population(footprint, population)
 
-        assert result.attrs["population_assignment"]["data_fraction"] == pytest.approx(
-            0.75
+        assert result.attrs["population_assignment"][
+            "population_data_fraction"
+        ] == pytest.approx(0.75)
+        assert (
+            result.attrs["population_assignment"]["population_data_complete"] is False
         )
-        assert result.attrs["population_assignment"]["data_complete"] is False
-        assert result.attrs["population_assignment"]["coverage_complete"] is True
+        assert (
+            result.attrs["population_assignment"]["population_coverage_complete"]
+            is True
+        )
 
     def test_missing_data_is_refused_before_the_alignment_pass(
         self,
@@ -580,11 +592,13 @@ class TestRasterSupport:
 
         result = pe.assign_population(footprint, population)
 
-        assert result.attrs["population_assignment"]["data_complete"] is False
-        assert result.attrs["population_assignment"]["data_fraction"] < 1.0
-        assert result.attrs["population_assignment"]["data_fraction"] == pytest.approx(
-            1 - 1 / 4096
+        assert (
+            result.attrs["population_assignment"]["population_data_complete"] is False
         )
+        assert result.attrs["population_assignment"]["population_data_fraction"] < 1.0
+        assert result.attrs["population_assignment"][
+            "population_data_fraction"
+        ] == pytest.approx(1 - 1 / 4096)
 
     def test_reaching_past_the_raster_is_refused_by_default(
         self,
@@ -615,13 +629,18 @@ class TestRasterSupport:
         )
 
         assert result.attrs["population_assignment"][
-            "coverage_fraction"
+            "population_coverage_fraction"
         ] == pytest.approx(0.5)
-        assert result.attrs["population_assignment"]["coverage_complete"] is False
-        assert result.attrs["population_assignment"]["data_fraction"] == pytest.approx(
-            0.5
+        assert (
+            result.attrs["population_assignment"]["population_coverage_complete"]
+            is False
         )
-        assert result.attrs["population_assignment"]["data_complete"] is False
+        assert result.attrs["population_assignment"][
+            "population_data_fraction"
+        ] == pytest.approx(0.5)
+        assert (
+            result.attrs["population_assignment"]["population_data_complete"] is False
+        )
         assert result.attrs["population_assignment"]["partial_coverage_allowed"] is True
         assert (
             result.attrs["population_assignment"]["missing_population_data_allowed"]
@@ -688,8 +707,13 @@ class TestRasterSupport:
         assert result.attrs["population_assignment"][
             "conservation_relative_difference"
         ] == (pytest.approx(0.0))
-        assert result.attrs["population_assignment"]["coverage_complete"] is False
-        assert result.attrs["population_assignment"]["data_complete"] is False
+        assert (
+            result.attrs["population_assignment"]["population_coverage_complete"]
+            is False
+        )
+        assert (
+            result.attrs["population_assignment"]["population_data_complete"] is False
+        )
 
 
 class TestOptionDispatch:
@@ -708,13 +732,7 @@ class TestOptionDispatch:
                 allow_missing_population_data=1,
             )
 
-    @pytest.mark.parametrize(
-        "option",
-        ["allow_partial_coverage", "allow_missing_population_data"],
-    )
-    def test_table_footprints_reject_the_raster_backed_options(
-        self, option: str
-    ) -> None:
+    def test_table_footprints_reject_partial_coverage(self) -> None:
         footprint = pd.DataFrame({"cell": ["A"]})
         population = pd.DataFrame({"cell": ["A"], "population": [1.0]})
 
@@ -723,8 +741,21 @@ class TestOptionDispatch:
                 footprint,
                 population,
                 cell_columns="cell",
-                **{option: True},
+                allow_partial_coverage=True,
             )
+
+    def test_table_footprints_accept_missing_population_data(self) -> None:
+        footprint = pd.DataFrame({"cell": ["A"]})
+        population = pd.DataFrame({"cell": ["A"], "population": [1.0]})
+
+        result = pe.assign_population(
+            footprint,
+            population,
+            cell_columns="cell",
+            allow_missing_population_data=True,
+        )
+
+        assert result["population"].tolist() == [1.0]
 
     def test_a_vector_footprint_accepts_both_opt_ins(self, tmp_path: Path) -> None:
         population = write_population(tmp_path / "population.tif", TOP_ROW_MISSING)
@@ -759,11 +790,11 @@ class TestOptionDispatch:
             )
 
         assert result.attrs["population_assignment"][
-            "coverage_fraction"
+            "population_coverage_fraction"
         ] == pytest.approx(0.5)
-        assert result.attrs["population_assignment"]["data_fraction"] == pytest.approx(
-            0.0
-        )
+        assert result.attrs["population_assignment"][
+            "population_data_fraction"
+        ] == pytest.approx(0.0)
 
     def test_the_assignment_record_names_both_opt_ins(self, tmp_path: Path) -> None:
         population = write_population(tmp_path / "population.tif", MIXED)

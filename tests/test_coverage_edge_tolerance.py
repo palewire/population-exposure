@@ -116,9 +116,9 @@ def test_raster_at_the_world_edge_is_covered(tmp_path: Path) -> None:
 
     result = pe.assign_population(footprint, population)
 
-    assert result.attrs["population_assignment"]["coverage_complete"]
-    assert result.attrs["population_assignment"]["coverage_fraction"] == 1.0
-    assert result.attrs["population_assignment"]["data_complete"]
+    assert result.attrs["population_assignment"]["population_coverage_complete"]
+    assert result.attrs["population_assignment"]["population_coverage_fraction"] == 1.0
+    assert result.attrs["population_assignment"]["population_data_complete"]
 
 
 def test_vector_past_the_edge_by_a_real_amount_is_refused(tmp_path: Path) -> None:
@@ -168,8 +168,8 @@ def test_raster_past_the_edge_by_a_real_amount_is_refused(tmp_path: Path) -> Non
         population,
         allow_partial_coverage=True,
     )
-    assert not allowed.attrs["population_assignment"]["coverage_complete"]
-    assert allowed.attrs["population_assignment"]["coverage_fraction"] < 1.0
+    assert not allowed.attrs["population_assignment"]["population_coverage_complete"]
+    assert allowed.attrs["population_assignment"]["population_coverage_fraction"] < 1.0
 
 
 def test_format_percent_never_shows_a_refused_share_as_one_hundred() -> None:
@@ -256,3 +256,79 @@ def test_incomplete_raster_message_never_says_one_hundred_percent(
                 box(0, 0, 10, 10), allow_partial_coverage=False
             )
     assert "100.0%" not in str(error.value)
+
+
+def write_half_empty(path: Path) -> Path:
+    """Write a 2 by 1 raster of one-degree cells: people on the left, no data on the right.
+
+    Args:
+        path: Where to write the raster.
+
+    Returns:
+        pathlib.Path: The raster path.
+
+    Examples:
+        >>> write_half_empty(tmp_path / "half.tif")  # doctest: +SKIP
+    """
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=1,
+        width=2,
+        count=1,
+        dtype="float32",
+        crs="EPSG:4326",
+        transform=from_origin(0.0, 1.0, 1.0, 1.0),
+        nodata=-1,
+    ) as dataset:
+        dataset.write(np.array([[10.0, -1.0]], dtype="float32"), 1)
+    return path
+
+
+@pytest.mark.parametrize(
+    ("sliver", "complete"),
+    [(5e-4, True), (5e-3, False)],
+)
+def test_vector_missing_area_is_judged_in_source_pixels(
+    tmp_path: Path, sliver: float, complete: bool
+) -> None:
+    """Missing area under 0.001 of one source pixel is noise, over it is a real gap."""
+    path = write_half_empty(tmp_path / "half.tif")
+    shape = gpd.GeoDataFrame(
+        geometry=[box(0.0, 0.0, 1.0 + sliver, 1.0)], crs="EPSG:4326"
+    )
+
+    result = pe.assign_population(shape, path)
+
+    assert result["population_data_complete"].tolist() == [complete]
+    fraction = result["population_data_fraction"].iloc[0]
+    assert bool(fraction == 1.0) is complete
+    assert fraction >= 1 / (1 + sliver) - 1e-12
+
+
+@pytest.mark.parametrize("pixel", [1.0, 1000.0])
+def test_the_tolerance_is_the_same_at_any_pixel_size(
+    tmp_path: Path, pixel: float
+) -> None:
+    """One thousandth of a source pixel is the line, whatever the pixel measures."""
+    path = tmp_path / "one.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=1,
+        width=1,
+        count=1,
+        dtype="float32",
+        crs="EPSG:3857",
+        transform=from_origin(0.0, pixel, pixel, pixel),
+    ) as dataset:
+        dataset.write(np.array([[1.0]], dtype="float32"), 1)
+    shape = np.asarray([box(0.0, 0.0, pixel, pixel)], dtype=object)
+    with rasterio.open(path) as raster:
+        coverage = RasterCoverage(raster)
+        almost = np.array([1.0 - 5e-4])
+        short = np.array([1.0 - 5e-3])
+        assert coverage.data_complete(almost, shape).tolist() == [True]
+        assert coverage.data_complete(short, shape).tolist() == [False]

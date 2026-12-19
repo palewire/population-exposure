@@ -300,24 +300,8 @@ class FeatureAudit:
             ...     )
             array([1.])
         """
-        cell_area = abs(self.population.transform.determinant)
         shapes = np.asarray(self.geometries, dtype=object)
-        areas = shapely.area(shapes)
-        supported = valid_cells * cell_area
-        fractions = np.divide(
-            supported,
-            areas,
-            out=np.zeros(len(areas), dtype=float),
-            where=areas > 0,
-        )
-        fractions = np.clip(fractions, 0.0, 1.0)
-        # A gap is forgiven when it is a tiny distance at the raster edge, or a
-        # rounding error far smaller than one cell. A feature with no cells that
-        # have values is never complete, however small it is.
-        complete = RasterCoverage(self.population).data_complete(valid_cells, shapes)
-        # Report exactly 1 when complete, and just under 1 otherwise, so the share
-        # and the "complete" flag can never disagree.
-        return np.where(complete, 1.0, np.minimum(fractions, _JUST_BELOW_ONE))
+        return RasterCoverage(self.population).data_fractions(valid_cells, shapes)
 
     def require_population_data(
         self,

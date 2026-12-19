@@ -415,10 +415,10 @@ def assign_raster_population(
             "reprojected": reprojecting,
             "partial_coverage_allowed": allow_partial_coverage,
             "missing_population_data_allowed": allow_missing_population_data,
-            "coverage_fraction": coverage_fraction,
-            "coverage_complete": coverage_fraction == 1.0,
-            "data_fraction": data_fraction,
-            "data_complete": data_fraction == 1.0,
+            "population_coverage_fraction": coverage_fraction,
+            "population_coverage_complete": coverage_fraction == 1.0,
+            "population_data_fraction": data_fraction,
+            "population_data_complete": data_fraction == 1.0,
             "source_total": source_total,
             "covered_total": expected_total,
             "aligned_total": aligned_total,
@@ -596,6 +596,6 @@ def _require_raster_population_data(
         "population raster that has values there, or allow missing data with "
         "pe.assign_population(footprint, population, "
         "allow_missing_population_data=True). That records "
-        "'data_fraction' and 'data_complete' in "
+        "'population_data_fraction' and 'population_data_complete' in "
         "attrs['population_assignment'] of the result."
     )

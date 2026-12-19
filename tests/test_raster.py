@@ -98,10 +98,10 @@ def test_same_grid_returns_a_finished_dataset(tmp_path: Path) -> None:
         "reprojected": False,
         "partial_coverage_allowed": False,
         "missing_population_data_allowed": False,
-        "coverage_fraction": 1.0,
-        "coverage_complete": True,
-        "data_fraction": 1.0,
-        "data_complete": True,
+        "population_coverage_fraction": 1.0,
+        "population_coverage_complete": True,
+        "population_data_fraction": 1.0,
+        "population_data_complete": True,
         "source_total": 10.0,
         "covered_total": 10.0,
         "aligned_total": 10.0,
@@ -246,12 +246,16 @@ def test_partial_extent_and_nodata_are_accounted_for(tmp_path: Path) -> None:
     assert result.attrs["population_assignment"]["aligned_total"] == 8.0
     # Two of three columns are inside the population raster, and one of those
     # four covered cells is no-data.
-    assert result.attrs["population_assignment"]["coverage_fraction"] == pytest.approx(
-        2 / 3
+    assert result.attrs["population_assignment"][
+        "population_coverage_fraction"
+    ] == pytest.approx(2 / 3)
+    assert (
+        result.attrs["population_assignment"]["population_coverage_complete"] is False
     )
-    assert result.attrs["population_assignment"]["coverage_complete"] is False
-    assert result.attrs["population_assignment"]["data_fraction"] == pytest.approx(0.5)
-    assert result.attrs["population_assignment"]["data_complete"] is False
+    assert result.attrs["population_assignment"][
+        "population_data_fraction"
+    ] == pytest.approx(0.5)
+    assert result.attrs["population_assignment"]["population_data_complete"] is False
 
 
 def test_fully_outside_raster_raises_coverage_error_by_default(tmp_path: Path) -> None:
@@ -299,9 +303,11 @@ def test_footprint_over_only_nodata_is_not_reported_as_zero(tmp_path: Path) -> N
 
     assert result.attrs["population_assignment"]["covered_total"] == pytest.approx(0.0)
     assert result.attrs["population_assignment"]["aligned_total"] == pytest.approx(0.0)
-    assert result.attrs["population_assignment"]["coverage_complete"] is True
-    assert result.attrs["population_assignment"]["data_fraction"] == pytest.approx(0.0)
-    assert result.attrs["population_assignment"]["data_complete"] is False
+    assert result.attrs["population_assignment"]["population_coverage_complete"] is True
+    assert result.attrs["population_assignment"][
+        "population_data_fraction"
+    ] == pytest.approx(0.0)
+    assert result.attrs["population_assignment"]["population_data_complete"] is False
     assert bool(np.ma.getmaskarray(aligned).item()) is True
 
 
@@ -322,8 +328,10 @@ def test_footprint_over_true_zero_population_stays_zero(tmp_path: Path) -> None:
 
     assert result.attrs["population_assignment"]["covered_total"] == pytest.approx(0.0)
     assert result.attrs["population_assignment"]["aligned_total"] == pytest.approx(0.0)
-    assert result.attrs["population_assignment"]["data_fraction"] == pytest.approx(1.0)
-    assert result.attrs["population_assignment"]["data_complete"] is True
+    assert result.attrs["population_assignment"][
+        "population_data_fraction"
+    ] == pytest.approx(1.0)
+    assert result.attrs["population_assignment"]["population_data_complete"] is True
     assert bool(np.ma.getmaskarray(aligned).item()) is False
     assert aligned.item() == pytest.approx(0.0)
 
