@@ -51,7 +51,8 @@ _SPACING_TOLERANCE = 1e-3
 # such as 150.005, can be rounded by more than a thousandth of a small cell.
 # Storing a center rounds it by at most half a step. Working out the grid from
 # the first and last centers, which are rounded too, adds at most another half.
-# So one step covers rounding, and anything further off is a real gap.
+# _Axis.matches gives a center half a step against an exact stored grid and
+# less than one step against a worked-out one. Anything further off is a gap.
 _ROUNDING_STEPS = 1
 
 _ADD_CRS_EXAMPLE = (
@@ -75,8 +76,9 @@ class _Axis:
     Attributes:
         name: The name of the dimension, such as ``"latitude"``.
         centers: The cell centers, as float64.
-        rounding: How far a center may be off only because of the number type
-            it was stored in, such as float32. Zero for whole numbers.
+        rounding: One of the smallest steps the number type the centers were
+            stored in can take at their size, such as float32. Zero for whole
+            numbers.
     """
 
     name: Hashable
@@ -100,18 +102,28 @@ class _Axis:
             return None
         return float((self.centers[-1] - self.centers[0]) / (self.centers.size - 1))
 
-    def matches(self, origin: float, step: float) -> bool:
+    def matches(self, origin: float, step: float, *, exact: bool = False) -> bool:
         """Tell whether every cell center sits where an even grid puts it.
+
+        Storing a center rounds it by at most half of ``rounding``. When the
+        grid is exact, as one read from a ``GeoTransform`` is, that is all the
+        room a center gets. When the grid was worked out from centers that were
+        rounded too, its own error can add up to another half, so a center
+        gets less than one whole ``rounding``. Reaching a whole one would take
+        two rounding errors of the largest size pulling in opposite
+        directions, and a center that far off could just as well belong to
+        another grid.
 
         Args:
             origin: The outer edge of the first cell.
             step: The width of one cell, negative when values shrink.
+            exact: True if ``origin`` and ``step`` were not worked out from
+                the centers.
 
         Returns:
             True if the centers run strictly in the direction of ``step`` and
             each is within a small share of a cell of
-            ``origin + (i + 0.5) * step``, or within the rounding of the
-            number type the centers were stored in, whichever is larger.
+            ``origin + (i + 0.5) * step``, or within the rounding room above.
 
         Examples:
             >>> _Axis("x", np.array([0.5, 1.5, 2.5])).matches(0.0, 1.0)
@@ -122,6 +134,9 @@ class _Axis:
             True
             >>> _Axis("x", np.array([0.5, 1.5, 1.5]), rounding=0.6).matches(0.0, 1.0)
             False
+            >>> axis = _Axis("x", np.array([0.5, 1.5, 2.8]), rounding=0.4)
+            >>> axis.matches(0.0, 1.0), axis.matches(0.0, 1.0, exact=True)
+            (True, False)
         """
         if step == 0:
             return False
@@ -132,7 +147,11 @@ class _Axis:
             return False
         expected = origin + (np.arange(self.centers.size) + 0.5) * step
         largest_gap = float(np.max(np.abs(self.centers - expected)))
-        return largest_gap <= max(_SPACING_TOLERANCE * abs(step), self.rounding)
+        if largest_gap <= _SPACING_TOLERANCE * abs(step):
+            return True
+        if exact:
+            return largest_gap <= self.rounding / 2
+        return largest_gap < self.rounding
 
 
 @dataclass(frozen=True, slots=True)
@@ -545,7 +564,7 @@ def _axis_grid(
     first = float(axis.centers[0])
     if stored is not None:
         origin, step = stored
-        if axis.matches(origin, step):
+        if axis.matches(origin, step, exact=True):
             return origin, step
         if axis.matches(first - step / 2, step):
             return first - step / 2, step
