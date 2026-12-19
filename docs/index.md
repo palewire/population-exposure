@@ -18,6 +18,17 @@ raster cells using established scientific techniques.
 </div>
 ```
 
+## Installation
+
+The population-exposure library requires Python 3.12 or above. You can install
+it directly from the [Python Package Index](https://pypi.org/project/population-exposure/):
+
+```console
+pip install population-exposure
+```
+
+## Quick start
+
 ```python
 import geopandas as gpd
 
@@ -37,15 +48,6 @@ exposed.set_index("name")[["population"]].head(2).map("{:,}".format)
 | --- | ---: |
 | A | 1,234.0 |
 | B | 5,678.0 |
-
-## Installation
-
-The population-exposure library requires Python 3.12 or above. You can install
-it directly from the [Python Package Index](https://pypi.org/project/population-exposure/):
-
-```console
-pip install population-exposure
-```
 
 ## Population data sources
 
