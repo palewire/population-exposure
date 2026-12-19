@@ -176,9 +176,7 @@ class DataArrayFootprint:
         array = array.transpose(y_name, x_name)
         y_axis = _axis(array, y_name)
         x_axis = _axis(array, x_name)
-        transform = _transform_from_geotransform(array, x_axis, y_axis)
-        if transform is None:
-            transform = _transform_from_centers(x_axis, y_axis)
+        transform = _transform(x_axis, y_axis, _stored_transform(array))
         return cls(_numeric_values(array), crs, transform)
 
     @contextmanager
@@ -382,25 +380,19 @@ def _axis(array: xr.DataArray, name: Hashable) -> _Axis:
     return _Axis(name, centers)
 
 
-def _transform_from_geotransform(
-    array: xr.DataArray, x_axis: _Axis, y_axis: _Axis
-) -> Affine | None:
-    """Use the grid stored in ``spatial_ref`` when it agrees with the centers.
+def _stored_transform(array: xr.DataArray) -> Affine | None:
+    """Read the grid stored in the ``GeoTransform`` attribute of ``spatial_ref``.
 
     Results of ``assign_population`` and files written by rioxarray store the
-    grid in a ``GeoTransform`` attribute. Using it keeps the exact numbers, so
-    a result passed back in lands on exactly the same grid. It is used only when
-    it has no rotation, north is at the top, and it puts every cell center where
-    the coordinates say. A stale one, such as one left over after slicing, is
-    ignored.
+    grid there. It is returned only when it has no rotation and north is at the
+    top. Whether it still fits the cell centers is checked later, axis by axis,
+    because slicing an array keeps the old attribute.
 
     Args:
         array: The footprint DataArray.
-        x_axis: The column centers.
-        y_axis: The row centers.
 
     Returns:
-        The stored transform, or None when there is none or it does not fit.
+        The stored transform, or None when there is none or it cannot be used.
 
     Examples:
         >>> import xarray as xr
@@ -408,16 +400,12 @@ def _transform_from_geotransform(
         ...     np.zeros((1, 1)),
         ...     dims=("y", "x"),
         ...     coords={
-        ...         "y": [0.5],
-        ...         "x": [0.5],
         ...         "spatial_ref": xr.DataArray(
         ...             0, attrs={"GeoTransform": "0 1 0 1 0 -1"}
         ...         ),
         ...     },
         ... )
-        >>> _transform_from_geotransform(
-        ...     array, _Axis("x", np.array([0.5])), _Axis("y", np.array([0.5]))
-        ... )
+        >>> _stored_transform(array)
         Affine(1.0, 0.0, 0.0,
                0.0, -1.0, 1.0)
     """
@@ -433,57 +421,96 @@ def _transform_from_geotransform(
         return None
     if transform.a <= 0 or transform.e >= 0:
         return None
-    if not x_axis.matches(transform.c, transform.a):
-        return None
-    if not y_axis.matches(transform.f, transform.e):
-        return None
     return transform
 
 
-def _transform_from_centers(x_axis: _Axis, y_axis: _Axis) -> Affine:
-    """Work out the grid from evenly spaced cell centers.
+def _transform(x_axis: _Axis, y_axis: _Axis, stored: Affine | None) -> Affine:
+    """Work out the grid from the cell centers, using the stored grid where it fits.
 
     Args:
         x_axis: The column centers, which must grow from left to right.
         y_axis: The row centers, which must shrink from top to bottom.
+        stored: The grid stored in ``spatial_ref``, or None.
 
     Returns:
         A transform with no rotation whose cells are centered on the
-        coordinates.
-
-    Raises:
-        ValueError: If an axis has only one cell, runs the wrong way, or is
-            not evenly spaced.
+        coordinates. The helpers this calls raise a ``ValueError`` if an axis
+        runs the wrong way, is not evenly spaced, or has only one cell and no
+        stored grid gives its size.
 
     Examples:
-        >>> _transform_from_centers(
-        ...     _Axis("x", np.array([0.5, 1.5])), _Axis("y", np.array([1.5, 0.5]))
+        >>> _transform(
+        ...     _Axis("x", np.array([0.5, 1.5])),
+        ...     _Axis("y", np.array([1.5, 0.5])),
+        ...     None,
         ... )
         Affine(1.0, 0.0, 0.0,
                0.0, -1.0, 2.0)
     """
-    x_step = _even_step(x_axis)
-    y_step = _even_step(y_axis)
-    if x_step < 0:
-        raise ValueError(
-            f"The footprint DataArray's {x_axis.name!r} values must grow from the "
-            "first column to the last. Sort them first, for example with "
-            f"footprint.sortby({x_axis.name!r})."
-        )
-    if y_step > 0:
-        raise ValueError(
-            f"The footprint DataArray's {y_axis.name!r} values must shrink from "
-            "the first row to the last, so north is at the top. Sort them first, "
-            f"for example with footprint.sortby({y_axis.name!r}, ascending=False)."
-        )
-    return Affine(
-        x_step,
-        0.0,
-        float(x_axis.centers[0]) - x_step / 2,
-        0.0,
-        y_step,
-        float(y_axis.centers[0]) - y_step / 2,
+    x_origin, x_step = _axis_grid(
+        x_axis,
+        None if stored is None else (stored.c, stored.a),
+        grows=True,
     )
+    y_origin, y_step = _axis_grid(
+        y_axis,
+        None if stored is None else (stored.f, stored.e),
+        grows=False,
+    )
+    return Affine(x_step, 0.0, x_origin, 0.0, y_step, y_origin)
+
+
+def _axis_grid(
+    axis: _Axis, stored: tuple[float, float] | None, *, grows: bool
+) -> tuple[float, float]:
+    """Work out where one axis starts and how wide its cells are.
+
+    The stored grid is tried first. If it fits the centers as it is, its exact
+    numbers are kept, so a result passed back in lands on the same grid. If
+    only its cell size fits, as after slicing a result, the size is kept and
+    the start is moved to the first center. Otherwise both come from the
+    centers.
+
+    Args:
+        axis: The cell centers along one dimension.
+        stored: The start and cell size the stored grid gives this axis, or
+            None.
+        grows: True if values must grow along the axis, False if they must
+            shrink.
+
+    Returns:
+        The outer edge of the first cell and the signed width of one cell.
+
+    Raises:
+        ValueError: If the values run the wrong way.
+
+    Examples:
+        >>> _axis_grid(_Axis("y", np.array([2.5])), (5.0, -1.0), grows=False)
+        (3.0, -1.0)
+        >>> _axis_grid(_Axis("x", np.array([0.5, 1.5])), None, grows=True)
+        (0.0, 1.0)
+    """
+    first = float(axis.centers[0])
+    if stored is not None:
+        origin, step = stored
+        if axis.matches(origin, step):
+            return origin, step
+        if axis.matches(first - step / 2, step):
+            return first - step / 2, step
+    step = _even_step(axis)
+    if grows and step < 0:
+        raise ValueError(
+            f"The footprint DataArray's {axis.name!r} values must grow from the "
+            "first column to the last. Sort them first, for example with "
+            f"footprint.sortby({axis.name!r})."
+        )
+    if not grows and step > 0:
+        raise ValueError(
+            f"The footprint DataArray's {axis.name!r} values must shrink from "
+            "the first row to the last, so north is at the top. Sort them first, "
+            f"for example with footprint.sortby({axis.name!r}, ascending=False)."
+        )
+    return first - step / 2, step
 
 
 def _even_step(axis: _Axis) -> float:

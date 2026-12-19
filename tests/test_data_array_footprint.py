@@ -160,6 +160,38 @@ def test_one_row_uses_the_stored_grid(tmp_path: Path, population: Path) -> None:
     xr.testing.assert_identical(again, first)
 
 
+@pytest.mark.parametrize(
+    ("rows", "columns", "west", "north"),
+    [
+        (slice(1, 2), slice(None), 10.0, 4.0),
+        (slice(None), slice(2, 3), 12.0, 5.0),
+        (slice(2, 3), slice(3, 4), 13.0, 3.0),
+    ],
+    ids=["one row", "one column", "one cell"],
+)
+def test_a_sliced_single_row_or_column_keeps_the_stored_cell_size(
+    tmp_path: Path,
+    population: Path,
+    rows: slice,
+    columns: slice,
+    west: float,
+    north: float,
+) -> None:
+    first = assign_population(footprint_array(FLOAT_VALUES), population)
+    part = first["footprint"].isel(y=rows, x=columns)
+    tif = write_tif(
+        tmp_path / "part.tif",
+        FLOAT_VALUES[rows, columns],
+        west=west,
+        north=north,
+        nodata=np.nan,
+    )
+
+    result = assign_population(part, population)
+
+    xr.testing.assert_identical(result, assign_population(tif, population))
+
+
 def test_float32_coordinates_with_rounding_are_accepted(population: Path) -> None:
     values = np.ones((30, 30), dtype="float32")
     array = footprint_array(values, west=9.0, north=6.0, size=0.1)
