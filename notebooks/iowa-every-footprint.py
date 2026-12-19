@@ -341,35 +341,6 @@ def inside_total(exposed: xr.Dataset) -> float:
     return float(exposed["population"].where(exposed["footprint"].notnull()).sum())
 
 
-def table_total(grid: pd.DataFrame | None, kept: gpd.GeoDataFrame) -> float:
-    """Merge ERA5 square centers with a whole-world grid of people and add up.
-
-    Args:
-        grid: The output of ``pe.sum_population_to_grid``, or None for a
-            population map it cannot read.
-        kept: The ERA5 squares, with their centers in ``longitude`` and
-            ``latitude``.
-
-    Returns:
-        The total population of the squares, or ``NaN`` when ``grid`` is None.
-
-    Examples:
-        >>> table_total(None, touching_squares)
-        nan
-    """
-    if grid is None:
-        return float("nan")
-    joined = kept[["longitude", "latitude"]].merge(
-        grid,
-        on=["longitude", "latitude"],
-        how="left",
-        validate="one_to_one",
-        indicator=True,
-    )
-    assert (joined["_merge"] == "both").all()
-    return float(joined["population"].sum())
-
-
 def table_cells(grid: pd.DataFrame | None, kept: gpd.GeoDataFrame) -> pd.Series:
     """Look up the people in each ERA5 square in a whole-world grid of people.
 
@@ -446,40 +417,37 @@ for name, path in paths.items():
     )
     with rasterio.open(iowa_tif) as opened:
         opened_total = inside_total(pe.assign_population(opened, path, **extra))
-    whole = shapes_total(touching_squares, path, extra)
-    clipped = shapes_total(clipped_squares, path, extra)
-    per_square[name] = pd.DataFrame({"whole": whole, "clipped": clipped})
-    for rule, era5_grid, kept in [
-        ("ERA5 centers in Iowa", centered_grid, centered_squares),
-        ("ERA5 touching Iowa", touching_grid, touching_squares),
-    ]:
-        per_cell[(rule, name)] = pd.DataFrame(
-            {
-                "DataArray": grid_cells(
-                    pe.assign_population(era5_grid, path, **extra), kept
-                ),
-                "Squares": shapes_total(kept, path, extra),
-                "Table": table_cells(grid, kept),
-            }
-        )
     rows[name] = {
         ("Iowa", "1. Outline"): float(shapes_total(iowa, path, extra).sum()),
         ("Iowa", "2. Raster file"): inside_total(
             pe.assign_population(iowa_tif, path, **extra)
         ),
         ("Iowa", "3. Open raster"): opened_total,
-        ("ERA5 centers in Iowa", "4. DataArray"): inside_total(
-            pe.assign_population(centered_grid, path, **extra)
-        ),
-        ("ERA5 centers in Iowa", "5. Squares"): float(
-            shapes_total(centered_squares, path, extra).sum()
-        ),
-        ("ERA5 centers in Iowa", "6. Table"): table_total(grid, centered_squares),
-        ("ERA5 touching Iowa", "7. DataArray"): inside_total(
-            pe.assign_population(touching_grid, path, **extra)
-        ),
-        ("ERA5 touching Iowa", "8. Squares"): float(whole.sum()),
-        ("ERA5 touching Iowa", "9. Table"): table_total(grid, touching_squares),
+    }
+    # Count each ERA5 footprint once, and use the same counts for the totals
+    # and the square-by-square checks.
+    for rule, era5_grid, kept, numbers in [
+        ("ERA5 centers in Iowa", centered_grid, centered_squares, (4, 5, 6)),
+        ("ERA5 touching Iowa", touching_grid, touching_squares, (7, 8, 9)),
+    ]:
+        exposed = pe.assign_population(era5_grid, path, **extra)
+        cells = pd.DataFrame(
+            {
+                "DataArray": grid_cells(exposed, kept),
+                "Squares": shapes_total(kept, path, extra),
+                "Table": table_cells(grid, kept),
+            }
+        )
+        per_cell[(rule, name)] = cells
+        rows[name] |= {
+            (rule, f"{numbers[0]}. DataArray"): inside_total(exposed),
+            (rule, f"{numbers[1]}. Squares"): float(cells["Squares"].sum()),
+            (rule, f"{numbers[2]}. Table"): float(cells["Table"].sum(min_count=1)),
+        }
+    whole = per_cell[("ERA5 touching Iowa", name)]["Squares"]
+    clipped = shapes_total(clipped_squares, path, extra)
+    per_square[name] = pd.DataFrame({"whole": whole, "clipped": clipped})
+    rows[name] |= {
         ("ERA5 touching Iowa", "10. Squares clipped to Iowa"): float(clipped.sum()),
         ("ERA5 touching Iowa", "11. Pieces outside Iowa"): float(
             shapes_total(outside_pieces, path, extra).sum()
@@ -527,8 +495,13 @@ for (rule, name), cells in per_cell.items():
     limit = 1e-3 if name == "GHS-POP" else 1e-6
     scale = cells["DataArray"].clip(lower=1)
     for route in ["Squares", "Table"]:
-        if cells[route].isna().all():
-            continue
+        if name == "GHS-POP" and route == "Table":
+            continue  # sum_population_to_grid() cannot read GHS-POP
+        # A missing value would be skipped when taking the largest difference,
+        # so every square must have a number in both routes.
+        assert cells[["DataArray", route]].notna().all().all(), (
+            f"{rule}, {name}: {route} has missing squares"
+        )
         difference = float(((cells[route] - cells["DataArray"]).abs() / scale).max())
         assert difference < limit, f"{rule}, {name}: {route}"
         records.append(
