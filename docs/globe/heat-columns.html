@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Heat stress and the people under it, July 19–25, 2024</title>
-    <link href="https://unpkg.com/maplibre-gl@5.15.0/dist/maplibre-gl.css" rel="stylesheet">
+    <link href="https://unpkg.com/maplibre-gl@6.23.0/dist/maplibre-gl.css" rel="stylesheet">
     <style>
       html, body { height: 100%; margin: 0; }
       body {
@@ -12,7 +12,7 @@
         font: 14px/1.35 Arial, Helvetica, sans-serif;
         overflow: hidden;
       }
-      #map { height: 100%; width: 100%; }
+      #map { height: 100%; position: absolute; width: 100%; }
       .panel {
         background: rgba(255, 255, 255, 0.94);
         border-radius: 4px;
@@ -42,7 +42,6 @@
         width: 0;
       }
       .percent { color: #222222; font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
-      .credit { color: #757575; font-size: 10px; margin: 8px 0 0; }
       @media (prefers-reduced-motion: reduce) { .bar { transition: none; } }
       /* Narrower than this, the bars sit under the globe instead of beside it. */
       @media (max-width: 900px) {
@@ -61,8 +60,7 @@
         .panel { padding-bottom: 8px; padding-top: 10px; }
         .row { grid-template-columns: 96px 1fr 40px; }
         .track { height: 13px; }
-        .credit { display: none; }
-      }
+        }
     </style>
   </head>
   <body>
@@ -71,21 +69,24 @@
       <h1>Share of global population under heat stress</h1>
       <p class="date">Peak UTCI on <time id="date"></time></p>
       <div id="rows"></div>
-      <p class="credit">Heat stress: ERA5 hourly weather, UTCI by thermofeel. People: LandScan 2024, Oak Ridge National Laboratory.</p>
     </section>
-    <script src="https://unpkg.com/maplibre-gl@5.15.0/dist/maplibre-gl.js"></script>
-    <script>
+    <script src="https://unpkg.com/deck.gl@9.4.2/dist.min.js"></script>
+    <script type="module">
+      import { MapLibreMap } from "https://unpkg.com/maplibre-gl@6.23.0/dist/maplibre-gl.mjs";
       const ROTATION_MS = 60_000;
       const STACKED_WIDTH = 900;
       const FRAME_MS = 2_400;
-      const LATITUDE = 18;
+      const LATITUDE = 28;
+      const PITCH = 32;
+      const HEIGHT_SCALE = 820; // meters of height for each person, to the power 0.4
       const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-      const map = new maplibregl.Map({
+      const map = new MapLibreMap({
         container: "map",
         style: "https://tiles.openfreemap.org/styles/positron",
         center: [0, LATITUDE],
         zoom: 1.5,
+        pitch: PITCH,
         interactive: false,
         attributionControl: false,
       });
@@ -98,9 +99,14 @@
         const covered = narrow ? panel.offsetHeight : panel.offsetWidth + 24;
         const width = narrow ? window.innerWidth : window.innerWidth - covered;
         const height = narrow ? window.innerHeight - covered : window.innerHeight;
-        const target = 0.9 * Math.min(width, height);
-        const padding = narrow ? { bottom: covered, left: 0 } : { bottom: 0, left: covered };
-        map.jumpTo({ zoom: Math.log2((Math.PI * target) / 512), padding });
+        const target = (narrow ? 0.94 : 0.78) * Math.min(width, height);
+        // The deck.gl layer ignores map padding, so shrink the map itself instead.
+        const box = document.getElementById("map");
+        box.style.height = `${2 * height}px`;
+        box.style.left = narrow ? "0px" : `${covered}px`;
+        box.style.width = `${width}px`;
+        map.resize();
+        map.jumpTo({ zoom: Math.log2((Math.PI * target) / 512) });
         for (let pass = 0; pass < 2; pass += 1) {
           // Points 90 degrees from the center, on opposite sides, sit on the globe's edge.
           const [longitude] = map.getCenter().toArray();
@@ -110,6 +116,12 @@
           if (!Number.isFinite(measured) || measured < 1) return;
           map.jumpTo({ zoom: map.getZoom() + Math.log2(target / measured) });
         }
+        // Tilting pushes the globe down the canvas, so slide the canvas up until
+        // the globe sits in the middle of the free space.
+        const [lng] = map.getCenter().toArray();
+        const a = map.project([lng - 90, 0]);
+        const b = map.project([lng + 90, 0]);
+        box.style.transform = `translateY(${height / 2 - (a.y + b.y) / 2}px)`;
       }
 
       const percent = new Intl.NumberFormat("en", { maximumFractionDigits: 0, style: "percent" });
@@ -119,7 +131,12 @@
 
       map.on("load", async () => {
         map.setProjection({ type: "globe" });
-        const { categories, days } = await (await fetch("heat-globe.json")).json();
+        const [columns, buffer] = await Promise.all([
+          fetch("heat-columns.json").then((response) => response.json()),
+          fetch("heat-columns.bin").then((response) => response.arrayBuffer()),
+        ]);
+        const { categories } = columns;
+        const days = columns.dates.map((date, i) => ({ date, shares: columns.shares[i] }));
         // Hide every label, and put the heat bands under where they would be.
         map.getStyle().layers.forEach((layer) => {
           if (layer.type === "symbol") {
@@ -128,45 +145,75 @@
         });
         const firstSymbol = map.getStyle().layers.find((layer) => layer.type === "symbol");
 
-        // One layer per day, all loaded once. Changing days only changes opacity.
-        days.forEach((day, index) => {
-          map.addSource(`day-${index}`, { type: "geojson", data: day.data });
-          map.addLayer({
-            id: `day-${index}`,
-            type: "fill",
-            source: `day-${index}`,
-            paint: {
-              "fill-color": ["get", "color"],
-              "fill-opacity": 0,
-              "fill-opacity-transition": { duration: 600 },
-            },
-          }, firstSymbol?.id);
+        // Land a touch darker than the sea, with white coasts and borders, so the
+        // continents still read where nobody lives.
+        map.setPaintProperty("background", "background-color", "#ebebeb");
+        map.setPaintProperty("water", "fill-color", "#fafafa");
+        map.getStyle().layers.forEach((layer) => {
+          if (["landcover", "landuse", "park"].some((name) => layer.id.startsWith(name))) {
+            map.setLayoutProperty(layer.id, "visibility", "none");
+          }
         });
-
-        // Fade the sea over the bands, since the people are on land, then draw
-        // coastlines and country borders on top so the continents read.
         map.addLayer({
-          id: "sea",
-          type: "fill",
-          source: "openmaptiles",
-          "source-layer": "water",
-          paint: { "fill-color": "#f6f6f6", "fill-opacity": 0.8 },
+          id: "coast", type: "line", source: "openmaptiles", "source-layer": "water",
+          paint: { "line-color": "#ffffff", "line-width": 0.8 },
         }, firstSymbol?.id);
         map.addLayer({
-          id: "coast",
-          type: "line",
-          source: "openmaptiles",
-          "source-layer": "water",
-          paint: { "line-color": "#ffffff", "line-opacity": 0.9, "line-width": 0.8 },
-        }, firstSymbol?.id);
-        map.addLayer({
-          id: "borders",
-          type: "line",
-          source: "openmaptiles",
-          "source-layer": "boundary",
+          id: "borders", type: "line", source: "openmaptiles", "source-layer": "boundary",
           filter: ["==", ["get", "admin_level"], 2],
-          paint: { "line-color": "#ffffff", "line-opacity": 0.45, "line-width": 0.5 },
+          paint: { "line-color": "#ffffff", "line-opacity": 0.6, "line-width": 0.5 },
         }, firstSymbol?.id);
+        // Stronger colors than the flat map, so the hot columns stand out from the
+        // grey land. The coolest category is left pale on purpose.
+        const COLUMN_COLORS = ["#f1d3bd", "#fdae6b", "#f16913", "#c0300a", "#6b0f1a"];
+        categories.forEach((c, i) => { c.color = COLUMN_COLORS[i]; });
+        const colors = categories.map((c) => {
+          const n = parseInt(c.color.slice(1), 16);
+          return [n >> 16, (n >> 8) & 255, n & 255];
+        });
+        // The file holds, in order: longitude and latitude of each column in
+        // hundredths of a degree, its people, then one heat byte per day.
+        const count = columns.cell_count;
+        const raw = new Int16Array(buffer, 0, count * 2);
+        const positions = Float32Array.from(raw, (value) => value / columns.degree_scale);
+        const heights = Float32Array.from(
+          new Uint32Array(buffer, count * 4, count),
+          (people) => people ** 0.4 * HEIGHT_SCALE,
+        );
+        const heatByDay = columns.dates.map(
+          (_, day) => new Uint8Array(buffer, count * 8 + day * count, count),
+        );
+        const fills = new Uint8Array(count * 4);
+        function fillsFor(day) {
+          heatByDay[day].forEach((heat, i) => {
+            const color = colors[heat] ?? [200, 200, 200];
+            fills.set([...color, 255], i * 4);
+          });
+          return fills.slice();
+        }
+        const overlay = new deck.MapLibreOverlay({ interleaved: true, layers: [] });
+        map.addControl(overlay);
+        function drawColumns(index) {
+          overlay.setProps({
+            layers: [
+              new deck.GridCellLayer({
+                id: "people",
+                data: {
+                  length: count,
+                  attributes: {
+                    getPosition: { value: positions, size: 2 },
+                    getElevation: { value: heights, size: 1 },
+                    getFillColor: { value: fillsFor(index), size: 4 },
+                  },
+                },
+                cellSize: window.innerWidth <= 600 ? 70000 : 50000,
+                extruded: true,
+                coverage: 0.9,
+                material: { ambient: 0.6, diffuse: 0.7, shininess: 12, specularColor: [40, 40, 40] },
+              }),
+            ],
+          });
+        }
 
         const rows = document.getElementById("rows");
         const bars = [];
@@ -188,9 +235,8 @@
         let current = -1;
 
         function show(index) {
-          if (current >= 0) map.setPaintProperty(`day-${current}`, "fill-opacity", 0);
           current = index;
-          map.setPaintProperty(`day-${index}`, "fill-opacity", 0.75);
+          drawColumns(index);
           const day = days[index];
           dateLabel.dateTime = day.date;
           dateLabel.textContent = dayFormat.format(new Date(`${day.date}T00:00:00Z`));

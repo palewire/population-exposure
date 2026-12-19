@@ -1819,22 +1819,6 @@ wheels = [
 ]
 
 [[package]]
-name = "isobands"
-version = "0.2.3"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "geopandas" },
-    { name = "numpy" },
-    { name = "pyproj" },
-    { name = "shapely" },
-    { name = "xarray" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/88/c9/fe03666c68ff660377e4261e3e2b743dcce6b697b9fc13221ec8b3078088/isobands-0.2.3.tar.gz", hash = "sha256:e0b4195533dd93ecc75461aa1af771681de9a7549c5e8d5283e9ab842419190a", size = 2694113, upload-time = "2026-08-21T16:13:11.138Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/f9/bf/bca71b226fdaaad44e7c21c93e6258870c1bf7defbb8a5f46ad4469bba44/isobands-0.2.3-py3-none-any.whl", hash = "sha256:4b555450393dddce34159a067cc7288aea481384510d6967a9747413fa537cd0", size = 23749, upload-time = "2026-08-21T16:13:09.578Z" },
-]
-
-[[package]]
 name = "isoduration"
 version = "20.11.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3255,7 +3239,6 @@ dependencies = [
 
 [package.dev-dependencies]
 charts = [
-    { name = "isobands" },
     { name = "matplotlib" },
 ]
 dev = [
@@ -3318,10 +3301,7 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-charts = [
-    { name = "isobands", specifier = ">=0.2.3" },
-    { name = "matplotlib" },
-]
+charts = [{ name = "matplotlib" }]
 dev = [
     { name = "check-manifest" },
     { name = "check-wheel-contents" },
