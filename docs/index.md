@@ -133,6 +133,60 @@ affected = exposed.population.where(exposed.footprint > 6)
 :width: 100%
 ```
 
+## xarray footprints
+
+Climate and weather data often arrives as an xarray `DataArray`, for example
+from a NetCDF or GRIB file. You can pass one layer straight in, with no need to
+save a GeoTIFF first. It gives the same result as the same grid saved as a
+GeoTIFF.
+
+```python
+import xarray as xr
+from rasterio.crs import CRS
+
+# Read one day of one layer from your file.
+heat = xr.open_dataset("heat.nc")["utci"].sel(time="2024-07-22")
+
+# Say which map system the coordinates use. The package never guesses it.
+heat = heat.assign_coords(
+    spatial_ref=xr.DataArray(0, attrs={"crs_wkt": CRS.from_epsg(4326).to_wkt()})
+)
+
+exposed = pe.assign_population(heat, "worldpop-global-1km:2020")
+```
+
+With [rioxarray](https://corteva.github.io/rioxarray/) installed,
+`heat.rio.write_crs("EPSG:4326")` adds the same `spatial_ref` coordinate.
+
+The rules are strict, so nothing is guessed:
+
+- The array must have exactly two dimensions, named `y` and `x`, `latitude`
+  and `longitude`, or `lat` and `lon`. Choose one step of any other dimension,
+  such as time, first.
+- It needs a `spatial_ref` coordinate that holds its map system.
+- The cell centers must be evenly spaced, with `x` growing from left to right
+  and `y` shrinking from top to bottom, so north is at the top.
+- `NaN` means no data. `footprint_band` does not apply.
+
+A raster result's `footprint` layer can go straight back in as the footprint of
+another call. A whole `Dataset` is refused, because it is unclear which layer
+is the footprint.
+
+Many global grids, including ECMWF's, run from 0 to 360 degrees of longitude,
+while population rasters run from -180 to 180. Passed straight in, such a grid
+hangs half off the population raster and is refused unless you allow partial
+coverage. The raster path also does not wrap cells around the date line. For a
+regional slice, renumber the longitudes first:
+
+```python
+heat = heat.assign_coords(longitude=(heat.longitude + 180) % 360 - 180)
+heat = heat.sortby("longitude")
+```
+
+For a whole-globe grid, use `sum_population_to_grid()` with
+`longitude_range=pe.LongitudeRange.STARTS_AT_ZERO` and match the cells as a
+table, as shown in the next section.
+
 ## Gridded footprints
 
 It's common for some data sources, such as climate and weather data, to be

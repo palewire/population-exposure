@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, ClassVar, Literal, cast
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import xarray as xr
 from rasterio.io import DatasetReader
 
 from population_exposure._errors import MissingPopulationDataError
@@ -47,8 +48,6 @@ from population_exposure.vector import assign_vector_population
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-
-    import xarray as xr
 
     from population_exposure.grid import PopulationSource
 
@@ -569,14 +568,15 @@ class _VectorKind(_Kind):
 
 @dataclass(frozen=True)
 class _RasterKind(_Kind):
-    """A raster, given as an open reader or the path of a GeoTIFF.
+    """A raster, given as an open reader, the path of a GeoTIFF, or a DataArray.
 
     Attributes:
-        footprint: The open reader, or the path of the GeoTIFF.
+        footprint: The open reader, the path of the GeoTIFF, or an xarray
+            DataArray.
         suffixes: File endings that mean a path is a raster file.
     """
 
-    footprint: DatasetReader | Path
+    footprint: DatasetReader | Path | xr.DataArray
     scope = Scope.RASTER
     suffixes: ClassVar[frozenset[str]] = frozenset({".tif", ".tiff"})
     population_message = "Raster footprints require a population raster, not a table."
@@ -621,8 +621,8 @@ def _pick_kind(footprint: object) -> _Kind:
     sent to the map-shape kind because that type is the more specific one.
 
     Args:
-        footprint: A pandas table, a GeoDataFrame, a path to a GeoTIFF, or an
-            open Rasterio reader.
+        footprint: A pandas table, a GeoDataFrame, a path to a GeoTIFF, an
+            open Rasterio reader, or an xarray DataArray.
 
     Returns:
         The kind that will handle this footprint. A path that does not point to
@@ -638,7 +638,7 @@ def _pick_kind(footprint: object) -> _Kind:
         >>> _pick_kind(42)
         Traceback (most recent call last):
         ...
-        TypeError: footprint must be a pandas DataFrame, a GeoDataFrame, a path to a GeoTIFF, or an open Rasterio DatasetReader.
+        TypeError: footprint must be a pandas DataFrame, a GeoDataFrame, a path to a GeoTIFF, an open Rasterio DatasetReader, or an xarray DataArray.
     """
     # Dispatch goes by ``footprint.__class__``, which a path wrapper may point
     # at some other type. Anything that still acts as a path is read as a path.
@@ -646,7 +646,7 @@ def _pick_kind(footprint: object) -> _Kind:
         return _pick_path(footprint)
     raise TypeError(
         "footprint must be a pandas DataFrame, a GeoDataFrame, a path to a GeoTIFF, "
-        "or an open Rasterio DatasetReader."
+        "an open Rasterio DatasetReader, or an xarray DataArray."
     )
 
 
@@ -700,6 +700,54 @@ def _pick_raster_reader(footprint: DatasetReader) -> _Kind:
         A raster kind holding the reader.
     """
     return _RasterKind(footprint)
+
+
+@_pick_kind.register(xr.DataArray)
+def _pick_data_array(footprint: xr.DataArray) -> _Kind:
+    """Pick the raster kind for an xarray DataArray.
+
+    The array is checked later, when the raster is opened.
+
+    Args:
+        footprint: A two-dimensional DataArray.
+
+    Returns:
+        A raster kind holding the array.
+
+    Examples:
+        >>> type(_pick_data_array(xr.DataArray([[1.0]]))).__name__
+        '_RasterKind'
+    """
+    return _RasterKind(footprint)
+
+
+@_pick_kind.register(xr.Dataset)
+def _pick_xarray_dataset(footprint: xr.Dataset) -> _Kind:
+    """Refuse an xarray Dataset, which may hold several layers.
+
+    Args:
+        footprint: An xarray Dataset.
+
+    Returns:
+        Nothing. It always raises.
+
+    Raises:
+        TypeError: Always, naming the layers to choose from.
+
+    Examples:
+        >>> _pick_xarray_dataset(xr.Dataset({"depth": (("y", "x"), [[1.0]])}))
+        Traceback (most recent call last):
+        ...
+        TypeError: footprint is an xarray Dataset, which can hold several layers, so it is unclear which one is the footprint. Pass one layer as a DataArray, for example footprint['depth']. Its layers are: 'depth'.
+    """
+    names = [str(name) for name in footprint.data_vars]
+    example = names[0] if names else "name"
+    listed = ", ".join(repr(name) for name in names) or "none"
+    raise TypeError(
+        "footprint is an xarray Dataset, which can hold several layers, so it is "
+        "unclear which one is the footprint. Pass one layer as a DataArray, for "
+        f"example footprint[{example!r}]. Its layers are: {listed}."
+    )
 
 
 @_pick_kind.register(str)

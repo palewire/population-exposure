@@ -1,0 +1,392 @@
+"""Tests for xarray DataArray raster footprints."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, cast
+
+import numpy as np
+import pytest
+import rasterio
+import xarray as xr
+from hypothesis import given
+from hypothesis import strategies as st
+from rasterio.transform import from_origin
+
+from population_exposure import assign_population, sum_population_to_grid
+from population_exposure._data_array import DataArrayFootprint
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+WGS84 = rasterio.CRS.from_epsg(4326)
+
+
+def spatial_ref(crs: rasterio.CRS = WGS84) -> xr.DataArray:
+    """Make a ``spatial_ref`` coordinate holding a coordinate system."""
+    return xr.DataArray(0, attrs={"crs_wkt": crs.to_wkt()})
+
+
+def footprint_array(
+    values: np.ndarray,
+    *,
+    west: float = 10.0,
+    north: float = 5.0,
+    size: float = 1.0,
+    dims: tuple[str, str] = ("latitude", "longitude"),
+    crs: rasterio.CRS | None = WGS84,
+) -> xr.DataArray:
+    """Make a north-up DataArray whose cell centers match ``from_origin``."""
+    rows, columns = values.shape
+    coords: dict[str, object] = {
+        dims[0]: north - (np.arange(rows) + 0.5) * size,
+        dims[1]: west + (np.arange(columns) + 0.5) * size,
+    }
+    if crs is not None:
+        coords["spatial_ref"] = spatial_ref(crs)
+    return xr.DataArray(values, dims=dims, coords=coords)
+
+
+def write_tif(
+    path: Path,
+    values: np.ndarray,
+    *,
+    west: float = 10.0,
+    north: float = 5.0,
+    size: float = 1.0,
+    nodata: float | None = None,
+) -> Path:
+    """Write a one-band GeoTIFF in longitude and latitude."""
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=values.shape[0],
+        width=values.shape[1],
+        count=1,
+        dtype=values.dtype,
+        crs=WGS84,
+        transform=from_origin(west, north, size, size),
+        nodata=nodata,
+    ) as dataset:
+        dataset.write(values, 1)
+    return path
+
+
+@pytest.fixture
+def population(tmp_path: Path) -> Path:
+    """A half-degree population raster that covers every footprint below."""
+    rng = np.random.default_rng(159)
+    counts = rng.uniform(0, 100, size=(20, 20)).astype("float64")
+    return write_tif(
+        tmp_path / "population.tif",
+        counts,
+        west=8.0,
+        north=7.0,
+        size=0.5,
+        nodata=-9999.0,
+    )
+
+
+FLOAT_VALUES = np.array(
+    [[1.5, np.nan, 3.0, 4.0], [5.0, 6.0, np.nan, 8.0], [9.0, 10.0, 11.0, 12.0]],
+    dtype="float32",
+)
+
+
+def test_matches_the_same_grid_written_to_a_geotiff(
+    tmp_path: Path, population: Path
+) -> None:
+    tif = write_tif(tmp_path / "footprint.tif", FLOAT_VALUES, nodata=np.nan)
+
+    from_tif = assign_population(tif, population)
+    from_array = assign_population(footprint_array(FLOAT_VALUES), population)
+
+    xr.testing.assert_identical(from_array, from_tif)
+    assert np.isnan(from_array["footprint"].item(1))
+    assert from_array["population"].sum().item() == pytest.approx(
+        from_tif.attrs["population_assignment"]["covered_total"]
+    )
+
+
+def test_whole_numbers_match_a_geotiff(tmp_path: Path, population: Path) -> None:
+    values = np.arange(12, dtype="int16").reshape(3, 4)
+    tif = write_tif(tmp_path / "footprint.tif", values)
+
+    from_tif = assign_population(tif, population)
+    from_array = assign_population(footprint_array(values), population)
+
+    xr.testing.assert_identical(from_array, from_tif)
+
+
+def test_columns_first_is_turned_around(tmp_path: Path, population: Path) -> None:
+    tif = write_tif(tmp_path / "footprint.tif", FLOAT_VALUES, nodata=np.nan)
+    columns_first = footprint_array(FLOAT_VALUES, dims=("lat", "lon")).transpose()
+
+    result = assign_population(columns_first, population)
+
+    xr.testing.assert_identical(result, assign_population(tif, population))
+
+
+def test_a_result_goes_straight_back_in(population: Path) -> None:
+    first = assign_population(footprint_array(FLOAT_VALUES), population)
+
+    again = assign_population(first["footprint"], population)
+
+    xr.testing.assert_identical(again, first)
+
+
+def test_a_sliced_result_ignores_the_old_grid(tmp_path: Path, population: Path) -> None:
+    first = assign_population(footprint_array(FLOAT_VALUES), population)
+    part = first["footprint"].isel(y=slice(1, 3), x=slice(1, 4))
+    tif = write_tif(
+        tmp_path / "part.tif",
+        FLOAT_VALUES[1:3, 1:4],
+        west=11.0,
+        north=4.0,
+        nodata=np.nan,
+    )
+
+    result = assign_population(part, population)
+
+    xr.testing.assert_identical(result, assign_population(tif, population))
+
+
+def test_one_row_uses_the_stored_grid(tmp_path: Path, population: Path) -> None:
+    tif = write_tif(tmp_path / "row.tif", FLOAT_VALUES[:1], nodata=np.nan)
+    first = assign_population(tif, population)
+
+    again = assign_population(first["footprint"], population)
+
+    xr.testing.assert_identical(again, first)
+
+
+@pytest.mark.parametrize(
+    ("rows", "columns", "west", "north"),
+    [
+        (slice(1, 2), slice(None), 10.0, 4.0),
+        (slice(None), slice(2, 3), 12.0, 5.0),
+        (slice(2, 3), slice(3, 4), 13.0, 3.0),
+    ],
+    ids=["one row", "one column", "one cell"],
+)
+def test_a_sliced_single_row_or_column_keeps_the_stored_cell_size(
+    tmp_path: Path,
+    population: Path,
+    rows: slice,
+    columns: slice,
+    west: float,
+    north: float,
+) -> None:
+    first = assign_population(footprint_array(FLOAT_VALUES), population)
+    part = first["footprint"].isel(y=rows, x=columns)
+    tif = write_tif(
+        tmp_path / "part.tif",
+        FLOAT_VALUES[rows, columns],
+        west=west,
+        north=north,
+        nodata=np.nan,
+    )
+
+    result = assign_population(part, population)
+
+    xr.testing.assert_identical(result, assign_population(tif, population))
+
+
+def test_float32_coordinates_with_rounding_are_accepted(population: Path) -> None:
+    values = np.ones((30, 30), dtype="float32")
+    array = footprint_array(values, west=9.0, north=6.0, size=0.1)
+    array = array.assign_coords(
+        latitude=array["latitude"].astype("float32"),
+        longitude=array["longitude"].astype("float32"),
+    )
+
+    result = assign_population(array, population)
+
+    assert result.sizes == {"y": 30, "x": 30}
+    np.testing.assert_allclose(result["x"].to_numpy()[[0, -1]], [9.05, 11.95])
+
+
+def test_true_and_false_become_one_and_zero(population: Path) -> None:
+    values = np.array([[True, False], [False, True]])
+
+    result = assign_population(footprint_array(values), population)
+
+    np.testing.assert_array_equal(result["footprint"], [[1, 0], [0, 1]])
+
+
+def test_dataset_is_refused(population: Path) -> None:
+    dataset = footprint_array(FLOAT_VALUES).to_dataset(name="heat")
+
+    with pytest.raises(TypeError, match=r"Dataset.*footprint\['heat'\]"):
+        assign_population(cast("Any", dataset), population)
+
+
+def test_extra_dimension_is_refused(population: Path) -> None:
+    array = footprint_array(FLOAT_VALUES).expand_dims(time=2)
+
+    with pytest.raises(ValueError, match=r"It has 3: 'time'.*sel\(time=\.\.\.\)"):
+        assign_population(array, population)
+
+
+def test_single_band_dimension_is_refused(population: Path) -> None:
+    array = footprint_array(FLOAT_VALUES).expand_dims(band=1)
+
+    with pytest.raises(ValueError, match=r"isel\(band=0\)"):
+        assign_population(array, population)
+
+
+def test_unknown_dimension_names_are_refused(population: Path) -> None:
+    array = footprint_array(FLOAT_VALUES, dims=("row", "column"))
+
+    with pytest.raises(ValueError, match="must be named 'y' and 'x'"):
+        assign_population(array, population)
+
+
+def test_missing_spatial_ref_is_refused(population: Path) -> None:
+    array = footprint_array(FLOAT_VALUES, crs=None)
+
+    with pytest.raises(ValueError, match=r"no 'spatial_ref'.*does not guess"):
+        assign_population(array, population)
+
+
+def test_spatial_ref_without_wkt_is_refused(population: Path) -> None:
+    array = footprint_array(FLOAT_VALUES).assign_coords(spatial_ref=0)
+
+    with pytest.raises(ValueError, match="no 'crs_wkt'"):
+        assign_population(array, population)
+
+
+def test_spatial_ref_with_bad_wkt_is_refused(population: Path) -> None:
+    bad = xr.DataArray(0, attrs={"crs_wkt": "not a map system"})
+    array = footprint_array(FLOAT_VALUES).assign_coords(spatial_ref=bad)
+
+    with pytest.raises(ValueError, match="Rasterio can read"):
+        assign_population(array, population)
+
+
+def test_gdal_spatial_ref_attribute_is_read(tmp_path: Path, population: Path) -> None:
+    gdal_style = xr.DataArray(0, attrs={"spatial_ref": WGS84.to_wkt()})
+    array = footprint_array(FLOAT_VALUES).assign_coords(spatial_ref=gdal_style)
+    tif = write_tif(tmp_path / "footprint.tif", FLOAT_VALUES, nodata=np.nan)
+
+    result = assign_population(array, population)
+
+    xr.testing.assert_identical(result, assign_population(tif, population))
+
+
+def test_uneven_spacing_is_refused(population: Path) -> None:
+    array = footprint_array(FLOAT_VALUES)
+    array = array.assign_coords(longitude=[10.5, 11.5, 12.5, 14.5])
+
+    with pytest.raises(ValueError, match="'longitude' values are not evenly spaced"):
+        assign_population(array, population)
+
+
+def test_repeated_coordinates_are_refused(population: Path) -> None:
+    array = footprint_array(FLOAT_VALUES[:, :2])
+    array = array.assign_coords(longitude=[10.5, 10.5])
+
+    with pytest.raises(ValueError, match="not evenly spaced"):
+        assign_population(array, population)
+
+
+def test_rows_running_south_to_north_are_refused(population: Path) -> None:
+    array = footprint_array(FLOAT_VALUES).sortby("latitude")
+
+    with pytest.raises(ValueError, match=r"sortby\('latitude', ascending=False\)"):
+        assign_population(array, population)
+
+
+def test_columns_running_east_to_west_are_refused(population: Path) -> None:
+    array = footprint_array(FLOAT_VALUES).sortby("longitude", ascending=False)
+
+    with pytest.raises(ValueError, match=r"sortby\('longitude'\)"):
+        assign_population(array, population)
+
+
+def test_one_cell_without_a_stored_grid_is_refused(population: Path) -> None:
+    array = footprint_array(FLOAT_VALUES[:1])
+
+    with pytest.raises(ValueError, match="only one cell along 'latitude'"):
+        assign_population(array, population)
+
+
+def test_missing_coordinate_values_are_refused(population: Path) -> None:
+    array = footprint_array(FLOAT_VALUES).drop_vars("longitude")
+
+    with pytest.raises(ValueError, match="no coordinate values for its 'longitude'"):
+        assign_population(array, population)
+
+
+def test_text_values_are_refused(population: Path) -> None:
+    array = footprint_array(np.array([["a", "b"], ["c", "d"]]))
+
+    with pytest.raises(TypeError, match="must hold numbers"):
+        assign_population(array, population)
+
+
+def test_footprint_band_is_refused(population: Path) -> None:
+    with pytest.raises(ValueError, match="footprint_band does not apply"):
+        assign_population(footprint_array(FLOAT_VALUES), population, footprint_band=1)
+
+
+@given(
+    rows=st.integers(min_value=2, max_value=40),
+    columns=st.integers(min_value=2, max_value=40),
+    size=st.floats(min_value=1e-4, max_value=10),
+    west=st.floats(min_value=-180, max_value=170),
+    north=st.floats(min_value=-80, max_value=90),
+)
+def test_cell_centers_give_back_the_grid(
+    rows: int, columns: int, size: float, west: float, north: float
+) -> None:
+    """Any evenly spaced, north-up set of centers gives back its own grid."""
+    array = footprint_array(
+        np.zeros((rows, columns)), west=west, north=north, size=size
+    )
+
+    transform = DataArrayFootprint.from_data_array(array).transform
+
+    expected = from_origin(west, north, size, size)
+    np.testing.assert_allclose(transform[:6], expected[:6], rtol=1e-9, atol=1e-9 * size)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_matches_the_gridded_table_route(tmp_path: Path, seed: int) -> None:
+    """Both ways of counting people on a longitude-latitude grid agree.
+
+    The table route sums the population into whole-globe cells with its own
+    windowing code and joins on exact keys. The DataArray route moves the
+    population onto the footprint grid with GDAL. They should give the same
+    people and the same missing-data share in every cell.
+    """
+    rng = np.random.default_rng(seed)
+    counts = rng.uniform(0, 500, size=(40, 40))
+    counts[rng.random(counts.shape) < 0.2] = -9999.0
+    population = write_tif(
+        tmp_path / "population.tif",
+        counts,
+        west=9.0,
+        north=6.0,
+        size=0.1,
+        nodata=-9999.0,
+    )
+    values = rng.uniform(20, 45, size=(3, 3)).astype("float32")
+    footprint = footprint_array(values, west=9.5, north=5.5)
+
+    raster = assign_population(footprint, population)
+    people = sum_population_to_grid(population, cell_size=1.0)
+    table = footprint.drop_vars("spatial_ref").to_dataframe(name="heat").reset_index()
+    joined = assign_population(table, people, allow_missing_population_data=True)
+
+    from_table = joined.set_index(["latitude", "longitude"])["population"]
+    from_raster = (
+        raster["population"]
+        .rename(y="latitude", x="longitude")
+        .to_series()
+        .reindex(from_table.index)
+    )
+    np.testing.assert_allclose(from_raster, from_table, rtol=1e-9, atol=1e-6)
+    assert raster.attrs["population_assignment"]["population_data_fraction"] == (
+        pytest.approx(joined["population_data_fraction"].mean(), rel=1e-9)
+    )
