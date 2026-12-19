@@ -10,8 +10,8 @@ raster cells using established scientific techniques.
 ```{raw} html
 <div style="width: 100%; height: 780px;">
   <iframe
-    src="heat-globe.html"
-    title="Peak heat stress around the world each day from July 19 to 25, 2024, and the share of people at each level"
+    src="heat-columns.html"
+    title="A rotating globe of columns showing where people live, colored by peak heat stress each day from July 19 to 25, 2024, with the share of people at each level"
     loading="lazy"
     style="width: 100%; height: 100%; border: 0; display: block;"
   ></iframe>

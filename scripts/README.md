@@ -41,37 +41,26 @@ phone shrinks the image, and `docs/index.md` shows each image at full width.
 
 ## Home page globe
 
-The rotating globe at the top of the home page shows peak heat stress (UTCI) for
-each day from July 19 to 25, 2024, with the share of the world's people in each
-heat category as bars. Two steps rebuild its data:
+The rotating globe on the home page shows peak heat stress (UTCI) for each day
+from July 19 to 25, 2024. Each column is a half-degree square. Its height is the
+number of people there, and its color is that day's heat category. Bars show the
+share of the world's people in each category. Two steps rebuild its data:
 
 ```sh
 make run ARGS="--group notebooks python scripts/docs_globe_weather.py $DATA/utci-week"
-make run ARGS="--group charts python scripts/docs_globe.py $DATA/utci-week docs/globe/heat-globe.json"
+make run ARGS="--group charts python -m scripts.docs_globe_columns $DATA/utci-week docs/globe/heat-columns.json"
 ```
-
-The bands come from [isobands](https://palewi.re/docs/isobands/), which needs the
-GDAL Python bindings. They are not in the lock file, so install them once into
-the project environment, matching your system GDAL, and skip syncing when you
-run the second step:
-
-```sh
-brew install gdal
-uv pip install "GDAL==$(gdal-config --version)"
-uv run --no-sync --group charts python scripts/docs_globe.py $DATA/utci-week docs/globe/heat-globe.json
-```
-
-`python -m isobands check` may warn that a newer GDAL than the tested ones is
-installed. The bands still build. A later `make bootstrap` removes the bindings.
 
 - `docs_globe_weather.py` reads ARCO-ERA5 over the network and takes about three
   minutes a day. It uses the same method and wind limits as the hottest day
   notebook, and stops if its July 22 grid differs from the notebook's saved one.
   The daily grids are large, so they are not committed.
-- `docs_globe.py` shades each day into heat bands with isobands and counts the share of
-  LandScan 2024 people in each category with the same `assign_population` call
-  and cutoffs as the notebook. LandScan must already be in the package cache.
-  The July 22 shares match the notebook's table.
-- `docs/globe/heat-globe.html` is the page itself, a MapLibre globe that loads
-  `heat-globe.json`. Sphinx copies both files to the site root, and the home page
-  shows the page in a frame.
+- `docs_globe_columns.py` writes `heat-columns.bin` (about 0.4 MB) and
+  `heat-columns.json`. The binary file holds each column's position, people and
+  daily heat category as plain numbers the browser reads directly. The JSON holds
+  the bar numbers, counted with the same `assign_population` call and cutoffs as
+  the notebook. LandScan 2024 must already be in the package cache. The July 22
+  shares match the notebook's table.
+- `docs/globe/heat-columns.html` is the page itself, a MapLibre globe with a
+  deck.gl layer. Sphinx copies the three files to the site root, and the home
+  page shows the page in a frame.
