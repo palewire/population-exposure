@@ -70,7 +70,7 @@ style.apply()
 # The weather and UTCI steps below take about three minutes and read from the
 # cloud. Their result, each cell's peak UTCI for the day, is saved in
 # `data/utci-2024-07-22.csv.gz`, so by default this notebook reads that file.
-# Set `RECALCULATE = False` to run both steps again and rewrite the file.
+# Set `RECALCULATE = True` to run both steps again and rewrite the file.
 GRID = Path("data") / "utci-2024-07-22.csv.gz"
 RECALCULATE = False
 
