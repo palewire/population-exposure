@@ -228,7 +228,12 @@ You can add up population estimates for each grid cell with
 degrees. This example uses quarter-degree cells:
 
 ```python
-population = pe.sum_population_to_grid("worldpop-global-1km:2020", cell_size=0.25)
+population = pe.sum_population_to_grid(
+    "worldpop-global-1km:2020",
+    cell_size=0.25,
+    # ECMWF's tables count longitude from 0 to 360, not -180 to 180.
+    longitude_range=pe.LongitudeRange.STARTS_AT_ZERO,
+)
 ```
 
 ```{image} images/worldpop-quarter-degree.png
@@ -285,8 +290,16 @@ summary = (
     exposed.groupby("category", observed=False)["population"].sum().to_frame("people")
 )
 summary["percent"] = (100 * summary["people"] / summary["people"].sum()).round(1)
-print(summary.round({"people": 0}))
+print(summary.round({"people": 0}).to_string(formatters={"people": "{:,.0f}".format}))
 ```
+
+| category | people | percent |
+| --- | ---: | ---: |
+| Below 26 | 546,254,800 | 6.9 |
+| 26-32 | 1,664,368,518 | 20.9 |
+| 32-38 | 2,854,922,706 | 35.8 |
+| 38-46 | 2,534,302,415 | 31.8 |
+| 46 and above | 369,784,742 | 4.6 |
 
 ```{image} images/worldpop-extreme-heat.png
 :alt: Estimated residential population in cells with peak UTCI at or above 46 degrees Celsius on July 22, 2024.
@@ -329,3 +342,8 @@ api
 [Casey Miller](https://www.reuters.com/authors/casey-miller/) released this
 module in December 2026 as a spin-off of the
 [Reuters Climate Monitor](https://www.reuters.com/graphics/CLIMATE-AUTOMATED/MONITOR/akpeykqqapr/).
+
+The rotating globe uses [MapLibre](https://maplibre.org/) and
+[deck.gl](https://deck.gl/). Map tiles are from
+[OpenFreeMap](https://openfreemap.org/) with
+[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
