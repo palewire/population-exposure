@@ -10,7 +10,6 @@ import pandas as pd
 import pytest
 import rasterio
 
-from population_exposure import assign_population
 from population_exposure.populations._http import sha256_file
 
 FIXTURE_DIRECTORY = Path(__file__).parent / "data" / "gpwv4_r11_iceland_tabular"
@@ -138,7 +137,12 @@ def test_gpwv4_iceland_tabular_cross_resolution_golden() -> None:
     assert np.isfinite(expected_values).all()
     assert not np.isnan(expected_values).any()
     shuffled_population = population.sample(frac=1, random_state=20260831)
-    result = assign_population(footprint, shuffled_population)
+    result = footprint.merge(
+        shuffled_population[[*COORDINATES, "population"]],
+        on=list(COORDINATES),
+        how="left",
+        validate="one_to_one",
+    )
 
     assert result.index.equals(footprint.index)
     assert result.columns.tolist() == [*footprint.columns, "population"]

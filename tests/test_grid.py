@@ -14,13 +14,33 @@ from hypothesis import strategies as st
 from rasterio.transform import from_origin
 
 import population_exposure
-from population_exposure import assign_population, grid_sum, sum_population_to_grid
+from population_exposure import grid_sum, sum_population_to_grid
 from population_exposure.grid_sum import GridOptions, LongitudeRange
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 NODATA = -1
+
+
+def join_people(squares: pd.DataFrame, people: pd.DataFrame) -> pd.DataFrame:
+    """Add the grid's people to a table of squares, the way the docs show.
+
+    Args:
+        squares: Table with ``longitude`` and ``latitude`` columns.
+        people: Output of ``sum_population_to_grid``.
+
+    Returns:
+        The squares in their original order with the grid's columns added and a
+        ``_merge`` column that says which rows found a match.
+    """
+    return squares.merge(
+        people,
+        on=["longitude", "latitude"],
+        how="left",
+        validate="one_to_one",
+        indicator=True,
+    )
 
 
 def write_world(path: Path, values: np.ndarray) -> Path:
@@ -475,14 +495,15 @@ def test_each_choice_joins_to_a_table_in_the_same_style(
     )
     squares["temperature"] = 20.0
 
-    joined = assign_population(squares, people, cell_columns=["longitude", "latitude"])
+    joined = join_people(squares, people)
 
     assert len(joined) == len(squares)
+    assert (joined["_merge"] == "both").all()
     assert joined.population.sum() == values.sum()
 
 
-def test_a_table_in_another_style_is_refused_loudly(one_degree) -> None:
-    """Joining 0 to 360 squares to a grid named from -180 stops with an error."""
+def test_a_table_in_another_style_finds_no_matches(one_degree) -> None:
+    """Merging 0 to 360 squares with a grid named from -180 leaves rows unmatched."""
     path, _ = one_degree
     people = sum_population_to_grid(path, cell_size=2.0)
     squares = pd.DataFrame(
@@ -494,8 +515,9 @@ def test_a_table_in_another_style_is_refused_loudly(one_degree) -> None:
         columns=["latitude", "longitude"],
     )
 
-    with pytest.raises(ValueError, match="no population row"):
-        assign_population(squares, people, cell_columns=["longitude", "latitude"])
+    joined = join_people(squares, people)
+
+    assert (joined["_merge"] == "left_only").any()
 
 
 def test_a_region_is_named_the_same_way_as_the_world(tmp_path: Path) -> None:
@@ -719,9 +741,10 @@ def test_a_cell_size_that_is_not_exact_still_joins_to_a_table_of_the_same_range(
         columns=["latitude", "longitude"],
     )
 
-    joined = assign_population(squares, people, cell_columns=["longitude", "latitude"])
+    joined = join_people(squares, people)
 
     assert len(joined) == len(squares) == 21 * 21
+    assert (joined["_merge"] == "both").all()
     assert joined.population.sum() == pytest.approx(10 + 20 + 30 + 40)
 
 
@@ -820,17 +843,18 @@ def test_quarter_degree_cells_join_to_a_climate_table_in_each_range(
         }
     )
 
-    joined = assign_population(squares, people, cell_columns=["longitude", "latitude"])
+    joined = join_people(squares, people)
 
     assert len(joined) == len(squares)
+    assert (joined["_merge"] == "both").all()
     assert joined.population.sum() == values.sum()
 
 
 @pytest.mark.parametrize("longitude_range", list(LongitudeRange))
-def test_a_table_saved_as_32_bit_numbers_is_refused_and_the_docs_fix_works(
+def test_a_table_saved_as_32_bit_numbers_finds_no_matches_and_the_docs_fix_works(
     tmp_path: Path, longitude_range: LongitudeRange
 ) -> None:
-    """At 0.1 degrees, 32-bit longitudes stop loudly, and the documented rounding fixes it."""
+    """At 0.1 degrees, 32-bit longitudes leave rows unmatched, and the documented rounding fixes it."""
     path = tmp_path / "small.tif"
     with rasterio.open(
         path,
@@ -859,47 +883,42 @@ def test_a_table_saved_as_32_bit_numbers_is_refused_and_the_docs_fix_works(
     )
     squares["longitude"] = squares.longitude.astype("float32").astype("float64")
 
-    with pytest.raises(ValueError, match="no population row"):
-        assign_population(squares, people, cell_columns=["longitude", "latitude"])
+    assert (join_people(squares, people)["_merge"] == "left_only").any()
 
     squares["longitude"] = np.rint(squares.longitude / 0.1) * 0.1
-    joined = assign_population(squares, people, cell_columns=["longitude", "latitude"])
+    joined = join_people(squares, people)
 
+    assert (joined["_merge"] == "both").all()
     assert joined.population.sum() == pytest.approx(10 + 20 + 30 + 40)
 
 
-def test_grid_output_goes_straight_into_a_table_of_climate_cells(
+def test_grid_output_merges_straight_into_a_table_of_climate_cells(
     tmp_path: Path,
 ) -> None:
-    """The pair composes: a full-layout footprint needs the option, or it says why."""
+    """A table of every cell on the globe finds all its rows, and missing stays missing."""
     values = np.random.default_rng(3).integers(1, 100, size=(20, 20))
     path = write_patch(tmp_path / "patch.tif", values, west=10.0, north=50.0, pixel=1.0)
     people = sum_population_to_grid(path, cell_size=2.0)
     # A footprint of every cell on the globe, like a global climate table.
     climate = people[["longitude", "latitude"]].assign(heat=1.0)
 
-    with pytest.raises(population_exposure.MissingPopulationDataError):
-        assign_population(climate, people)
+    exposed = join_people(climate, people)
 
-    exposed = assign_population(climate, people, allow_missing_population_data=True)
-
+    assert (exposed["_merge"] == "both").all()
     assert exposed.population.sum() == values.sum()
     assert exposed.population.isna().sum() == people.population.isna().sum()
     assert (exposed.population_data_fraction == people.population_data_fraction).all()
     assert (exposed.population_data_complete == people.population_data_complete).all()
-    assert exposed.attrs["population_source"] == people.attrs["population_source"]
-    assessment = exposed.attrs["population_assignment"]
-    assert assessment["rows_without_population_data"] == people.population.isna().sum()
 
 
-def test_a_footprint_on_land_only_needs_no_option(tmp_path: Path) -> None:
-    """Rows that no footprint uses may be NaN without any option."""
+def test_a_footprint_on_land_only_has_no_missing_rows(tmp_path: Path) -> None:
+    """Rows on land have people, even though the grid has NaN elsewhere."""
     values = np.full((20, 20), 5)
     path = write_patch(tmp_path / "patch.tif", values, west=10.0, north=50.0, pixel=1.0)
     people = sum_population_to_grid(path, cell_size=2.0)
     land = people[people.population.notna()][["longitude", "latitude"]]
 
-    exposed = assign_population(land, people)
+    exposed = join_people(land, people)
 
     assert exposed.population.sum() == values.sum()
     assert exposed.population.notna().all()

@@ -417,10 +417,9 @@ def main() -> None:
             heat = pd.read_csv(args.utci)
             heat["longitude"] = (heat["longitude"] + 180) % 360 - 180
             population = population.dropna(subset=["population"])
-            heat = heat.merge(
-                population[["longitude", "latitude"]], validate="one_to_one"
+            population = heat.merge(
+                population, on=["longitude", "latitude"], validate="one_to_one"
             )
-            population = pe.assign_population(heat, population)
         globe_chart(
             population,
             args.coast,

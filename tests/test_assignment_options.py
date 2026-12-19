@@ -20,7 +20,6 @@ from population_exposure._assignment_kinds import (
     Scope,
     _pick_kind,
     _RasterKind,
-    _TableKind,
     _VectorKind,
 )
 
@@ -28,8 +27,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 pytestmark = pytest.mark.unit
-
-TABLE_POPULATION = pd.DataFrame({"cell": ["A"], "population": [1.0]})
 
 # Option name -> a turned-on value for it.
 TURNED_ON = {
@@ -39,7 +36,6 @@ TURNED_ON = {
     "allow_missing_population_data": True,
     "allow_reprojection": True,
     "footprint_band": 1,
-    "cell_columns": "cell",
     "conservation_tolerance": 0.0,
 }
 VECTOR_ONLY = ("antimeridian", "allow_overlaps")
@@ -49,15 +45,6 @@ VECTOR_AND_RASTER = (*SPATIAL_ONLY, "allow_reprojection")
 # footprint, the option, and the exact message.
 REJECTIONS = (
     [
-        ("table", name, f"{name} applies only to vector footprints.")
-        for name in VECTOR_ONLY
-    ]
-    + [
-        ("table", name, f"{name} applies only to vector and raster footprints.")
-        for name in VECTOR_AND_RASTER
-    ]
-    + [("table", "footprint_band", "footprint_band applies only to raster footprints.")]
-    + [
         (kind, name, f"{name} applies only to vector footprints.")
         for kind in ("raster path",)
         for name in VECTOR_ONLY
@@ -67,16 +54,12 @@ REJECTIONS = (
         for kind in ("frame",)
     ]
     + [
-        (kind, "cell_columns", "cell_columns applies only to table footprints.")
-        for kind in ("frame", "raster path")
-    ]
-    + [
         (
             kind,
             "conservation_tolerance",
             "conservation_tolerance applies only to raster footprints.",
         )
-        for kind in ("table", "frame")
+        for kind in ("frame",)
     ]
 )
 
@@ -105,7 +88,6 @@ def small_raster(path: Path) -> Path:
 
 def footprints(tmp_path: Path) -> dict[str, Any]:
     return {
-        "table": pd.DataFrame({"cell": ["A"]}),
         "frame": gpd.GeoDataFrame({"a": []}, geometry=[], crs="EPSG:4326"),
         "raster path": empty_file(tmp_path, "grid.tif"),
     }
@@ -116,39 +98,34 @@ def test_an_option_that_does_not_apply_is_rejected_with_its_own_message(
     tmp_path: Path, kind: str, option: str, message: str
 ) -> None:
     footprint = footprints(tmp_path)[kind]
-    population = TABLE_POPULATION if kind == "table" else tmp_path / "population.tif"
-
-    # A table needs its key column named; the other kinds must not be given one.
-    keys = {"cell_columns": "cell"} if kind == "table" else {}
+    population = tmp_path / "population.tif"
 
     with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
         pe.assign_population(
             footprint,
             population,
-            **{**keys, option: TURNED_ON[option]},
+            **{option: TURNED_ON[option]},
         )
 
 
 # For every option: the kinds that accept it turned on. Any other kind must
 # reject it.
 ACCEPTED_BY = {
-    "cell_columns": {"table"},
-    "population_column": {"table", "vector", "raster"},
+    "population_column": {"vector", "raster"},
     "antimeridian": {"vector"},
     "allow_overlaps": {"vector"},
     "allow_partial_coverage": {"vector", "raster"},
-    "allow_missing_population_data": {"table", "vector", "raster"},
+    "allow_missing_population_data": {"vector", "raster"},
     "allow_reprojection": {"vector", "raster"},
     "footprint_band": {"raster"},
     "conservation_tolerance": {"raster"},
 }
 TURNED_ON_ANY = {
     **TURNED_ON,
-    "cell_columns": "other",
     "population_column": "other",
     "conservation_tolerance": 0.5,
 }
-KINDS = {"table": _TableKind, "vector": _VectorKind, "raster": _RasterKind}
+KINDS = {"vector": _VectorKind, "raster": _RasterKind}
 
 
 def test_every_option_has_a_scope_and_an_expected_row() -> None:
@@ -175,18 +152,6 @@ def test_every_option_is_enforced_for_every_kind(kind_name: str, option: str) ->
             kind.check_options(options)
 
 
-@pytest.mark.parametrize("kind_name", ["vector", "raster"])
-def test_an_array_of_column_names_is_rejected_by_the_kinds_that_do_not_use_it(
-    kind_name: str,
-) -> None:
-    options = AssignmentOptions(cell_columns=np.array(["x", "y"]))
-
-    with pytest.raises(
-        ValueError, match=r"^cell_columns applies only to table footprints\.$"
-    ):
-        KINDS[kind_name](None).check_options(options)
-
-
 def test_a_scope_is_described_in_plain_words() -> None:
     assert Scope.VECTOR.describe() == "vector footprints"
     assert (Scope.VECTOR | Scope.RASTER).describe() == "vector and raster footprints"
@@ -201,7 +166,7 @@ def test_only_raster_files_have_endings() -> None:
 def test_options_given_at_their_default_are_never_rejected() -> None:
     options = AssignmentOptions()
 
-    for kind in (_TableKind, _VectorKind, _RasterKind):
+    for kind in (_VectorKind, _RasterKind):
         kind(None).check_options(options)
 
 
@@ -210,7 +175,6 @@ def test_options_given_at_their_default_are_never_rejected() -> None:
     [
         (_VectorKind, pd.DataFrame(), "Vector footprints require a population raster"),
         (_RasterKind, pd.DataFrame(), "Raster footprints require a population raster"),
-        (_TableKind, "population.tif", "population must also be a pandas DataFrame"),
     ],
 )
 def test_population_of_the_wrong_type_is_a_type_error(
@@ -280,11 +244,15 @@ def test_each_input_type_gets_its_kind(tmp_path: Path) -> None:
     raster = small_raster(tmp_path / "reader.tif")
     found = footprints(tmp_path)
 
-    assert isinstance(_pick_kind(found["table"]), _TableKind)
     assert isinstance(_pick_kind(found["frame"]), _VectorKind)
     assert isinstance(_pick_kind(found["raster path"]), _RasterKind)
     with rasterio.open(raster) as reader:
         assert isinstance(_pick_kind(reader), _RasterKind)
+
+
+def test_a_plain_table_is_refused_with_the_fix() -> None:
+    with pytest.raises(TypeError, match=r"does not accept a plain table.*merge"):
+        _pick_kind(pd.DataFrame({"cell": ["A"]}))
 
 
 def test_a_table_that_is_also_a_file_path_is_read_as_a_path(tmp_path: Path) -> None:
@@ -341,12 +309,13 @@ def test_an_option_that_equals_none_still_counts_as_set() -> None:
     assert options.turned_on("footprint_band")
 
 
-def test_a_geodataframe_goes_to_the_vector_kind_not_the_table_kind() -> None:
+def test_a_geodataframe_goes_to_the_vector_kind_not_the_table_refusal() -> None:
     frame = gpd.GeoDataFrame({"a": []}, geometry=[], crs="EPSG:4326")
 
     assert isinstance(frame, pd.DataFrame)
     assert type(_pick_kind(frame)) is _VectorKind
-    assert type(_pick_kind(pd.DataFrame(frame))) is _TableKind
+    with pytest.raises(TypeError, match=r"plain table"):
+        _pick_kind(pd.DataFrame(frame))
 
 
 @pytest.mark.parametrize(
@@ -380,17 +349,8 @@ def test_a_missing_file_is_a_value_error(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("value", [42, None, 1.5, ["a.tif"]])
 def test_unsupported_types_are_a_type_error(value: Any) -> None:
-    with pytest.raises(TypeError, match="footprint must be a pandas DataFrame"):
+    with pytest.raises(TypeError, match="footprint must be a GeoDataFrame"):
         _pick_kind(value)
-
-
-def test_a_table_reports_the_first_option_that_does_not_apply_in_the_old_order() -> (
-    None
-):
-    options = AssignmentOptions(allow_reprojection=True, allow_partial_coverage=True)
-
-    with pytest.raises(ValueError, match=r"^allow_partial_coverage applies only"):
-        _TableKind(pd.DataFrame()).check_options(options)
 
 
 def test_two_bad_flags_report_reprojection_before_the_coverage_flags() -> None:
@@ -399,9 +359,8 @@ def test_two_bad_flags_report_reprojection_before_the_coverage_flags() -> None:
 
     with pytest.raises(TypeError, match=r"^allow_reprojection must be a boolean"):
         pe.assign_population(
-            pd.DataFrame({"cell": ["A"]}),
-            TABLE_POPULATION,
-            cell_columns="cell",
+            gpd.GeoDataFrame({"a": []}, geometry=[], crs="EPSG:4326"),
+            "population.tif",
             allow_reprojection=1,
             allow_partial_coverage=1,
         )

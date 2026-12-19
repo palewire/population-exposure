@@ -532,21 +532,6 @@ def test_dispatch_forwards_the_flag_for_registered_selections(
     )
 
 
-def test_reprojection_does_not_apply_to_tables() -> None:
-    import pandas as pd
-
-    footprint = pd.DataFrame({"cell": ["A"]})
-    population = pd.DataFrame({"cell": ["A"], "population": [1.0]})
-
-    with pytest.raises(ValueError, match="only to vector and raster footprints"):
-        pe.assign_population(
-            footprint,
-            population,
-            cell_columns="cell",
-            allow_reprojection=True,
-        )
-
-
 def test_flags_must_be_booleans(tmp_path: Path) -> None:
     population = write_population(tmp_path / "population.tif")
     footprint = gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:3857")

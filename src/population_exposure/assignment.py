@@ -1,4 +1,4 @@
-"""Add population to table, vector and raster footprints.
+"""Add population to vector and raster footprints.
 
 The main function here looks at the type of footprint and sends it to the right code.
 
@@ -15,11 +15,9 @@ from typing import TYPE_CHECKING, Literal, overload
 from population_exposure._assignment_kinds import AssignmentOptions, _pick_kind
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
     from os import PathLike
 
     import geopandas as gpd
-    import pandas as pd
     import xarray as xr
     from rasterio.io import DatasetReader
 
@@ -31,7 +29,6 @@ def assign_population(
     footprint: gpd.GeoDataFrame,
     population: PopulationSource,
     *,
-    cell_columns: str | Sequence[str] = ("longitude", "latitude"),
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
@@ -51,33 +48,9 @@ def assign_population(
 
 @overload
 def assign_population(
-    footprint: pd.DataFrame,
-    population: pd.DataFrame,
-    *,
-    cell_columns: str | Sequence[str] = ("longitude", "latitude"),
-    population_column: str = "population",
-    antimeridian: Literal["error", "split"] = "error",
-    allow_overlaps: bool = False,
-    allow_reprojection: bool = False,
-    allow_partial_coverage: bool = False,
-    allow_missing_population_data: bool = False,
-    footprint_band: int | None = None,
-    conservation_tolerance: float | None = None,
-) -> pd.DataFrame:
-    # Add population to a plain table.
-    #
-    # This signature covers a pandas table footprint with a pandas population
-    # table. It returns a pandas table. It is listed on its own so that editors
-    # and type checkers know that this kind of input gives this kind of result.
-    ...
-
-
-@overload
-def assign_population(
     footprint: DatasetReader,
     population: PopulationSource,
     *,
-    cell_columns: str | Sequence[str] = ("longitude", "latitude"),
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
@@ -101,7 +74,6 @@ def assign_population(
     footprint: str | PathLike[str],
     population: PopulationSource,
     *,
-    cell_columns: str | Sequence[str] = ("longitude", "latitude"),
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
@@ -121,10 +93,9 @@ def assign_population(
 
 
 def assign_population(
-    footprint: pd.DataFrame | gpd.GeoDataFrame | str | PathLike[str] | DatasetReader,
-    population: pd.DataFrame | PopulationSource,
+    footprint: gpd.GeoDataFrame | str | PathLike[str] | DatasetReader,
+    population: PopulationSource,
     *,
-    cell_columns: str | Sequence[str] = ("longitude", "latitude"),
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
@@ -133,21 +104,23 @@ def assign_population(
     allow_missing_population_data: bool = False,
     footprint_band: int | None = None,
     conservation_tolerance: float | None = None,
-) -> pd.DataFrame | gpd.GeoDataFrame | xr.Dataset:
+) -> gpd.GeoDataFrame | xr.Dataset:
     """Add an estimated population to each footprint and return the result.
 
     The footprint is the area you want a population count for, such as a
-    storm's path, an alert zone or a county. It can be a table of rows, a set of
-    map shapes or a raster of cells. The estimate comes from one population
-    source and one reference year.
+    storm's path, an alert zone or a county. It can be a set of map shapes or a
+    raster of cells. The estimate comes from one population source and one
+    reference year.
 
-    Map shapes and rasters are both "spatial" footprints.
     A raster is a grid of cells, each holding one number. A coordinate
     reference system (CRS) is the map system that gives coordinates their
-    meaning. Spatial footprints and population data must use the same CRS, and a
-    spatial footprint must sit entirely inside the population raster. Table
-    footprints match on exact key values and have no CRS. You can relax each
-    spatial rule by turning on its ``allow_`` option.
+    meaning. The footprint and the population data must use the same CRS, and
+    the footprint must sit entirely inside the population raster. You can relax
+    each rule by turning on its ``allow_`` option.
+
+    To add population to a table of grid cells, such as a table of weather
+    data, do not use this function. Build a population table with
+    :func:`sum_population_to_grid` and merge it with pandas. The docs show how.
 
     The result is an estimate. It is not a count of people actually seen, an
     exact count of households, or a count of who was there when the event
@@ -158,14 +131,10 @@ def assign_population(
     * Raster footprints add up the population of all the source cells that fall
       inside each output cell, weighted by how much of each source cell the
       output cell covers.
-    * Table footprints look up each row by its exact key values. A table made
-      by :func:`sum_population_to_grid` can be used as it is. If it has
-      ``population_data_fraction`` or ``population_data_complete`` columns,
-      they are copied onto the result.
 
     A finer output grid does not add any detail about where people live.
 
-    For spatial footprints, the result reports two separate facts. Coverage
+    The result reports two separate facts. Coverage
     tells you how much of the footprint sits inside the outer edge of the
     population raster. By default, coverage must be complete. Data support
     tells you how much of the footprint sits on cells that have real population
@@ -188,8 +157,6 @@ def assign_population(
          - What you get back
        * - A GeoDataFrame (map shapes)
          - A GeoDataFrame
-       * - A table and a population table
-         - A pandas table (DataFrame)
        * - An open raster reader
          - An xarray ``Dataset``
        * - A file path
@@ -201,16 +168,12 @@ def assign_population(
     GeoDataFrame.
 
     Args:
-        footprint: A pandas table, a GeoDataFrame, a path to a GeoTIFF, or an
-            open Rasterio reader.
-        population: For a table footprint, a pandas table. For a vector or
-            raster footprint, a path to a population-count GeoTIFF, a
-            ``PopulationGrid`` (opened and checked once, for many calls), or a
-            catalog choice such as ``"worldpop-global-1km:2020"``. An open
-            Rasterio reader is not accepted: pass its path, or make a
-            ``PopulationGrid``.
-        cell_columns: One key column, or a list of key columns, used only for
-            table footprints.
+        footprint: A GeoDataFrame, a path to a GeoTIFF, or an open Rasterio
+            reader.
+        population: A path to a population-count GeoTIFF, a ``PopulationGrid``
+            (opened and checked once, for many calls), or a catalog choice
+            such as ``"worldpop-global-1km:2020"``. An open Rasterio reader is
+            not accepted: pass its path, or make a ``PopulationGrid``.
         population_column: Name of the population column to add. For a
             raster footprint, it names the population variable in the
             Dataset, and it cannot be ``"footprint"``, ``"x"``, ``"y"`` or ``"spatial_ref"``.
@@ -235,12 +198,10 @@ def assign_population(
             area. For raster footprints, it is the share of the footprint area
             on the population grid. It applies to vector and raster footprints.
         allow_missing_population_data: True to allow a footprint that has no
-            population values anywhere under it. Vector features and table
-            rows then get ``NaN`` instead of a number, because no-data does
-            not mean zero people. For a table, "no data" is a ``NaN`` in the
-            population table on a row a footprint row uses; ``NaN`` on rows no
-            footprint row uses is ignored. Partly missing data in a vector or
-            raster needs no option. It is always allowed and always reported.
+            population values anywhere under it. Vector features then get
+            ``NaN`` instead of a number, because no-data does not mean zero
+            people. Partly missing data needs no option. It is always allowed
+            and always reported.
         footprint_band: The band number to use, starting at 1, for a footprint
             raster with more than one band.
         conservation_tolerance: How far apart two totals may be, as a share
@@ -252,9 +213,9 @@ def assign_population(
             ``1e-6``, or ``1e-3`` when reprojection is used.
 
     Returns:
-        pandas.DataFrame | geopandas.GeoDataFrame | xarray.Dataset: The
-        footprint with the estimated population added. A table or map shapes
-        come back as the same type. A raster comes back as an xarray
+        geopandas.GeoDataFrame | xarray.Dataset: The footprint with the
+        estimated population added. Map shapes come back as a GeoDataFrame. A
+        raster comes back as an xarray
         ``Dataset`` with a ``footprint`` variable and a population variable
         named by ``population_column``, on the footprint grid.
 
@@ -277,15 +238,17 @@ def assign_population(
     Examples:
         >>> import pandas as pd
         >>> import population_exposure as pe
-        >>> footprint = pd.DataFrame({"cell": ["A"]})
-        >>> population = pd.DataFrame({"cell": ["A"], "population": [10.0]})
-        >>> # Illustrative values: no external source or reference year.
-        >>> pe.assign_population(footprint, population, cell_columns="cell")
-          cell  population
-        0    A        10.0
+        >>> # Needs a footprint file and a population source.
+        >>> pe.assign_population(
+        ...     "flood.tif", "worldpop-global-1km:2020"
+        ... )  # doctest: +SKIP
+        >>> # A plain table is not a footprint. Merge it instead.
+        >>> pe.assign_population(pd.DataFrame({"cell": ["A"]}), "world.tif")
+        Traceback (most recent call last):
+        ...
+        TypeError: assign_population does not accept a plain table. To add population to a table of grid cells, merge it with the output of sum_population_to_grid(). See the documentation for an example.
     """
     options = AssignmentOptions(
-        cell_columns=cell_columns,
         population_column=population_column,
         antimeridian=antimeridian,
         allow_overlaps=allow_overlaps,
