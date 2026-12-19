@@ -12,7 +12,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from rasterio.transform import from_origin
 
-from population_exposure import assign_population
+from population_exposure import assign_population, sum_population_to_grid
 from population_exposure._data_array import DataArrayFootprint
 
 if TYPE_CHECKING:
@@ -349,3 +349,44 @@ def test_cell_centers_give_back_the_grid(
 
     expected = from_origin(west, north, size, size)
     np.testing.assert_allclose(transform[:6], expected[:6], rtol=1e-9, atol=1e-9 * size)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_matches_the_gridded_table_route(tmp_path: Path, seed: int) -> None:
+    """Both ways of counting people on a longitude-latitude grid agree.
+
+    The table route sums the population into whole-globe cells with its own
+    windowing code and joins on exact keys. The DataArray route moves the
+    population onto the footprint grid with GDAL. They should give the same
+    people and the same missing-data share in every cell.
+    """
+    rng = np.random.default_rng(seed)
+    counts = rng.uniform(0, 500, size=(40, 40))
+    counts[rng.random(counts.shape) < 0.2] = -9999.0
+    population = write_tif(
+        tmp_path / "population.tif",
+        counts,
+        west=9.0,
+        north=6.0,
+        size=0.1,
+        nodata=-9999.0,
+    )
+    values = rng.uniform(20, 45, size=(3, 3)).astype("float32")
+    footprint = footprint_array(values, west=9.5, north=5.5)
+
+    raster = assign_population(footprint, population)
+    people = sum_population_to_grid(population, cell_size=1.0)
+    table = footprint.drop_vars("spatial_ref").to_dataframe(name="heat").reset_index()
+    joined = assign_population(table, people, allow_missing_population_data=True)
+
+    from_table = joined.set_index(["latitude", "longitude"])["population"]
+    from_raster = (
+        raster["population"]
+        .rename(y="latitude", x="longitude")
+        .to_series()
+        .reindex(from_table.index)
+    )
+    np.testing.assert_allclose(from_raster, from_table, rtol=1e-9, atol=1e-6)
+    assert raster.attrs["population_assignment"]["population_data_fraction"] == (
+        pytest.approx(joined["population_data_fraction"].mean(), rel=1e-9)
+    )
