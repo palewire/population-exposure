@@ -41,14 +41,20 @@ phone shrinks the image, and `docs/index.md` shows each image at full width.
 
 ## Home page globe
 
-The rotating globe on the home page shows peak heat stress (UTCI) for each day
-from July 19 to 25, 2024. Each column is a half-degree square. Its height is the
-number of people there, and its color is that day's heat category. Bars show the
-share of the world's people in each category. Two steps rebuild its data:
+The rotating globe shows peak heat stress (UTCI) for each UTC day from
+July 19 to 25, 2024. Column height represents estimated LandScan Global 2024
+ambient population. Each column is placed on a half-degree cell with more than
+10,000 people. Its color comes from the quarter-degree UTCI value at the same
+center. The bars use the quarter-degree grid and divide each category's
+population estimate by the total population in cells with both an estimate and
+a valid peak UTCI for that UTC day.
+
+Use a separate output directory to review the results before replacing the
+published files. Two steps rebuild the data:
 
 ```sh
 make run ARGS="--group notebooks python scripts/docs_globe_weather.py $DATA/utci-week"
-make run ARGS="--group charts python -m scripts.docs_globe_columns $DATA/utci-week docs/globe/heat-columns.json"
+make run ARGS="--group charts python -m scripts.docs_globe_columns $DATA/utci-week $DATA/globe/heat-columns.json"
 ```
 
 - `docs_globe_weather.py` reads ARCO-ERA5 over the network and takes about three
@@ -58,8 +64,8 @@ make run ARGS="--group charts python -m scripts.docs_globe_columns $DATA/utci-we
 - `docs_globe_columns.py` writes `heat-columns.bin` (about 0.4 MB) and
   `heat-columns.json`. The binary file holds each column's position, people and
   daily heat category as plain numbers the browser reads directly. The JSON holds
-  the bar numbers, counted with the same `assign_population` call and cutoffs as
-  the notebook. LandScan 2024 must already be in the package cache. The July 22
+  the bar numbers, calculated with the same checked pandas merge and UTCI
+  cutoffs as the notebook. LandScan 2024 must already be in the package cache. The July 22
   shares match the notebook's table.
 - `docs/globe/heat-columns.html` is the page itself, a MapLibre globe with a
   deck.gl layer. Sphinx copies the three files to the site root, and the home

@@ -10,7 +10,7 @@ This open-source Python library calculates the population of vector shapes, rast
 <div style="width: 100%; height: 780px;">
   <iframe
     src="heat-columns.html"
-    title="A rotating globe of columns showing where people live, colored by peak heat stress each day from July 19 to 25, 2024, with the share of people at each level"
+    title="A rotating globe showing LandScan ambient population and peak heat stress for each UTC day from July 19 to 25, 2024"
     loading="lazy"
     style="width: 100%; height: 100%; border: 0; display: block;"
   ></iframe>
