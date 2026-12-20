@@ -23,8 +23,9 @@ from shapely.geometry import Polygon, box
 from population_exposure import assign_population
 from population_exposure._crs import transform_geometries
 
-STATES = Path(__file__).resolve().parents[1] / "scripts" / "data"
-STATES = STATES / "cb_2023_us_state_20m.zip"
+# California, Arizona and Nevada from the Census Bureau's 2023 state outlines
+# at 1:20 million (cb_2023_us_state_20m), converted to EPSG:4326.
+STATES = Path(__file__).resolve().parent / "data" / "shared_edges" / "ca_az_nv.geojson"
 
 
 def write_grid(
@@ -196,8 +197,7 @@ def test_census_states_are_accepted_in_mollweide(tmp_path: Path) -> None:
     On a 1 km grid, converting California, Arizona and Nevada leaves slivers
     along their shared borders, as it did for the docs example with GHS-POP.
     """
-    states = gpd.read_file(STATES).query("STUSPS in ['CA', 'AZ', 'NV']")
-    states = states.to_crs("EPSG:4326").reset_index(drop=True)
+    states = gpd.read_file(STATES)
     population = write_grid(
         tmp_path / "population.tif",
         crs="ESRI:54009",
@@ -206,3 +206,107 @@ def test_census_states_are_accepted_in_mollweide(tmp_path: Path) -> None:
     )
 
     assert_adds_up(states, population)
+
+
+def test_people_along_the_border_are_counted_twice_only_in_the_sliver(
+    tmp_path: Path,
+) -> None:
+    """Bound the double count when people crowd the shared edge.
+
+    The sliver left by conversion is counted for both neighbors. With every
+    person in the cell that holds the sliver, the parts can exceed their union
+    by at most the people living in the sliver itself.
+    """
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="EPSG:3035",
+        bounds=(9, 48, 13, 52),
+        cell=10_000,
+    )
+    parts = the_issue_pair()
+    converted = transform_geometries(
+        list(parts.geometry),
+        source_crs="EPSG:4326",
+        target_crs="EPSG:3035",
+        tolerance=1_000.0,
+        max_segment_length=10_000.0,
+    )
+    sliver = shapely.intersection(*converted)
+    with rasterio.open(population, "r+") as dataset:
+        row, column = dataset.index(*shapely.centroid(sliver).coords[0])
+        values = np.zeros((dataset.height, dataset.width))
+        values[row, column] = 100_000.0
+        dataset.write(values, 1)
+
+    each = assign_population(parts, population, allow_reprojection=True)
+    union = gpd.GeoDataFrame(geometry=[parts.union_all()], crs=parts.crs)
+    whole = assign_population(union, population, allow_reprojection=True)
+
+    extra = float(each["population"].sum() - whole["population"].iloc[0])
+    in_sliver = 100_000.0 * shapely.area(sliver) / 10_000**2
+    assert 0 <= extra <= in_sliver * 1.01
+
+
+def test_longitudes_that_land_on_the_same_place_are_refused(tmp_path: Path) -> None:
+    """Longitudes -10 and 350 are one place once converted, so they overlap."""
+    west, south, east, north = transform_bounds("EPSG:4326", "EPSG:3857", -10, 0, -9, 1)
+    population = tmp_path / "population.tif"
+    with rasterio.open(
+        population,
+        "w",
+        driver="GTiff",
+        width=1,
+        height=1,
+        count=1,
+        dtype="float64",
+        crs="EPSG:3857",
+        transform=from_origin(west, north, east - west, north - south),
+        nodata=-9999,
+    ) as dataset:
+        dataset.write(np.full((1, 1), 1_000.0), 1)
+    parts = gpd.GeoDataFrame(
+        geometry=[box(-10, 0, -9, 1), box(350, 0, 351, 1)], crs="EPSG:4326"
+    )
+
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population, allow_reprojection=True)
+
+
+def test_a_small_overlap_between_huge_shapes_is_refused(tmp_path: Path) -> None:
+    """A 20 meter square shared by two huge features is still an overlap."""
+    population = write_population_square(tmp_path / "population.tif")
+    shared = box(0, 0, 20, 20)
+    first = shapely.MultiPolygon([box(-2e6, -2e6, -1e6, -1e6), shared])
+    second = shapely.MultiPolygon([box(1e6, 1e6, 2e6, 2e6), shared])
+    parts = gpd.GeoDataFrame(geometry=[first, second], crs="EPSG:3857")
+
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population, allow_partial_coverage=True)
+
+
+def write_population_square(path: Path) -> Path:
+    """Write one 20 meter EPSG:3857 cell holding 1,000 people at the origin.
+
+    Args:
+        path: Where to write the GeoTIFF.
+
+    Returns:
+        Path: The path that was written.
+
+    Examples:
+        >>> write_population_square(Path("p.tif"))  # doctest: +SKIP
+    """
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=1,
+        height=1,
+        count=1,
+        dtype="float64",
+        crs="EPSG:3857",
+        transform=from_origin(0, 20, 20, 20),
+        nodata=-9999,
+    ) as dataset:
+        dataset.write(np.full((1, 1), 1_000.0), 1)
+    return path

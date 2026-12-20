@@ -174,9 +174,15 @@ def assign_vector_population(
             raise ValueError("The footprint vector contains invalid geometry.")
         audit = FeatureAudit(geometries, population_reader, source.index)
         if not allow_overlaps:
-            # Compare the shapes before any conversion. Converting two neighbors
-            # can bend their shared edge differently and leave a false sliver.
-            audit.reject_overlaps(shapes.prepared)
+            # Converting two neighbors can bend their shared edge differently
+            # and leave a thin sliver, so check the shapes as drawn too.
+            if reprojecting:
+                audit.reject_overlaps(
+                    shapes.prepared,
+                    conversion_allowance=boundary_tolerance(population_reader),
+                )
+            else:
+                audit.reject_overlaps()
         population_total = check.total(population_reader, resolved_population, seen)
         population_metadata = resolved_population.metadata_for(
             population_reader,
