@@ -278,6 +278,44 @@ class TestVectorSupport:
         assert result[DATA_FRACTION].item() < 1.0
         assert result[DATA_FRACTION].item() == pytest.approx(1 - 1 / 4096)
 
+    @pytest.mark.parametrize(
+        ("left", "value", "fraction"),
+        [(0.9999, 10.0, 0.5), (0.999998, 0.0, 0.01)],
+        ids=["half-supported", "one-percent-known-zero"],
+    )
+    def test_small_features_report_partial_support(
+        self,
+        tmp_path: Path,
+        left: float,
+        value: float,
+        fraction: float,
+    ) -> None:
+        """Keep missing area visible even on features far smaller than a source cell.
+
+        Args:
+            tmp_path: Temporary folder for the population raster.
+            left: West edge of the thin footprint, inside the cell with data.
+            value: Population in the cell with data.
+            fraction: Expected share of the footprint with data.
+
+        Examples:
+            >>> TestVectorSupport().test_small_features_report_partial_support(
+            ...     tmp_path, 0.9999, 10.0, 0.5
+            ... )  # doctest: +SKIP
+        """
+        population = write_population(
+            tmp_path / "population.tif",
+            np.array([[value, NODATA]]),
+            crs="EPSG:4326",
+        )
+        footprint = polygons(box(left, 0, left + 0.0002, 1), crs="EPSG:4326")
+
+        result = pe.assign_population(footprint, population)
+
+        assert result["population"].item() == pytest.approx(value * (1 - left))
+        assert result[DATA_FRACTION].item() == pytest.approx(fraction)
+        assert bool(result[DATA_COMPLETE].item()) is False
+
     def test_a_sliver_over_no_data_is_never_called_complete(
         self,
         tmp_path: Path,

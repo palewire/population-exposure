@@ -756,7 +756,7 @@ def sum_population_to_grid(
           no-data pixels both count as missing. It is 0 where ``population``
           is NaN.
         * ``population_data_complete``: True when the missing area is under
-          0.001 of one source pixel, so rounding noise does not count.
+          0.001 of both the output cell's area and one source pixel's area.
 
         The table's ``attrs`` hold ``population_source`` (the same details the
         vector and raster paths record) and ``population_grid`` (the
