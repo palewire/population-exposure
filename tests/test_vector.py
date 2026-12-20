@@ -1174,3 +1174,33 @@ def test_rounding_a_long_thin_shape_keeps_its_data_complete(tmp_path: Path) -> N
 
     assert bool(result["population_data_complete"].iloc[0])
     assert result["population_data_fraction"].iloc[0] == 1.0
+
+
+def test_a_no_data_shape_does_not_gain_a_rounding_sliver_of_data(
+    tmp_path: Path,
+) -> None:
+    """A shape on a cell edge that is off the grid stays without data.
+
+    The cells start at x = 0.3333336667, which is not on the 1e-6 grid. The
+    shape covers exactly the no-data cell, and rounding its right edge up to
+    1.333334 would reach 3.3e-7 of a cell into the 5-person cell.
+    """
+    x0 = 0.3333336667
+    path = write_population(
+        tmp_path / "offset.tif",
+        values=np.array([[-9999.0, 5.0]]),
+        crs="EPSG:3857",
+        transform=from_origin(x0, 1, 1, 1),
+    )
+    footprint = gpd.GeoDataFrame(geometry=[box(x0, 0, x0 + 1, 1)], crs="EPSG:3857")
+
+    result = assign_population(footprint, path, allow_missing_population_data=True)
+    with rasterio.open(path) as raster:
+        as_drawn = exact_extract(raster, footprint, "sum", output="pandas")
+
+    # Floating-point noise in x0 + 1 leaves a speck of about 1e-15 people even
+    # for the shape as drawn. Rounding would have added about 1.7e-6.
+    assert result["population"].iloc[0] == pytest.approx(
+        float(as_drawn["sum"].iloc[0]), abs=1e-12
+    )
+    assert result["population_data_fraction"].iloc[0] < 1e-12

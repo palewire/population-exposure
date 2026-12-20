@@ -183,10 +183,16 @@ def assign_vector_population(
         covered = coverage == 1.0
         audit.require_coverage(coverage, allow_partial_coverage=allow_partial_coverage)
         outside = coverage <= 0.0
-        measured = _on_fine_grid(geometries, cell_size(population_reader))
+        cell = cell_size(population_reader)
+        measured = _on_fine_grid(geometries, cell)
         summary = _measure(population_reader, measured, np.arange(len(geometries)))
-        summary, measured = _remeasure_lost_overlaps(
-            population_reader, summary, measured, geometries
+        summary, measured = _remeasure_rounding_slivers(
+            population_reader,
+            summary,
+            measured,
+            geometries,
+            sliver_cells_per_length=_fine_grid_step(cell)
+            / abs(population_reader.transform.determinant),
         )
         totals, valid_cells = FeatureAudit.ordered_totals(
             summary,
@@ -357,24 +363,32 @@ def _measure(
     )
 
 
-def _remeasure_lost_overlaps(
+def _remeasure_rounding_slivers(
     population: DatasetReader,
     summary: pd.DataFrame,
     measured: list[BaseGeometry],
     originals: list[BaseGeometry],
+    *,
+    sliver_cells_per_length: float,
 ) -> tuple[pd.DataFrame, list[BaseGeometry]]:
-    """Measure again, with the original outline, shapes rounding left with no data.
+    """Measure again, as drawn, shapes whose data could be only a rounding sliver.
 
-    Rounding moves a shape's edge by less than a millionth of a cell. If the
-    shape only just reached a cell with data, that can cut it off, so the shape
-    would look as if it had no population data at all. Those few shapes are
-    measured again as they were drawn.
+    Rounding moves each edge of a shape by less than one grid step, so it can
+    add or remove at most a sliver that wide along the outline. Two things can
+    go wrong at that scale. A shape that only just reached a cell with data
+    can lose it and look as if it had no data. A shape that covers only
+    no-data cells, with an edge on a cell edge that is not on the grid, can
+    gain a sliver of the next cell and look as if it had a little data. A
+    rounded shape whose cells with data add up to no more than that sliver
+    is measured again as drawn.
 
     Args:
         population: The open population raster.
         summary: exactextract's results for the rounded shapes.
         measured: The rounded shapes, in footprint order.
         originals: The shapes as drawn, in footprint order.
+        sliver_cells_per_length: How many cells of area a sliver one grid
+            step wide covers, for each unit of outline length.
 
     Returns:
         tuple[pandas.DataFrame, list[shapely.geometry.base.BaseGeometry]]: The
@@ -386,15 +400,19 @@ def _remeasure_lost_overlaps(
         >>> from shapely.geometry import box
         >>> shapes = [box(0, 0, 1, 1)]
         >>> table = pd.DataFrame({_ROW_ID: [0], "sum": [1.0], "count": [1.0]})
-        >>> _remeasure_lost_overlaps(None, table, shapes, shapes)[0] is table
+        >>> _remeasure_rounding_slivers(
+        ...     None, table, shapes, shapes, sliver_cells_per_length=1e-6
+        ... )[0] is table
         True
     """
     counts = summary.set_index(_ROW_ID)["count"].reindex(range(len(measured)))
-    no_data = ~(counts.to_numpy(dtype=float, na_value=np.nan) > 0)
+    count = np.nan_to_num(counts.to_numpy(dtype=float, na_value=np.nan))
+    sliver = shapely.length(np.asarray(originals, dtype=object))
+    within_sliver = count <= sliver * sliver_cells_per_length
     changed = ~shapely.equals_exact(
         np.asarray(measured, dtype=object), np.asarray(originals, dtype=object), 0.0
     )
-    retry = np.flatnonzero(no_data & changed)
+    retry = np.flatnonzero(within_sliver & changed)
     if retry.size == 0:
         return summary, measured
     again = _measure(population, [originals[i] for i in retry], retry)
@@ -403,6 +421,24 @@ def _remeasure_lost_overlaps(
     for i in retry:
         shapes[i] = originals[i]
     return pd.concat([kept, again], ignore_index=True), shapes
+
+
+def _fine_grid_step(cell: float) -> float:
+    """Return the grid step shapes are rounded to before they are measured.
+
+    Args:
+        cell: The shorter side of one population cell.
+
+    Returns:
+        float: The power of ten at or below a millionth of ``cell``.
+
+    Examples:
+        >>> _fine_grid_step(1 / 120)
+        1e-09
+        >>> _fine_grid_step(1.0)
+        1e-06
+    """
+    return 10.0 ** math.floor(math.log10(cell * _FINE_GRID_SHARE))
 
 
 # How much finer than one population cell the measuring grid is. Shapes are
@@ -442,7 +478,7 @@ def _on_fine_grid(geometries: list[BaseGeometry], cell: float) -> list[BaseGeome
         >>> _on_fine_grid([tiny], 1 / 120)[0] is tiny
         True
     """
-    grid = 10.0 ** math.floor(math.log10(cell * _FINE_GRID_SHARE))
+    grid = _fine_grid_step(cell)
     rounded = shapely.set_precision(np.asarray(geometries, dtype=object), grid)
     keep = shapely.is_empty(rounded) & ~shapely.is_empty(
         np.asarray(geometries, dtype=object)
