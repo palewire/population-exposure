@@ -49,6 +49,9 @@ if TYPE_CHECKING:
     from population_exposure.grid import PopulationSource
 
 _POLYGON_TYPES = frozenset({"Polygon", "MultiPolygon"})
+# A neighbor's edge that stays within rounding reach of a shape's edge for more
+# than this many reaches runs along it. A crossing stays that close for a few.
+SHARED_RUN = 1000
 type AntimeridianMode = Literal["error", "split"]
 
 _COVERAGE_COLUMNS = (COVERAGE_FRACTION_COLUMN, COVERAGE_COMPLETE_COLUMN)
@@ -448,11 +451,13 @@ class _FootprintShapes:
 
 
 def _share_edge_points(shapes: list[BaseGeometry]) -> list[BaseGeometry]:
-    """Give each shape the corners of its neighbors that lie on its boundary.
+    """Give each shape the corners of its neighbors along an edge they share.
 
     Two neighbors often draw their shared edge with different points, such as a
     county line traced in more detail on one side. Adding each neighbor's
-    corners makes both sides of the edge identical. A shape whose result is not
+    corners along that edge makes both sides identical. Only a stretch of edge
+    the two shapes run along together counts, so a neighbor that merely crosses
+    or touches a shape at a point changes nothing. A shape whose result is not
     valid keeps its own points.
 
     Args:
@@ -467,6 +472,9 @@ def _share_edge_points(shapes: list[BaseGeometry]) -> list[BaseGeometry]:
         >>> north = Polygon([(0, 1), (1, 1), (2, 1), (2, 2), (0, 2)])
         >>> len(_share_edge_points([south, north])[0].exterior.coords)
         6
+        >>> crossing = Polygon([(0.5, 1), (1, 0.5), (1, 1.5)])
+        >>> len(_share_edge_points([south, crossing])[0].exterior.coords)
+        5
     """
     values = np.asarray(shapes, dtype=object)
     pairs = shapely.STRtree(values).query(values, predicate="intersects")
@@ -476,19 +484,71 @@ def _share_edge_points(shapes: list[BaseGeometry]) -> list[BaseGeometry]:
         if not len(others):
             continue
         shape = shapes[row]
-        west, south, east, north = shape.bounds
-        size = max(abs(west), abs(south), abs(east), abs(north), 1.0)
-        reach = ROUNDING_STEPS * size
-        corners = shapely.get_coordinates(values[others])
-        near = (
-            (corners[:, 0] >= west - reach)
-            & (corners[:, 0] <= east + reach)
-            & (corners[:, 1] >= south - reach)
-            & (corners[:, 1] <= north + reach)
-        )
-        if not near.any():
+        reach = _snap_reach(shape)
+        corners = _shared_edge_corners(shape, values[others], reach)
+        if not len(corners):
             continue
-        snapped = shapely.snap(shape, shapely.multipoints(corners[near]), reach)
+        snapped = shapely.snap(shape, shapely.multipoints(corners), reach)
         if shapely.is_valid(snapped) and not shapely.is_empty(snapped):
             result[row] = snapped
     return result
+
+
+def _snap_reach(shape: BaseGeometry) -> float:
+    """Return how close a neighbor's corner must be to count as on an edge.
+
+    Args:
+        shape: The shape that would receive the corners.
+
+    Returns:
+        float: ``ROUNDING_STEPS`` of the size of the shape's coordinates.
+
+    Examples:
+        >>> from shapely.geometry import box
+        >>> _snap_reach(box(0, 0, 1e6, 1)) == float(ROUNDING_STEPS * 1e6)
+        True
+    """
+    west, south, east, north = shape.bounds
+    return float(
+        ROUNDING_STEPS * max(abs(west), abs(south), abs(east), abs(north), 1.0)
+    )
+
+
+def _shared_edge_corners(
+    shape: BaseGeometry, neighbors: np.ndarray, reach: float
+) -> np.ndarray:
+    """Return the neighbors' corners that sit on an edge they share with a shape.
+
+    A stretch of a neighbor's edge counts as shared when it stays within
+    ``reach`` of the shape's edge for more than ``SHARED_RUN`` reaches. A
+    crossing or a touch at one point stays that close for only a few.
+
+    Args:
+        shape: The shape that would receive the corners.
+        neighbors: The shapes that touch it.
+        reach: How close to the shape's edge a corner must be.
+
+    Returns:
+        np.ndarray: An array of x, y rows, empty when nothing is shared.
+
+    Examples:
+        >>> from shapely.geometry import Polygon, box
+        >>> north = Polygon([(0, 1), (1, 1), (2, 1), (2, 2), (0, 2)])
+        >>> _shared_edge_corners(box(0, 0, 2, 1), np.array([north]), 1e-12)
+        array([[0., 1.],
+               [1., 1.],
+               [2., 1.]])
+    """
+    edge = shapely.boundary(shape)
+    near_edge = shapely.buffer(edge, reach)
+    runs = shapely.get_parts(
+        shapely.line_merge(shapely.intersection(shapely.boundary(neighbors), near_edge))
+    )
+    runs = runs[shapely.length(runs) > SHARED_RUN * reach]
+    if not len(runs):
+        return np.empty((0, 2))
+    corners = shapely.get_coordinates(neighbors)
+    on_run = shapely.dwithin(
+        shapely.points(corners), shapely.union_all(runs), reach
+    ) & shapely.dwithin(shapely.points(corners), edge, reach)
+    return np.unique(corners[on_run], axis=0)

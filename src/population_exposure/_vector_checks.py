@@ -22,11 +22,9 @@ DATA_FRACTION_COLUMN = "population_data_fraction"
 DATA_COMPLETE_COLUMN = "population_data_complete"
 _ROW_ID = "__population_exposure_row__"
 _REPORTED_ROWS = 5
-# A shared piece thinner than this share of its own length is a rounding sliver
-# along a shared edge, not a real overlap.
-THIN_SHARE = 1e-8
 # A 64-bit float keeps about 16 digits. A shared piece thinner than this many
-# of those steps, at the size of its coordinates, is also rounding.
+# of those steps, at the size of its coordinates, and lying along both shapes'
+# edges, is rounding along a shared edge, not a real overlap.
 ROUNDING_STEPS = 100 * np.finfo(float).eps
 
 
@@ -34,12 +32,12 @@ ROUNDING_STEPS = 100 * np.finfo(float).eps
 class OverlapCheck:
     """Find two features that share a real piece of area, not just an edge.
 
-    Each piece two shapes share is shrunk inward by a rounding width. A sliver
-    left by rounding along a shared edge disappears, while a real overlap keeps
-    some area somewhere, however thin the rest of it is. The width is the larger
-    of ``THIN_SHARE`` of the piece's own length and ``ROUNDING_STEPS`` of the size
-    of its coordinates, so it never forgives a duplicate, however small or far
-    from the origin.
+    Two shapes overlap when they share any area, with one exception: a sliver
+    left by rounding along an edge they both draw. A piece counts as that kind
+    of sliver only when it is thinner than ``ROUNDING_STEPS`` of the size of
+    its coordinates and every corner of it lies on both shapes' edges, within
+    that width. A shape that holds all of the other, such as a duplicate, always
+    overlaps, however small or far from the origin.
 
     Attributes:
         shapes: One shape per feature, all in one coordinate system.
@@ -117,16 +115,49 @@ class OverlapCheck:
         shared = shapely.intersection(first, second)
         if shapely.area(shared) <= 0:
             return False
-        for piece in shapely.get_parts(shared):
-            if shapely.area(piece) <= 0:
-                continue
-            west, south, east, north = piece.bounds
-            length = max(east - west, north - south)
-            size = max(abs(west), abs(south), abs(east), abs(north), 1.0)
-            width = max(THIN_SHARE * length, ROUNDING_STEPS * size)
-            if not shapely.is_empty(shapely.buffer(piece, -width)):
-                return True
-        return False
+        if shapely.covers(first, second) or shapely.covers(second, first):
+            return True
+        return any(
+            not OverlapCheck.rounding_sliver(piece, first, second)
+            for piece in shapely.get_parts(shared)
+            if shapely.area(piece) > 0
+        )
+
+    @staticmethod
+    def rounding_sliver(
+        piece: BaseGeometry, first: BaseGeometry, second: BaseGeometry
+    ) -> bool:
+        """Say whether a shared piece is only rounding along a common edge.
+
+        Args:
+            piece: One piece of area the two shapes share.
+            first: One shape.
+            second: Another shape.
+
+        Returns:
+            bool: True when the piece is thinner than the rounding width of its
+            coordinates and all its corners lie on both shapes' edges.
+
+        Examples:
+            >>> from shapely.geometry import Polygon, box
+            >>> left = Polygon([(0, 0), (1, 0), (1 + 1e-15, 1), (0, 1)])
+            >>> right = box(1, 0, 2, 1)
+            >>> OverlapCheck.rounding_sliver(left & right, left, right)
+            True
+            >>> strip = box(0, 0.99, 1e6, 1)
+            >>> OverlapCheck.rounding_sliver(strip, box(0, 0, 1e6, 1), strip)
+            False
+        """
+        west, south, east, north = piece.bounds
+        size = max(abs(west), abs(south), abs(east), abs(north), 1.0)
+        width = ROUNDING_STEPS * size
+        if not shapely.is_empty(shapely.buffer(piece, -width)):
+            return False
+        corners = shapely.points(shapely.get_coordinates(piece))
+        return all(
+            bool(np.all(shapely.dwithin(corners, shapely.boundary(shape), 2 * width)))
+            for shape in (first, second)
+        )
 
 
 @dataclass(frozen=True, slots=True)

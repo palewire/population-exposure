@@ -709,3 +709,58 @@ def test_many_duplicates_fail_fast(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="row positions 0 and 1"):
         assign_population(parts, population, allow_reprojection=True)
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [box(1e7, 0, 1e7 + 1e-7, 1e-7), box(0, 0, 1e6, 0.01)],
+    ids=["tiny-far-out", "long-and-thin"],
+)
+def test_duplicates_are_refused_whatever_their_shape(
+    tmp_path: Path, shape: Polygon
+) -> None:
+    """Two copies of one shape overlap, however small or thin."""
+    population = write_one_cell(
+        tmp_path / "population.tif", crs="EPSG:3857", bounds=shape.bounds
+    )
+    parts = gpd.GeoDataFrame(geometry=[shape, shape], crs="EPSG:3857")
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population)
+
+
+def test_a_long_thin_real_overlap_is_refused(tmp_path: Path) -> None:
+    """A 1 cm strip shared along a 1,000 km edge is a real overlap."""
+    population = write_one_cell(
+        tmp_path / "population.tif", crs="EPSG:3857", bounds=(0, 0, 1e6, 2)
+    )
+    parts = gpd.GeoDataFrame(
+        geometry=[box(0, 0, 1e6, 1), box(0, 0.99, 1e6, 2)], crs="EPSG:3857"
+    )
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population)
+
+
+def test_a_crossing_shape_leaves_its_neighbor_alone(tmp_path: Path) -> None:
+    """A shape that only crosses another must not change how it is converted."""
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="EPSG:3035",
+        bounds=(9, 48, 13, 52),
+        cell=10_000,
+    )
+    with rasterio.open(population, "r+") as dataset:
+        values = np.zeros((dataset.height, dataset.width))
+        values[24, 9] = 100_000
+        dataset.write(values, 1)
+    square = box(10, 49, 12, 50)
+    crossing = Polygon([(10.31, 50), (11, 49.5), (11, 50.5)])
+    options = {"allow_reprojection": True, "allow_overlaps": True}
+    alone = assign_population(
+        gpd.GeoDataFrame(geometry=[square], crs="EPSG:4326"), population, **options
+    )
+    both = assign_population(
+        gpd.GeoDataFrame(geometry=[square, crossing], crs="EPSG:4326"),
+        population,
+        **options,
+    )
+    assert both["population"].iloc[0] == alone["population"].iloc[0]
