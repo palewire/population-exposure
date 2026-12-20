@@ -4,6 +4,7 @@ UV ?= uv
 UV_PYTHON ?=
 PYTHON ?= python3
 PACKAGE ?= population_exposure
+PACKAGE_DIST ?=
 COVERAGE_FAIL_UNDER ?= 80
 TEST_ARGS ?=
 # uv stops with "No environment file found" when UV_ENV_FILE names a file that
@@ -125,14 +126,21 @@ build: ## Build source and wheel distributions
 	$(RUN) twine check dist/*
 
 package-check: ## Build, install, and import PACKAGE in an isolated environment
-	@temp_dir=$$(mktemp -d); trap 'rm -rf "$$temp_dir"' EXIT; \
-	$(UV) build --wheel --out-dir "$$temp_dir/dist"; \
-	$(RUN) check-wheel-contents "$$temp_dir"/dist/*.whl; \
+	@set -eu; \
+	temp_dir=$$(mktemp -d); trap 'rm -rf "$$temp_dir"' EXIT; \
+	if [ -n "$(PACKAGE_DIST)" ]; then \
+		set -- "$(PACKAGE_DIST)"/*.whl; \
+	else \
+		$(UV) build --wheel --out-dir "$$temp_dir/dist"; \
+		set -- "$$temp_dir"/dist/*.whl; \
+	fi; \
+	$(RUN) check-wheel-contents "$$@"; \
 	$(UV) venv --no-project "$$temp_dir/venv"; \
-	$(UV) pip install --python "$$temp_dir/venv/bin/python" "$$temp_dir"/dist/*.whl; \
-	cd "$$temp_dir" && "$$temp_dir/venv/bin/python" -c 'import importlib; importlib.import_module("$(PACKAGE)")'; \
-	"$$temp_dir/venv/bin/python" "$(CURDIR)/examples/vector.py" >/dev/null; \
-	"$$temp_dir/venv/bin/python" "$(CURDIR)/examples/raster.py" >/dev/null
+	$(UV) pip install --python "$$temp_dir/venv/bin/python" "$$@"; \
+	cd "$$temp_dir"; \
+	"$$temp_dir/venv/bin/python" -I -c 'import importlib; importlib.import_module("$(PACKAGE)")'; \
+	"$$temp_dir/venv/bin/python" -I "$(CURDIR)/examples/vector.py" >/dev/null; \
+	"$$temp_dir/venv/bin/python" -I "$(CURDIR)/examples/raster.py" >/dev/null
 
 package-verify: package-check coverage ## Run package import and coverage checks
 

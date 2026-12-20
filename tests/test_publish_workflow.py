@@ -35,3 +35,25 @@ def test_publish_jobs_share_a_pinned_action_with_metadata_checks() -> None:
 
     assert action_pins == [PUBLISH_ACTION_SHA, PUBLISH_ACTION_SHA]
     assert not metadata_verification_disabled.search(workflow)
+
+
+def test_candidate_checks_use_one_commit_before_publishing() -> None:
+    """Require the package and documentation checks to share the candidate commit.
+
+    Examples:
+        This test checks the release and documentation workflow files.
+    """
+    workflow_dir = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+    publish = (workflow_dir / "publish.yml").read_text(encoding="utf-8")
+    docs = (workflow_dir / "docs.yaml").read_text(encoding="utf-8")
+
+    assert "ref: ${{ github.sha }}" in publish
+    assert "ref: ${{ github.sha }}" in docs
+    assert 'test "$GITHUB_REF" = "refs/tags/$RELEASE_TAG"' in publish
+    assert "run: make manifest-check" in publish
+    assert "run: make package-check PACKAGE_DIST=dist" in publish
+    assert "uses: ./.github/workflows/docs.yaml" in publish
+    assert publish.count("needs: [build, release-docs]") == 2
+    assert "needs: [release-docs, publish-pypi]" in publish
+    assert "environment: docs-production" in publish
+    assert "aws s3 sync" not in docs

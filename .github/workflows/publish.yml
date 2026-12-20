@@ -8,9 +8,10 @@ on:
       target:
         description: Publish target
         required: true
-        default: testpypi
+        default: check
         type: choice
         options:
+          - check
           - testpypi
 
 permissions:
@@ -29,7 +30,15 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-          ref: ${{ github.event.release.tag_name || github.sha }}
+          ref: ${{ github.sha }}
+
+      - name: Validate release ref
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          test "$GITHUB_REF" = "refs/tags/$RELEASE_TAG"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote --exit-code --sort=refname origin "$GITHUB_REF" "$GITHUB_REF^{}" | tail -n 1 | cut -f 1)" = "$GITHUB_SHA"
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v10.4.2
@@ -41,11 +50,48 @@ jobs:
       - name: Install package tools
         run: make install-dev
 
+      - name: Check source manifest
+        run: make manifest-check
+
       - name: Build distributions
         run: make build
 
-      - name: Check wheel contents
-        run: uv run check-wheel-contents dist/*.whl
+      - name: Match distribution versions to the tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          uv run --no-env-file --no-sync python - <<'PYTHON'
+          import os
+          import tarfile
+          import tomllib
+          import zipfile
+          from email.parser import BytesParser
+          from pathlib import Path
+
+          version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          tag = os.environ["RELEASE_TAG"]
+          if tag != f"v{version}":
+              raise SystemExit(f"Tag {tag} does not match project version {version}")
+
+          wheel, = Path("dist").glob("*.whl")
+          with zipfile.ZipFile(wheel) as archive:
+              metadata_path, = (name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+              wheel_version = BytesParser().parsebytes(archive.read(metadata_path))["Version"]
+
+          sdist, = Path("dist").glob("*.tar.gz")
+          with tarfile.open(sdist) as archive:
+              metadata_path, = (name for name in archive.getnames() if name.count("/") == 1 and name.endswith("/PKG-INFO"))
+              metadata = archive.extractfile(metadata_path)
+              if metadata is None:
+                  raise SystemExit("Source archive lacks readable package metadata")
+              sdist_version = BytesParser().parse(metadata)["Version"]
+
+          if wheel_version != version or sdist_version != version:
+              raise SystemExit(f"Expected {version}, got wheel {wheel_version}, source archive {sdist_version}")
+          PYTHON
+
+      - name: Smoke test the built wheel
+        run: make package-check PACKAGE_DIST=dist
 
       - name: Upload distributions
         uses: actions/upload-artifact@v7
@@ -58,10 +104,15 @@ jobs:
         if: always()
         run: uv cache prune --ci
 
+  release-docs:
+    name: Build candidate documentation
+    needs: build
+    uses: ./.github/workflows/docs.yaml
+
   publish-testpypi:
     name: Publish to TestPyPI
     if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
-    needs: build
+    needs: [build, release-docs]
     runs-on: ubuntu-latest
     environment:
       name: testpypi
@@ -82,8 +133,8 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
-    if: github.event_name == 'release'
-    needs: build
+    if: github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft
+    needs: [build, release-docs]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -99,3 +150,42 @@ jobs:
 
       - name: Publish distributions to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
+
+  deploy-docs:
+    name: Deploy released documentation
+    runs-on: ubuntu-latest
+    needs: [release-docs, publish-pypi]
+    if: github.event_name == 'release' && vars.DOCS_DEPLOY_ENABLED == 'true'
+    environment: docs-production
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: docs-deploy
+      cancel-in-progress: true
+    steps:
+      - name: Download release candidate
+        uses: actions/download-artifact@v8
+        with:
+          name: release-candidate
+          path: docs-site
+
+      - id: configure-aws
+        name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.DOCS_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.DOCS_AWS_REGION }}
+
+      - id: upload-to-s3
+        name: Upload documentation to Amazon S3
+        env:
+          DOCS_AWS_BUCKET: ${{ secrets.DOCS_AWS_BUCKET }}
+          DOCS_AWS_BASE_PATH: ${{ secrets.DOCS_AWS_BASE_PATH }}
+        run: |
+          aws s3 sync ./docs-site/ \
+            "s3://${DOCS_AWS_BUCKET}/${DOCS_AWS_BASE_PATH}/" \
+            --acl public-read \
+            --no-progress \
+            --delete \
+            --exact-timestamps

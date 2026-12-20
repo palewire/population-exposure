@@ -15,7 +15,8 @@ This open-source Python library calculates the population of vector shapes and r
 pip install population-exposure
 ```
 
-Python 3.12 or newer is required.
+Python 3.12 or newer is required. For trial versions, use the exact version
+listed on TestPyPI and follow the [candidate installation steps](RELEASING.md#testpypi).
 
 ## Documentation
 
