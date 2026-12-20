@@ -34,10 +34,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Rename the raster result's `attrs["population_assignment"]` keys to
   `population_coverage_fraction`, `population_coverage_complete`,
   `population_data_fraction` and `population_data_complete`.
-- Count a cell, feature or raster as having complete data when the missing area
-  is under 0.001 of one source pixel, in the grid, vector and raster paths. It
-  was one billionth of a pixel, which flagged about 80,000 fully land WorldPop
-  cells as incomplete because of rounding noise.
+- Limit the rounding allowance for complete population data to 0.001 of both
+  a source pixel and the area being assessed. Small footprints with substantial
+  gaps now report partial data support.
 - Update the docs and the hottest-day notebook to merge the grid into a table of
   climate cells with `pandas.merge`, and to check that every row found a match.
 
