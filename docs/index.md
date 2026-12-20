@@ -284,6 +284,17 @@ Which could then be filtered to the highest category and plotted on the map.
 :width: 100%
 ```
 
+### Longitude ranges
+
+The `longitude_range` option sets how the cells are numbered. Pick the one your
+table uses. The people counted do not change. With quarter-degree cells:
+
+| Option | Longitudes run | Date line column |
+| --- | --- | ---: |
+| `STARTS_AT_MINUS_180` (default) | -180.0 to 179.75 | -180.0 |
+| `ENDS_AT_180` | -179.75 to 180.0 | 180.0 |
+| `STARTS_AT_ZERO` | 0.0 to 359.75 | 180.0 |
+
 ```{toctree}
 :hidden:
 
