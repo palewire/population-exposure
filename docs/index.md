@@ -40,13 +40,13 @@ footprints = gpd.read_file("footprints.geojson")
 exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 
 # Format and show the results
-exposed.set_index("name")[["population"]].head(2).map("{:,}".format)
+exposed.set_index("name")[["population"]]
 ```
 
 | name | population |
 | --- | ---: |
-| A | 1,234.0 |
-| B | 5,678.0 |
+| A | 1234.0 |
+| B | 5678.0 |
 
 ## Population data sources
 
@@ -68,17 +68,6 @@ The complete list of supported sources:
 | [Gridded Population of the World](https://sedac.ciesin.columbia.edu/data/set/gpw-v4-population-count-rev11) | `gpwv4-r11-count` | 2000, 2005, 2010, 2015, 2020 | CIESIN, Columbia University and NASA SEDAC |
 | [LandScan Global](https://landscan.ornl.gov/) | `landscan-global` | 2000-2024, yearly; 2026 | Oak Ridge National Laboratory |
 
-Or download the data once and reuse the saved file to avoid waiting for
-another download:
-
-```python
-# Download the WorldPop data.
-population = pe.populations.download("worldpop-global-1km:2020")
-
-# Add population estimates to the footprints.
-exposed = pe.assign_population(footprints, population)
-```
-
 You can use your own population data by passing a population-count GeoTIFF
 path to `assign_population()`.
 
@@ -89,23 +78,32 @@ exposed = pe.assign_population(footprints, "/path/to/your/population.tif")
 
 ## Vector geometry footprints
 
-The assignment function accepts GeoPandas dataframes with a geometry column.
-This example uses a local file of boundaries for the 48 contiguous states.
+The assignment function accepts GeoPandas DataFrames with a geometry column.
 
 ```python
-# Open the state boundaries.
+# This example uses a local file of boundaries for the 48 contiguous US states.
 footprints = gpd.read_file("states.geojson")
 ```
 
+That starts as a set of polygons that we will mesh against the population data layer.
+
 ```{image} images/us-states-outline.png
-:alt: Outlines of the 48 contiguous U.S. states.
+:alt: Outlines of the 48 contiguous US states.
 :width: 100%
 ```
 
+That's passed into the assignment function with the slug for one of our population sources.
+
 ```python
-# Add population estimates from WorldPop.
+# Here we add 2020 population estimates from WorldPop.
 exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 ```
+
+That returns a DataFrame with a population column estimating each polygon.
+
+TABLE EXAMPLE HERE TK
+
+You can then plot it using the classic [choropleth](https://en.wikipedia.org/wiki/Choropleth_map) technique. 
 
 ```{image} images/us-states-population.png
 :alt: WorldPop 2020 residential population estimates for the 48 contiguous U.S. states.
