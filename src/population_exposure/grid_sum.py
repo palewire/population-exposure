@@ -22,7 +22,11 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from pyproj import CRS
 from shapely.geometry import MultiPolygon, box
 
-from population_exposure._coverage import MAX_CELLS_IN_MEMORY, RasterCoverage
+from population_exposure._coverage import (
+    MAX_CELLS_IN_MEMORY,
+    MaskedPopulationSource,
+    RasterCoverage,
+)
 from population_exposure._crs import LongitudeCircle
 from population_exposure._raster_checks import (
     SAME_CRS_CONSERVATION_TOLERANCE,
@@ -705,7 +709,7 @@ class GridSums:
             geometry=[piece for _, piece in pieces], crs=self.raster.crs
         )
         found = exact_extract(
-            self.raster,
+            MaskedPopulationSource(self.raster),
             targets,
             ["sum", "count"],
             strategy="feature-sequential",

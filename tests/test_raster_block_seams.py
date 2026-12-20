@@ -207,7 +207,7 @@ def test_reprojected_batches_stay_within_the_conservation_allowance(
     ) as dataset:
         dataset.write(np.ones((40, 60), dtype="uint8"), 1)
 
-    monkeypatch.setattr(_blocks, "_REPROJECT_BLOCK_SHAPE", (5, 7))
+    monkeypatch.setattr(_blocks, "_CELLWISE_BLOCK_SHAPE", (5, 7))
     cut = pe.assign_population(footprint, population, allow_reprojection=True)
     record = cut.attrs["population_assignment"]
 

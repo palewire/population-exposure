@@ -1049,3 +1049,29 @@ def test_geodesic_area_densification_rejects_nonpolygonal_segmentize_output(
 
     with pytest.raises(RuntimeError, match="did not produce a polygon shape"):
         GeodesicMeasurer().densify(box(0, 0, 0.1, 0.1))
+
+
+def test_vector_assignment_honors_an_external_population_mask(tmp_path: Path) -> None:
+    """The mask can keep the no-data tag and exclude a positive count."""
+    population = write_population(
+        tmp_path / "population.tif",
+        values=np.array([[10, 20, 30, 0]]),
+        transform=from_origin(0, 1, 1, 1),
+        nodata=20,
+    )
+    with (
+        rasterio.Env(GDAL_TIFF_INTERNAL_MASK=False),
+        rasterio.open(population, "r+") as dataset,
+    ):
+        dataset.write_mask(np.array([[255, 255, 0, 255]], dtype="uint8"))
+    footprint = gpd.GeoDataFrame(
+        geometry=[box(0, 0, 2, 1), box(2, 0, 3, 1), box(3, 0, 4, 1)],
+        crs="EPSG:3857",
+    )
+
+    result = assign_population(
+        footprint, population, allow_missing_population_data=True
+    )
+
+    np.testing.assert_array_equal(result["population"], [30, np.nan, 0])
+    np.testing.assert_array_equal(result["population_data_fraction"], [1, 0, 1])

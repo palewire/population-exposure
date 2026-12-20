@@ -16,14 +16,14 @@ from typing import TYPE_CHECKING
 import numpy as np
 import rasterio
 import xarray as xr
+from rasterio.enums import MaskFlags
 from rasterio.errors import RasterioIOError
 from rasterio.io import DatasetReader
 
 from population_exposure._blocks import (
     AlignedPopulation,
     BlockGrid,
-    MaskedPopulationSource,
-    ReprojectedPopulation,
+    CellwisePopulation,
 )
 from population_exposure._coverage import (
     RasterCoverage,
@@ -357,13 +357,11 @@ def assign_raster_population(
             population_reader,
             total=source_total,
         )
-        reprojected = ReprojectedPopulation(
+        cellwise = CellwisePopulation(
             population_reader, footprint_crs, layout.transform
         )
         population_footprint = (
-            reprojected.outline(footprint_outline)
-            if reprojecting
-            else footprint_outline
+            cellwise.outline(footprint_outline) if reprojecting else footprint_outline
         )
         coverage_fraction = RasterCoverage(population_reader).require_covered(
             population_footprint,
@@ -371,7 +369,6 @@ def assign_raster_population(
         )
         expected_total, data_fraction = RasterCoverage(population_reader).population_in(
             population_footprint,
-            source=MaskedPopulationSource(population_reader) if reprojecting else None,
         )
         # Check for population values before converting the raster, so a footprint
         # with none fails fast, without the slow step of moving population onto
@@ -383,12 +380,22 @@ def assign_raster_population(
                 data_fraction,
                 allow_missing_population_data=allow_missing_population_data,
             )
+        # GDAL's sum warp cannot reliably honor an explicit source mask.
+        # Measure each cell directly on the source grid when it has one.
+        use_cellwise_overlap = reprojecting or population_reader.mask_flag_enums[
+            0
+        ] not in (
+            [MaskFlags.all_valid],
+            [MaskFlags.nodata],
+        )
         if coverage_fraction == 0.0:
             # Nothing overlaps the population grid, so there is nothing to move
             # and no reason to warp every block just to fill it with no-data.
             population_values = np.full(layout.shape, np.nan, dtype="float64")
-        elif reprojecting:
-            population_values = reprojected.read_grid(layout.shape)
+        elif use_cellwise_overlap:
+            population_values = cellwise.read_grid(
+                layout.shape, reprojecting=reprojecting
+            )
         else:
             population_values = AlignedPopulation(
                 population_reader, footprint_crs, layout.transform
@@ -423,7 +430,7 @@ def assign_raster_population(
     attrs: dict[str, object] = {
         "population_assignment": {
             "method": "raster_source_cell_overlap"
-            if reprojecting
+            if use_cellwise_overlap
             else "raster_sum_resampling",
             "population_crs": population_crs.to_string(),
             "population_band": 1,

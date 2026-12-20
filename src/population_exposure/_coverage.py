@@ -9,6 +9,7 @@ import geopandas as gpd
 import numpy as np
 import shapely
 from exactextract import exact_extract
+from exactextract.raster import RasterioRasterSource
 from shapely.geometry import Polygon
 
 from population_exposure._errors import PartialCoverageError
@@ -18,7 +19,6 @@ from population_exposure._errors import PartialCoverageError
 MAX_CELLS_IN_MEMORY = 1_000_000
 
 if TYPE_CHECKING:
-    from exactextract.raster import RasterioRasterSource
     from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
 
@@ -39,6 +39,45 @@ DATA_COMPLETE_TOLERANCE = 0.001
 # The largest number just below 1. It stops a share that is not complete from
 # rounding up to a complete-looking 1.0.
 _JUST_BELOW_ONE = float(np.nextafter(1.0, 0.0))
+
+
+class MaskedPopulationSource(RasterioRasterSource):
+    """Pass Rasterio's window masks to both exactextract processing strategies."""
+
+    def nodata_value(self) -> float:
+        """Return the sentinel used to pass masked cells to exactextract.
+
+        Returns:
+            NaN, so a valid value equal to the band no-data tag stays valid
+            when an explicit mask overrides that tag.
+
+        Examples:
+            >>> np.isnan(source.nodata_value())  # doctest: +SKIP
+            True
+        """
+        return np.nan
+
+    def read_window(self, x0: int, y0: int, nx: int, ny: int) -> np.ndarray:
+        """Read a window and put NaN at every cell masked by Rasterio.
+
+        The raster-sequential strategy in exactextract 0.3.0 ignores NumPy's
+        separate mask when it takes subsets of a source window.
+
+        Args:
+            x0: The first source column.
+            y0: The first source row.
+            nx: The number of columns to read.
+            ny: The number of rows to read.
+
+        Returns:
+            A float64 array with NaN wherever there was no data.
+
+        Examples:
+            >>> source.read_window(0, 0, 5, 2).shape  # doctest: +SKIP
+            (2, 5)
+        """
+        values = super().read_window(x0, y0, nx, ny)
+        return np.ma.asarray(values, dtype="float64").filled(np.nan)
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,8 +453,6 @@ class RasterCoverage:
     def population_in(
         self,
         footprint: BaseGeometry,
-        *,
-        source: RasterioRasterSource | None = None,
     ) -> tuple[float, float]:
         """Measure the population under the footprint, and how much of it has data.
 
@@ -432,8 +469,6 @@ class RasterCoverage:
         Args:
             footprint: The outer edge of the footprint grid, in the population
                 coordinate system.
-            source: The window reader for exactextract, when it needs one that
-                handles masked cells differently from its default.
 
         Returns:
             tuple[float, float]: The population under the footprint, and the
@@ -449,7 +484,7 @@ class RasterCoverage:
         """
         feature = gpd.GeoDataFrame(geometry=[footprint], crs=self.dataset.crs)
         summary = exact_extract(
-            self.dataset if source is None else source,
+            MaskedPopulationSource(self.dataset),
             feature,
             ["sum", "count"],
             output="pandas",

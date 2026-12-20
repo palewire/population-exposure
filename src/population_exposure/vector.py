@@ -14,7 +14,7 @@ import numpy as np
 import shapely
 from exactextract import exact_extract
 
-from population_exposure._coverage import MAX_CELLS_IN_MEMORY
+from population_exposure._coverage import MAX_CELLS_IN_MEMORY, MaskedPopulationSource
 from population_exposure._crs import (
     as_crs,
     boundary_tolerance,
@@ -207,7 +207,7 @@ def assign_vector_population(
         summary = cast(
             "pd.DataFrame",
             exact_extract(
-                population_reader,
+                MaskedPopulationSource(population_reader),
                 working,
                 ["sum", "count"],
                 include_cols=_ROW_ID,
