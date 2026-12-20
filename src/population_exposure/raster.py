@@ -193,7 +193,8 @@ def _footprint_values(reader: DatasetReader, band: int) -> np.ndarray:
     Whole-number bands are turned into decimal numbers so they can hold
     ``NaN``. Small ones become float32 and larger ones float64, so no value
     changes. A 64-bit band with a value too large for float64 to hold exactly
-    is refused instead of being rounded.
+    is refused instead of being rounded. A band with a scale or offset is
+    decoded in float64.
 
     Args:
         reader: The open footprint raster.
@@ -221,6 +222,11 @@ def _footprint_values(reader: DatasetReader, band: int) -> np.ndarray:
                 f"exactly only up to {_LARGEST_EXACT_FLOAT64:,}. Use smaller "
                 "values, for example codes that point to a lookup table."
             )
+    scale = reader.scales[band - 1]
+    offset = reader.offsets[band - 1]
+    if scale != 1.0 or offset != 0.0:
+        decoded = np.ma.filled(values.astype(np.float64), np.nan)
+        return decoded * scale + offset
     dtype = np.result_type(values.dtype, np.float32)
     return np.ma.filled(values.astype(dtype), np.nan)
 

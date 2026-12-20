@@ -15,6 +15,7 @@ from rasterio.warp import transform_bounds
 from population_exposure import (
     MissingPopulationDataError,
     PartialCoverageError,
+    PopulationGrid,
     _blocks,
     assign_population,
 )
@@ -110,6 +111,41 @@ def test_same_grid_returns_a_finished_dataset(tmp_path: Path) -> None:
     }
     assert result.attrs["population_source"]["source_id"] == "custom"
     assert len(result.attrs["population_source"]["local_sha256"]) == 64
+
+
+@pytest.mark.parametrize("offset", [0.0, 1.0])
+@pytest.mark.parametrize("explicit_mask", [False, True])
+def test_packed_footprint_uses_selected_band_in_physical_units(
+    tmp_path: Path, offset: float, explicit_mask: bool
+) -> None:
+    """Decode the selected band and preserve its no-data cells."""
+    _, population = base_rasters(tmp_path)
+    first = [[1, 2], [3, 4]]
+    second = [[600, 700], [-32768, 200]]
+    footprint = write_raster(
+        tmp_path / "packed.tif",
+        np.array([first, second], dtype=np.int16),
+        nodata=-32768,
+    )
+    with rasterio.open(footprint, "r+") as dataset:
+        dataset.scales = (2.0, 0.01)
+        dataset.offsets = (100.0, offset)
+        if explicit_mask:
+            dataset.nodata = None
+            dataset.write_mask(np.array([[255, 255], [0, 255]], dtype=np.uint8))
+
+    result = assign_population(footprint, population, footprint_band=2)
+    with PopulationGrid(population) as grid, rasterio.open(footprint) as reader:
+        from_grid = assign_population(reader, grid, footprint_band=2)
+
+    xr.testing.assert_identical(result, from_grid)
+    assert result.footprint.dtype == np.float64
+    np.testing.assert_array_equal(
+        result.footprint, [[6 + offset, 7 + offset], [np.nan, 2 + offset]]
+    )
+    assert result.population.where(result.footprint > 6 + offset).sum().item() == 2
+    assert result.population.sum().item() == 10
+    assert result.attrs["population_assignment"]["source_total"] == 10
 
 
 def test_footprint_no_data_becomes_nan(tmp_path: Path) -> None:
