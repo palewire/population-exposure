@@ -30,7 +30,8 @@ _POPULATION_UNIT = (
 _DENSITY_UNIT = (
     rf"(?:(?:{_POPULATION_UNIT}|1)?\s*/\s*{_AREA_UNIT}"
     rf"|(?:{_POPULATION_UNIT}\s+)?per\s+{_AREA_UNIT}"
-    rf"|(?:{_POPULATION_UNIT}\s+)?{_LENGTH_UNIT}\s*(?:\^|\*\*)?\s*-\s*2"
+    rf"|(?:{_POPULATION_UNIT}(?:\s+|\s*[.*·×]\s*))?"
+    rf"{_LENGTH_UNIT}\s*(?:\^|\*\*)?\s*-\s*2"
     r"|density)"
 )
 # Recognize common date and estimate qualifiers without consuming free-form
@@ -43,9 +44,10 @@ _DENSITY_SUFFIX = (
     rf"|\s*\(\s*{_DENSITY_QUALIFIER}\s*\))"
 )
 _DENSITY_LABEL = re.compile(
-    rf"(?:(?:{_DENSITY_UNIT}|(?:gridded\s+)?(?:population\s+)?density)"
+    rf"(?:(?:{_DENSITY_UNIT}|"
+    rf"(?:(?:estimated|gridded|residential|ambient)\s+)*(?:population\s+)?density)"
     rf"(?:{_DENSITY_SUFFIX})?"
-    rf"(?:\s*[,;:]\s*{_DENSITY_UNIT}|\s+{_DENSITY_UNIT}"
+    rf"(?:\s*[,;:–—-]\s*{_DENSITY_UNIT}|\s+{_DENSITY_UNIT}"
     rf"|\s*\(\s*{_DENSITY_UNIT}\s*\)|\s*\[\s*{_DENSITY_UNIT}\s*\])?"
     rf"(?:{_DENSITY_SUFFIX})?)\.?"
 )
