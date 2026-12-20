@@ -176,3 +176,73 @@ def test_heat_chart_accepts_a_matched_cell_with_a_missing_count(
     assert len(drawn) == 1
     assert drawn[0]["population"].isna().tolist() == [False, True]
     assert "_merge" not in drawn[0].columns
+
+
+@pytest.mark.unit
+def test_states_chart_requires_landscan(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Reject a state chart command without a LandScan path.
+
+    Args:
+        monkeypatch: Pytest's monkeypatch helper.
+        tmp_path: Temporary folder for command paths.
+        capsys: Pytest's terminal output capture.
+    """
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "docs_charts",
+            "states",
+            "--census",
+            str(tmp_path / "states.zip"),
+            "--output",
+            str(tmp_path / "charts"),
+        ],
+    )
+
+    with pytest.raises(SystemExit) as error:
+        docs_charts.main()
+
+    assert error.value.code == 2
+    assert "states requires --landscan" in capsys.readouterr().err
+
+
+@pytest.mark.unit
+def test_states_chart_passes_landscan_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Forward the LandScan, Census, and output paths to the state charts.
+
+    Args:
+        monkeypatch: Pytest's monkeypatch helper.
+        tmp_path: Temporary folder for command paths.
+    """
+    census = tmp_path / "states.zip"
+    landscan = tmp_path / "landscan.tif"
+    output = tmp_path / "charts"
+    calls: list[tuple[Path, Path, Path]] = []
+    monkeypatch.setattr(
+        docs_charts,
+        "states_charts",
+        lambda census, landscan, output: calls.append((census, landscan, output)),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "docs_charts",
+            "states",
+            "--census",
+            str(census),
+            "--landscan",
+            str(landscan),
+            "--output",
+            str(output),
+        ],
+    )
+
+    docs_charts.main()
+
+    assert calls == [(census, landscan, output)]

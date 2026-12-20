@@ -45,10 +45,10 @@ phone shrinks the image, and `docs/index.md` shows each image at full width.
 
 ## How the examples count people
 
-The state, Louisiana flood and July 22 heat examples use WorldPop Global 2020
-residential estimates. The rotating globe and the hottest-day notebook use
-LandScan Global 2024 ambient estimates, which describe average presence over
-a 24-hour day. Each estimate describes the population product and its reference
+The state example uses LandScan Global 2020. The Louisiana flood and July 22
+heat examples use WorldPop Global 2020 residential estimates. The rotating globe
+and the hottest-day notebook use LandScan Global 2024. LandScan's ambient
+estimates describe average presence over a 24-hour day. Each estimate describes the population product and its reference
 year. The hour of peak UTCI varies by location. See the [data credits](https://palewi.re/docs/population-exposure/api.html#data-credits).
 
 For matching coordinate systems, the calculation allocates each source cell's
