@@ -259,10 +259,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   failed unless `allow_overlaps=True` was passed. Shapes are now compared as
   drawn, where a shared piece counts as an overlap if any of it is thicker than
   rounding error, and longitudes one full turn apart count as the same place.
-  They are compared again after conversion, where only polygon parts that
-  touched as drawn may share a sliver, up to the conversion's own allowance of
-  a tenth of a population cell. Real overlaps are still refused, including
-  shapes that only land on the same place after conversion. Because each neighbor is
+  They are compared again after conversion, where polygon parts that touched
+  as drawn may share a sliver, but only close to the converted edge they
+  share: within twice the conversion's own allowance of a tenth of a
+  population cell. Real overlaps are still refused, including shapes that only
+  land on the same place after conversion. Because each neighbor is
   converted on its own, their shared edge can bend apart into a sliver counted
   twice or a gap counted by neither, so their sum can differ from their union
   by the people living in those slivers and gaps.

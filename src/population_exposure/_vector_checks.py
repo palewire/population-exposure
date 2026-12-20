@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -12,7 +12,7 @@ from population_exposure._coverage import _JUST_BELOW_ONE, RasterCoverage
 from population_exposure._errors import MissingPopulationDataError, PartialCoverageError
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     import pandas as pd
     from rasterio.io import DatasetReader
@@ -35,10 +35,10 @@ ROUNDING_SHARE = 1e-12
 class OverlapCheck:
     """Find two features that share a real piece of area, not just an edge.
 
-    Each piece two shapes share is shrunk inward by the rounding width, plus
-    ``allowed_width`` for the pairs in ``neighbors``. A sliver along a shared edge
-    disappears, while a real overlap keeps some area somewhere, however thin the
-    rest of it is.
+    Each piece two shapes share is shrunk inward by the rounding width. A sliver
+    from rounding disappears, while a real overlap keeps some area somewhere,
+    however thin the rest of it is. For the pairs in ``edge_zones``, the part of
+    the shared piece inside the zone around their shared edge is forgiven first.
 
     Attributes:
         shapes: The shapes to compare, all in one coordinate system. A feature
@@ -49,17 +49,15 @@ class OverlapCheck:
             shapes use longitude and latitude, or None otherwise. Shapes are then
             also compared one turn east and west, because longitudes 350 and -10
             are the same place.
-        allowed_width: How thick a shared piece may be, on top of rounding, for
-            the pairs in ``neighbors``.
-        neighbors: Pairs of shape positions, smaller first, that may use
-            ``allowed_width``.
+        edge_zones: For some pairs of shape positions, smaller first, the area
+            around the edge they shared as drawn, after conversion. Overlap
+            inside it is a conversion sliver, not a real overlap.
     """
 
     shapes: list[BaseGeometry]
     rows: tuple[int, ...] | None = None
     longitude_period: float | None = None
-    allowed_width: float = 0.0
-    neighbors: frozenset[tuple[int, int]] = frozenset()
+    edge_zones: Mapping[tuple[int, int], BaseGeometry] = field(default_factory=dict)
 
     @staticmethod
     def parts(
@@ -133,8 +131,7 @@ class OverlapCheck:
             (0, 1)
             >>> OverlapCheck(
             ...     [box(0, 0, 1, 1), box(0.999, 0, 2, 1)],
-            ...     allowed_width=0.01,
-            ...     neighbors=frozenset({(0, 1)}),
+            ...     edge_zones={(0, 1): box(0.99, 0, 1.01, 1)},
             ... ).first_overlap()
         """
         count = len(self.shapes)
@@ -161,8 +158,8 @@ class OverlapCheck:
                 found is not None and rows_pair >= found
             ):
                 continue
-            allowed = self.allowed_width if pair in self.neighbors else 0.0
-            if self._overlap(values[left], values[right], allowed):
+            zone = self.edge_zones.get(pair)
+            if self._overlap(values[left], values[right], zone):
                 found = rows_pair
         return found
 
@@ -181,18 +178,19 @@ class OverlapCheck:
 
     @staticmethod
     def _overlap(
-        first: BaseGeometry, second: BaseGeometry, allowed: float = 0.0
+        first: BaseGeometry, second: BaseGeometry, zone: BaseGeometry | None = None
     ) -> bool:
-        """Say whether two shapes share a piece thicker than the allowance.
+        """Say whether two shapes share a piece thicker than rounding error.
 
         Args:
             first: One shape.
             second: Another shape.
-            allowed: How thick a shared piece may be on top of rounding error.
+            zone: The area around their shared edge, where overlap is forgiven,
+                or None.
 
         Returns:
-            bool: True when some part of what they share survives being shrunk
-            inward by ``allowed`` plus ``ROUNDING_SHARE`` of the size of the
+            bool: True when some part of what they share outside ``zone``
+            survives being shrunk inward by ``ROUNDING_SHARE`` of the size of the
             coordinates.
 
         Examples:
@@ -201,15 +199,62 @@ class OverlapCheck:
             True
             >>> OverlapCheck._overlap(box(0, 0, 1, 1), box(1, 0, 2, 1))
             False
-            >>> OverlapCheck._overlap(box(0, 0, 1, 1), box(0.999, 0, 2, 1), 0.01)
+            >>> OverlapCheck._overlap(
+            ...     box(0, 0, 1, 1), box(0.999, 0, 2, 1), box(0.99, 0, 1.01, 1)
+            ... )
             False
         """
         shared = shapely.intersection(first, second)
         if shapely.area(shared) <= 0:
             return False
+        if zone is not None:
+            shared = shapely.difference(shared, zone)
         bounds = np.abs(np.concatenate([first.bounds, second.bounds]))
-        width = allowed + ROUNDING_SHARE * max(float(bounds.max()), 1.0)
+        width = ROUNDING_SHARE * max(float(bounds.max()), 1.0)
         return not shapely.is_empty(shapely.buffer(shared, -width))
+
+
+def _edge_zones(
+    drawn: OverlapCheck,
+    convert: Callable[[list[BaseGeometry]], list[BaseGeometry]],
+    reach: float,
+) -> dict[tuple[int, int], BaseGeometry]:
+    """Return the area around each touching pair's shared edge, after conversion.
+
+    Args:
+        drawn: The polygon parts as drawn.
+        convert: The conversion used for the shapes, applied to polygons.
+        reach: How far from the converted shared edge a sliver may lie.
+
+    Returns:
+        dict[tuple[int, int], BaseGeometry]: For each pair of parts that touch
+        as drawn, smaller position first, the area within ``reach`` of their
+        converted shared edge.
+
+    Examples:
+        >>> from shapely.geometry import box
+        >>> zones = _edge_zones(
+        ...     OverlapCheck([box(0, 0, 1, 1), box(1, 0, 2, 1)]), list, 0.1
+        ... )
+        >>> list(zones), round(zones[(0, 1)].bounds[0], 6)
+        ([(0, 1)], 0.9)
+    """
+    pairs = sorted(drawn.touching())
+    if not pairs:
+        return {}
+    edges = []
+    for left, right in pairs:
+        first, second = drawn.shapes[left], drawn.shapes[right]
+        edge = shapely.intersection(shapely.boundary(first), shapely.boundary(second))
+        bounds = np.abs(np.concatenate([first.bounds, second.bounds]))
+        # A hair-thin polygon along the edge, so the shape conversion can take it.
+        thin = ROUNDING_SHARE * 1_000 * max(float(bounds.max()), 1.0)
+        edges.append(shapely.buffer(edge, thin))
+    converted = convert(edges)
+    return {
+        pair: shapely.buffer(zone, reach)
+        for pair, zone in zip(pairs, converted, strict=True)
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -429,6 +474,7 @@ class FeatureAudit:
         *,
         longitude_period: float | None = None,
         conversion_allowance: float = 0.0,
+        convert: Callable[[list[BaseGeometry]], list[BaseGeometry]] | None = None,
     ) -> None:
         """Reject any two features that overlap and share some area.
 
@@ -438,11 +484,13 @@ class FeatureAudit:
 
         1. As drawn (``prepared``), where only rounding error is forgiven. This
            catches every real overlap, however thin.
-        2. On the grid (``geometries``). Converting two neighbors can bend their
-           shared edge differently, so polygon parts that touched as drawn may
-           share a sliver up to ``conversion_allowance`` thick. Parts that did
-           not touch get only the rounding allowance, so shapes that land on
-           the same place only after conversion are refused however small.
+        2. On the grid (``geometries``), split into polygon parts. Converting two
+           neighbors can bend their shared edge differently. So for parts that
+           touched as drawn, overlap within twice ``conversion_allowance`` of
+           their converted shared edge is forgiven: each converted side and the
+           converted edge are within the allowance of the true curve. Any other
+           overlap gets only the rounding allowance, so shapes that land on the
+           same place only after conversion are refused however small.
 
         Args:
             prepared: The shapes before any change of coordinate system, one per
@@ -451,6 +499,8 @@ class FeatureAudit:
                 prepared shapes use longitude and latitude.
             conversion_allowance: How far conversion may move an edge, in the
                 units of the population grid.
+            convert: The conversion used for the shapes, applied to polygons.
+                Required with ``prepared``.
 
         Raises:
             ValueError: If any two features overlap.
@@ -468,23 +518,19 @@ class FeatureAudit:
             ValueError: footprint vector contains overlapping polygons at row positions 0 and 1; pass allow_overlaps=True to calculate independent, non-additive feature totals.
         """
         grid_parts, grid_rows = OverlapCheck.parts(self.geometries)
-        if prepared is None:
+        if prepared is None or convert is None:
             checks = [OverlapCheck(grid_parts, grid_rows, longitude_period)]
         else:
             drawn_parts, drawn_rows = OverlapCheck.parts(prepared)
             drawn = OverlapCheck(drawn_parts, drawn_rows, longitude_period)
             # Conversion keeps each polygon part, in order. If it ever did not,
             # no sliver is forgiven.
-            neighbors = drawn.touching() if drawn_rows == grid_rows else frozenset()
-            checks = [
-                drawn,
-                OverlapCheck(
-                    grid_parts,
-                    grid_rows,
-                    allowed_width=conversion_allowance,
-                    neighbors=neighbors,
-                ),
-            ]
+            zones = (
+                _edge_zones(drawn, convert, 2 * conversion_allowance)
+                if drawn_rows == grid_rows
+                else {}
+            )
+            checks = [drawn, OverlapCheck(grid_parts, grid_rows, edge_zones=zones)]
         for check in checks:
             found = check.first_overlap()
             if found is not None:

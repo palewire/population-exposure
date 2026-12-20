@@ -443,3 +443,37 @@ def test_a_projected_copy_one_world_away_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="overlapping polygons"):
         assign_population(parts, population, allow_reprojection=True)
+
+
+def test_touching_bands_that_wrap_onto_each_other_are_refused(tmp_path: Path) -> None:
+    """Shapes that touch at one edge can still overlap far from it.
+
+    Two thin Web Mercator bands at 80 degrees north meet at longitude 0. Each
+    spans 240 degrees, so in a polar projection they wrap around the pole and
+    overlap near the antimeridian. Only overlap near the shared edge is a
+    conversion sliver.
+    """
+    y = Transformer.from_crs(4326, 3857, always_xy=True).transform(0, 80)[1]
+
+    def band(west: int, east: int) -> Polygon:
+        xs = [lon * math.pi / 180 * 6_378_137 for lon in range(west, east + 1, 10)]
+        return Polygon([(x, y) for x in xs] + [(x, y + 1_000) for x in reversed(xs)])
+
+    population = tmp_path / "population.tif"
+    with rasterio.open(
+        population,
+        "w",
+        driver="GTiff",
+        width=1,
+        height=1,
+        count=1,
+        dtype="float64",
+        crs="EPSG:3413",
+        transform=from_origin(-1_500_000, 1_500_000, 3_000_000, 3_000_000),
+        nodata=-9999,
+    ) as dataset:
+        dataset.write(np.full((1, 1), 100_000.0), 1)
+    parts = gpd.GeoDataFrame(geometry=[band(-240, 0), band(0, 240)], crs="EPSG:3857")
+
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population, allow_reprojection=True)

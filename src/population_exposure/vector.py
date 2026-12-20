@@ -7,6 +7,7 @@ zone or a wildfire boundary.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Literal, Self, cast
 
 import geopandas as gpd
@@ -181,8 +182,13 @@ def assign_vector_population(
             audit.reject_overlaps(
                 shapes.prepared if reprojecting else None,
                 longitude_period=None if circle is None else circle.period,
-                conversion_allowance=(
-                    boundary_tolerance(population_reader) if reprojecting else 0.0
+                conversion_allowance=boundary_tolerance(population_reader),
+                convert=partial(
+                    transform_geometries,
+                    source_crs=source.crs,
+                    target_crs=population_reader.crs,
+                    tolerance=boundary_tolerance(population_reader),
+                    max_segment_length=cell_size(population_reader),
                 ),
             )
         population_total = check.total(population_reader, resolved_population, seen)
