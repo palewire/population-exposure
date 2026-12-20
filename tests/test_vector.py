@@ -1066,7 +1066,8 @@ def test_an_outline_that_nearly_touches_itself_keeps_every_inside_cell(
     """Count the cells exactextract alone marks as outside, issue #185.
 
     On a raster of ones, the right total is the shape's area in cells. Without
-    rounding, exactextract 0.3.0 leaves out 5 whole cells inside the shape.
+    rounding, exactextract 0.3.0 leaves out 5 or 6 whole cells inside the
+    shape, depending on the machine.
     """
     cell = 1 / 120
     path = write_population(
@@ -1103,8 +1104,10 @@ def test_the_near_touching_outline_still_fools_exactextract_alone(
     with rasterio.open(path) as raster:
         found = exact_extract(raster, frame, "sum", output="pandas")
 
+    # How many cells it drops depends on floating-point details: 5 on macOS
+    # arm64 and 6 on Linux x86-64. So check only that it drops at least one.
     expected = NEAR_TOUCHING_OUTLINE.area / cell**2
-    assert float(found["sum"].iloc[0]) == pytest.approx(expected - 5, abs=1e-6)
+    assert float(found["sum"].iloc[0]) < expected - 0.5
 
 
 def test_rounding_for_measuring_keeps_the_covered_area() -> None:
