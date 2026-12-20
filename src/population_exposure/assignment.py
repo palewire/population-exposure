@@ -259,8 +259,10 @@ def assign_population(
             of the total. The two totals are the population under the footprint,
             and the population after it is lined up with the
             footprint grid. Agreement between totals can hide differences in
-            individual output cells. It applies only to raster footprints. The
-            default is ``1e-6``, or ``1e-3`` when reprojection is used.
+            individual output cells. This tolerance only checks the grid-alignment
+            calculation; it does not assess data completeness or uncertainty.
+            It applies only to raster footprints. The default is ``1e-6``, or
+            ``1e-3`` when reprojection is used.
 
     Returns:
         geopandas.GeoDataFrame | xarray.Dataset: The footprint with the
