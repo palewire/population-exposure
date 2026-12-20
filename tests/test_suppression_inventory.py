@@ -127,7 +127,9 @@ def test_only_real_comments_count(tmp_path):
 
 
 def test_hidden_and_build_folders_are_skipped(tmp_path):
-    for folder in (".venv", "build", "venv", "env", "ENV", "nested/venv"):
+    # "env" and "ENV" are the same folder on macOS, whose disks ignore
+    # letter case, so "ENV" gets its own parent folder.
+    for folder in (".venv", "build", "venv", "env", "upper/ENV", "nested/venv"):
         (tmp_path / folder).mkdir(parents=True)
         (tmp_path / folder / "module.py").write_text(ONE)
     assert inventory.scan(tmp_path) == []
