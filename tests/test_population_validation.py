@@ -251,6 +251,7 @@ def assignment_footprint(
         ("description", "Population density (2020 estimate)"),
         ("description", "Population density (2020 estimate) [capita/km²]"),
         ("long_name", "Population density (persons/km², 2020)"),
+        ("long_name", "Population density: (persons/km² 2020 estimate)"),
         (
             "long_name",
             "Population density [persons per square kilometer; 2020 estimate]",
