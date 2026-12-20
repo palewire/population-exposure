@@ -24,19 +24,25 @@ CROSS_CRS_CONSERVATION_TOLERANCE = 1e-3
 # does not get mistaken for the units of the values actually in the band.
 _LENGTH_UNIT = r"(?:km|m|mi|kilomet(?:er|re)s?|met(?:er|re)s?|miles?)"
 _AREA_UNIT = rf"(?:{_LENGTH_UNIT}\s*(?:\^|\*\*)?2|(?:square\s+|sq\.?\s*){_LENGTH_UNIT}|ha|hectares?|acres?)"
-_POPULATION_UNIT = r"(?:people|persons?|population|inhabitants?)"
+_POPULATION_UNIT = (
+    r"(?:people|persons?|population|inhabitants?|capita|residents?|individuals?)"
+)
 _DENSITY_UNIT = (
     rf"(?:(?:{_POPULATION_UNIT}|1)?\s*/\s*{_AREA_UNIT}"
     rf"|(?:{_POPULATION_UNIT}\s+)?per\s+{_AREA_UNIT}"
     rf"|(?:{_POPULATION_UNIT}\s+)?{_LENGTH_UNIT}\s*(?:\^|\*\*)?\s*-\s*2"
     r"|density)"
 )
+_DENSITY_QUALIFIER = r"[0-9a-z][0-9a-z ._/-]*"
+_DENSITY_SUFFIX = (
+    rf"(?:\s+{_DENSITY_QUALIFIER}|\s*[,;:]\s*{_DENSITY_QUALIFIER}"
+    rf"|\s*\(\s*{_DENSITY_QUALIFIER}\s*\))"
+)
 _DENSITY_LABEL = re.compile(
-    rf"(?:{_DENSITY_UNIT}|(?:gridded\s+)?(?:population\s+)?density"
-    rf"(?:\s+[0-9]{{4}}|\s*[,;:]\s*[0-9]{{4}}|\s*\(\s*[0-9]{{4}}\s*\))?"
+    rf"(?:(?:{_DENSITY_UNIT}|(?:gridded\s+)?(?:population\s+)?density)"
     rf"(?:\s*[,;:]\s*{_DENSITY_UNIT}|\s+{_DENSITY_UNIT}"
     rf"|\s*\(\s*{_DENSITY_UNIT}\s*\)|\s*\[\s*{_DENSITY_UNIT}\s*\])?"
-    rf"(?:\s+[0-9]{{4}}|\s*[,;:]\s*[0-9]{{4}}|\s*\(\s*[0-9]{{4}}\s*\))?)\.?"
+    rf"(?:{_DENSITY_SUFFIX})?)\.?"
 )
 
 
