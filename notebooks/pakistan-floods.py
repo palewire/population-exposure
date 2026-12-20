@@ -23,17 +23,18 @@
 #
 # UNOSAT also published how many people it counted as "potentially exposed or
 # living close to flooded areas" for each period and province. It used
-# **WorldPop 2020** population. We count with the same population source and
-# put the numbers side by side.
+# **WorldPop 2020** population. We compare those reported counts with estimates
+# from the WorldPop 2020 global 1 km mosaic. The exact raster file UNOSAT used
+# is unconfirmed.
 #
 # **What to know first**
 #
 # - UNOSAT calls its counts preliminary. One is rounded ("about 33 million").
-# - The package's `worldpop-global-1km:2020` is the older WorldPop 2020 release
-#   UNOSAT used, not the newer R2025A files. That matters: in our own
-#   earlier tests, which this notebook does not repeat, other grids gave quite
-#   different totals for the July-August shape (about 21 to 24 million for
-#   LandScan and GHSL, about 39 million for GPWv4, against 33.6 million here).
+# - The package's `worldpop-global-1km:2020` selects the unconstrained Global
+#   2000–2020 1 km mosaic. In earlier tests outside this notebook, other
+#   population grids gave different totals for the July-August shape (about
+#   21 to 24 million for LandScan and GHS-POP, and about 39 million for GPWv4,
+#   compared with 33.6 million here).
 #   Most of the flooded land is farmland, which grids place people on very
 #   differently.
 # - We did not tune anything to fit. The footprints are UNOSAT's own files,
@@ -233,8 +234,8 @@ provinces.style.format(
 #
 # **Why a little high?** We cannot say. UNOSAT counted only its cloud-free
 # analysis area and used the boundary files of Pakistan's census office. We
-# used OCHA's boundaries and did not clip to the cloud-free area. Either could
-# add up to a percent or two. UNOSAT's July-August count is printed only as
+# used OCHA's boundaries and the full mapped flood extent. The exact WorldPop
+# file used by UNOSAT is also unknown. Its July-August count is printed as
 # "about 33 million" with no stated rounding rule, so we do not read the +1.9
 # percent for that period as inside or outside any rounding range.
 
@@ -245,9 +246,9 @@ provinces.style.format(
 #   or were not at home.
 # - Satellite flood maps miss water under cloud and in dense areas, so the
 #   shapes are an estimate too.
-# - This match depends on the population grid. UNOSAT used the WorldPop 2020
-#   release, and so did we. Other grids, such as GHSL, LandScan and GPW, place
-#   people differently on farmland and give very different totals for the same
+# - The choice of population grid affects the estimate. WorldPop, GHS-POP,
+#   LandScan and GPW distribute people differently within the same flood
 #   shapes.
-# - UNOSAT's numbers are preliminary and are not an independent truth. They are
-#   a published analysis that we can follow step by step.
+# - UNOSAT's preliminary figures are a published comparison for our estimates.
+#   The source files and analysis choices above limit what the agreement can
+#   establish.
