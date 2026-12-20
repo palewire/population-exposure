@@ -194,7 +194,9 @@ footprints = footprints.assign_coords(
 footprints = footprints.sortby("longitude")
 ```
 
-For a whole-globe grid, use `sum_population_to_grid()` with
+The raster route does not wrap cells around the date line, so the edge
+columns of a whole-globe grid hang off the population raster. For a whole-globe
+grid, use `sum_population_to_grid()` with
 `longitude_range=pe.LongitudeRange.STARTS_AT_ZERO` and merge it with a table of
 your cells using pandas, as shown in the next section.
 
