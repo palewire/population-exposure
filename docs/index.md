@@ -269,7 +269,7 @@ would a grid with different cell centers, such as 0.125, 0.375 and so on against
 0, 0.25 and so on.
 ```
 
-This example could group and count the people in each of the standard UTCI heat-stress categories:
+This example could group and count the people in each of the UTCI heat-stress categories:
 
 | category | people | percent |
 | --- | ---: | ---: |

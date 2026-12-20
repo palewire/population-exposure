@@ -1,7 +1,8 @@
 """Build the data for the rotating heat-stress globe on the home page.
 
-Each 0.5 degree cell with people in it becomes one column. Its height is the
-number of people and its color is the heat category on each day of the week.
+Each half-degree cell with an ambient population above 10,000 becomes one
+column. Its height represents the estimate and its color shows the heat
+category for each UTC day.
 
 Two files are written. The ``.bin`` file holds the numbers the browser hands
 straight to the graphics card, with no parsing: the longitude and latitude of
@@ -10,9 +11,9 @@ space), its number of people (whole numbers rounded to three significant
 digits, which compresses well), then one byte per column per day for the heat
 category (255 means no value). The
 ``.json`` file next to it describes the layout and holds the bar chart numbers.
-The bar numbers use the same cutoffs and the same ``assign_population`` call as
-the hottest day notebook. Run ``scripts/docs_globe_weather.py`` first to make
-the daily grids.
+The bars use the same quarter-degree population grid, checked pandas merge
+and heat cutoffs as the hottest day notebook. Run
+``scripts/docs_globe_weather.py`` first to make the daily grids.
 """
 
 import argparse
@@ -162,6 +163,8 @@ def main() -> None:
 
     Raises:
         FileNotFoundError: If the folder has no daily UTCI grids.
+        ValueError: If a weather cell has no population grid match or the
+            day has no population in any heat category.
 
     Examples:
         >>> main()  # doctest: +SKIP
@@ -192,24 +195,38 @@ def main() -> None:
     day_people = []
     day_shares = []
     for path in files:
-        grid = np.load(path)
-        utci, latitude, longitude = grid["utci"], grid["latitude"], grid["longitude"]
-        category = classify(utci, latitude, longitude, cells)
-        categories.append(category)
+        with np.load(path) as grid:
+            utci = grid["utci"]
+            latitude = grid["latitude"]
+            longitude = grid["longitude"]
         dates.append(path.stem.removeprefix("utci-"))
         # The bars use the finer grid, with the notebook's cutoffs.
         lon, lat = np.meshgrid(longitude, latitude)
         heat = pd.DataFrame(
             {
-                "longitude": lon.ravel().round(2),
-                "latitude": lat.ravel().round(2),
+                "longitude": lon.ravel(),
+                "latitude": lat.ravel(),
                 "utci_max_c": utci.ravel(),
             }
         )
-        exposed = pe.assign_population(heat, fine, allow_missing_population_data=True)
+        exposed = heat.merge(
+            fine,
+            on=["longitude", "latitude"],
+            how="left",
+            validate="one_to_one",
+            indicator=True,
+        )
+        if (exposed["_merge"] != "both").any():
+            raise ValueError(
+                f"{path.name}: Some weather cells have no population grid match."
+            )
+        categories.append(classify(utci, latitude, longitude, cells))
         counts = category_shares(exposed["utci_max_c"], exposed["population"])
+        total = sum(counts)
+        if total == 0:
+            raise ValueError(f"{path.name}: No population in any heat category.")
         day_people.append(counts)
-        day_shares.append([count / sum(counts) for count in counts])
+        day_shares.append([count / total for count in counts])
     count = len(cells)
     binary = pack(cells, categories)
     payload = {
