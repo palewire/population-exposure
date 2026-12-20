@@ -279,6 +279,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   touched before conversion, so real overlaps are still refused, including
   shapes that only land on the same place after conversion, such as longitudes 350 and -10. A shape with a vertex lying
   on a neighbor's slanted edge is also no longer refused because of rounding.
+- When raster footprints use a different coordinate system, allocate counts
+  by source-cell overlap. This fixes cell placement errors that could leave
+  the overall total unchanged.
 - Keep global grid cells fixed when source longitudes move by whole turns.
   Reject non-Greenwich rasters and grids that exceed the memory estimate.
 - Apply GeoTIFF band scale and offset to raster footprint values while

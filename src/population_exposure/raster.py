@@ -276,8 +276,8 @@ def assign_raster_population(
             share of the total. The totals are the population under the footprint,
             and the population after it is moved onto the footprint
             grid. None uses the default.
-        allow_reprojection: True to automatically convert the population raster from another
-            coordinate system onto the footprint coordinate system and grid.
+        allow_reprojection: True to measure each footprint cell's overlap
+            with the population cells in the population coordinate system.
         allow_partial_coverage: True to allow a footprint raster that reaches
             outside the outer edge of the population raster.
         allow_missing_population_data: True to allow a footprint grid the

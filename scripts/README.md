@@ -51,15 +51,13 @@ and the hottest-day notebook use LandScan Global 2024. LandScan's ambient
 estimates describe average presence over a 24-hour day. Each estimate describes the population product and its reference
 year. The hour of peak UTCI varies by location. See the [data credits](https://palewi.re/docs/population-exposure/api.html#data-credits).
 
-For matching coordinate systems, the calculation allocates each source cell's
-count by its fraction covered. Covering a quarter of a cell with 100 people
-therefore assigns 25 people. This assumes people are distributed uniformly in
-the source cell. Fractions are measured in the source coordinate plane. In
-longitude and latitude, one degree of longitude covers a shorter distance at
-higher latitudes. A finer output grid adds no new population information.
-If raster reprojection is needed, GDAL resampling can shift counts between
-cells even when the total agrees. Use matching grids or equivalent vector
-polygons when the source-grid weights matter. [Reprojection example](https://github.com/palewire/population-exposure/issues/193)
+The calculation allocates each source cell's count by its fraction covered.
+Covering a quarter of a cell with 100 people assigns 25 people. This assumes
+people are distributed uniformly in the source coordinate plane. In longitude
+and latitude, one degree of longitude covers a shorter distance at higher
+latitudes. A finer output grid adds no new population information. When
+coordinate systems differ, raster assignment approximates curved footprint
+edges in the population coordinate system before measuring overlap.
 
 Coverage describes how much of the footprint falls inside the source raster's
 bounds. Data support measures the part with usable source counts. Vector results
