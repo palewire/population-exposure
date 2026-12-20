@@ -99,7 +99,7 @@ That's passed into the assignment function with the slug for one of our populati
 exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 ```
 
-That returns a DataFrame with a population column estimating each polygon.
+That returns a DataFrame with a population column estimating each polygon. The values below are made up for illustration, not real WorldPop estimates.
 
 | NAME | population |
 | --- | ---: |
