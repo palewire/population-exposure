@@ -101,9 +101,12 @@ exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 
 That returns a DataFrame with a population column estimating each polygon.
 
-TABLE EXAMPLE HERE TK
+| NAME | population |
+| --- | ---: |
+| Alabama | 5,000,000 |
+| Arizona | 7,000,000 |
 
-You can then plot it using the classic [choropleth](https://en.wikipedia.org/wiki/Choropleth_map) technique. 
+You can then plot it using the classic [choropleth](https://en.wikipedia.org/wiki/Choropleth_map) technique.
 
 ```{image} images/us-states-population.png
 :alt: WorldPop 2020 residential population estimates for the 48 contiguous U.S. states.
