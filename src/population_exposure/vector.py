@@ -6,7 +6,8 @@ zone or a wildfire boundary.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, cast
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal, Self, cast
 
 import geopandas as gpd
 import numpy as np
@@ -160,19 +161,22 @@ def assign_vector_population(
             footprint_kind="vector",
             allow_reprojection=allow_reprojection,
         )
-        geometries = _geometries_on_population_grid(
+        shapes = _FootprintShapes.build(
             source,
             population_reader,
             reprojecting=reprojecting,
             antimeridian=antimeridian,
         )
+        geometries = shapes.on_grid
         if (antimeridian == "split" or reprojecting) and not shapely.is_valid(
             np.asarray(geometries, dtype=object)
         ).all():
             raise ValueError("The footprint vector contains invalid geometry.")
         audit = FeatureAudit(geometries, population_reader, source.index)
         if not allow_overlaps:
-            audit.reject_overlaps()
+            # Compare the shapes before any conversion. Converting two neighbors
+            # can bend their shared edge differently and leave a false sliver.
+            audit.reject_overlaps(shapes.prepared)
         population_total = check.total(population_reader, resolved_population, seen)
         population_metadata = resolved_population.metadata_for(
             population_reader,
@@ -326,59 +330,79 @@ def _validate_vector(
         )
 
 
-def _geometries_on_population_grid(
-    footprint: gpd.GeoDataFrame,
-    population: DatasetReader,
-    *,
-    reprojecting: bool,
-    antimeridian: AntimeridianMode,
-) -> list[BaseGeometry]:
-    """Return the footprint shapes in the coordinate system of the population raster.
+@dataclass(frozen=True, slots=True)
+class _FootprintShapes:
+    """The footprint shapes before and after moving them onto the population grid.
 
-    Args:
-        footprint: The footprint features, after checking.
-        population: The open population raster.
-        reprojecting: True when the coordinate systems differ and the caller
-            allowed automatic conversion.
-        antimeridian: How to handle polygon boundaries that cross the
-            antimeridian.
-
-    Returns:
-        list[shapely.geometry.base.BaseGeometry]: One shape for each footprint
-        feature, in the same order as the footprint rows.
-
-    Examples:
-        >>> import geopandas as gpd
-        >>> import rasterio
-        >>> from shapely.geometry import box
-        >>> footprint = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:3857")
-        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-        ...     _geometries_on_population_grid(
-        ...         footprint, raster, reprojecting=False, antimeridian="error"
-        ...     )
+    Attributes:
+        prepared: One shape per feature in the footprint's own coordinate system,
+            after any split at the antimeridian.
+        on_grid: The same shapes in the coordinate system of the population raster.
+            They are the prepared shapes themselves when no conversion is needed.
     """
-    geometries = list(footprint.geometry.to_numpy())
-    if antimeridian == "error":
-        reject_wrapped_geometries(geometries, footprint_crs=footprint.crs)
-    else:
-        footprint_crs = as_crs(footprint.crs, parameter="footprint")
-        population_crs = as_crs(population.crs, parameter="population")
-        target_bounds = (
-            (population.bounds.left, population.bounds.right)
-            if footprint_crs == population_crs and population_crs.is_geographic
-            else None
+
+    prepared: list[BaseGeometry]
+    on_grid: list[BaseGeometry]
+
+    @classmethod
+    def build(
+        cls,
+        footprint: gpd.GeoDataFrame,
+        population: DatasetReader,
+        *,
+        reprojecting: bool,
+        antimeridian: AntimeridianMode,
+    ) -> Self:
+        """Prepare the footprint shapes and convert them to the population raster.
+
+        Args:
+            footprint: The footprint features, after checking.
+            population: The open population raster.
+            reprojecting: True when the coordinate systems differ and the caller
+                allowed automatic conversion.
+            antimeridian: How to handle polygon boundaries that cross the
+                antimeridian.
+
+        Returns:
+            _FootprintShapes: The prepared and converted shapes, one of each per
+            footprint feature, in the same order as the footprint rows.
+
+        Examples:
+            >>> import geopandas as gpd
+            >>> import rasterio
+            >>> from shapely.geometry import box
+            >>> footprint = gpd.GeoDataFrame(
+            ...     geometry=[box(0, 0, 1, 1)], crs="EPSG:3857"
+            ... )
+            >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+            ...     _FootprintShapes.build(
+            ...         footprint, raster, reprojecting=False, antimeridian="error"
+            ...     ).on_grid
+        """
+        geometries = list(footprint.geometry.to_numpy())
+        if antimeridian == "error":
+            reject_wrapped_geometries(geometries, footprint_crs=footprint.crs)
+        else:
+            footprint_crs = as_crs(footprint.crs, parameter="footprint")
+            population_crs = as_crs(population.crs, parameter="population")
+            target_bounds = (
+                (population.bounds.left, population.bounds.right)
+                if footprint_crs == population_crs and population_crs.is_geographic
+                else None
+            )
+            geometries = split_wrapped_geometries(
+                geometries,
+                footprint_crs=footprint_crs,
+                target_longitude_bounds=target_bounds,
+            )
+        prepared = cast("list[BaseGeometry]", list(geometries))
+        if not reprojecting:
+            return cls(prepared, prepared)
+        converted = transform_geometries(
+            prepared,
+            source_crs=footprint.crs,
+            target_crs=population.crs,
+            tolerance=boundary_tolerance(population),
+            max_segment_length=cell_size(population),
         )
-        geometries = split_wrapped_geometries(
-            geometries,
-            footprint_crs=footprint_crs,
-            target_longitude_bounds=target_bounds,
-        )
-    if not reprojecting:
-        return cast("list[BaseGeometry]", geometries)
-    return transform_geometries(
-        geometries,
-        source_crs=footprint.crs,
-        target_crs=population.crs,
-        tolerance=boundary_tolerance(population),
-        max_segment_length=cell_size(population),
-    )
+        return cls(prepared, list(converted))

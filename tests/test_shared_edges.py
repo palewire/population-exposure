@@ -1,0 +1,208 @@
+"""Neighbors that share an edge are not overlaps, even after a change of projection.
+
+Converting shapes to another coordinate system adds points along long edges so
+they follow the new projection. Two neighbors whose shared edge has different
+points on each side get slightly different curves, which leaves a thin sliver
+where they seem to overlap. These tests check that such neighbors are accepted,
+that their totals still add up, and that real overlaps are still refused.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import geopandas as gpd
+import numpy as np
+import pytest
+import rasterio
+import shapely
+from rasterio.transform import from_origin
+from rasterio.warp import transform_bounds
+from shapely.geometry import Polygon, box
+
+from population_exposure import assign_population
+from population_exposure._crs import transform_geometries
+
+STATES = Path(__file__).resolve().parents[1] / "scripts" / "data"
+STATES = STATES / "cb_2023_us_state_20m.zip"
+
+
+def write_grid(
+    path: Path,
+    *,
+    crs: str,
+    bounds: tuple[float, float, float, float],
+    cell: float,
+) -> Path:
+    """Write a population raster of uneven counts that covers some bounds.
+
+    Args:
+        path: Where to write the GeoTIFF.
+        crs: The raster's coordinate system.
+        bounds: West, south, east and north edges, in longitude and latitude.
+        cell: The cell size, in the raster's units.
+
+    Returns:
+        Path: The path that was written.
+
+    Examples:
+        >>> write_grid(  # doctest: +SKIP
+        ...     Path("p.tif"), crs="EPSG:3035", bounds=(9, 48, 13, 52), cell=10_000
+        ... )
+    """
+    west, south, east, north = transform_bounds("EPSG:4326", crs, *bounds)
+    west, south = west - 2 * cell, south - 2 * cell
+    width = int(np.ceil((east - west) / cell)) + 2
+    height = int(np.ceil((north - south) / cell)) + 2
+    values = np.random.default_rng(0).gamma(0.5, 200, size=(height, width))
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=width,
+        height=height,
+        count=1,
+        dtype="float64",
+        crs=crs,
+        transform=from_origin(west, south + height * cell, cell, cell),
+        nodata=-9999,
+    ) as dataset:
+        dataset.write(values, 1)
+    return path
+
+
+def the_issue_pair() -> gpd.GeoDataFrame:
+    """Return the two neighbors from issue 199.
+
+    The second shape has an extra point on the shared edge at longitude 10.31.
+
+    Returns:
+        geopandas.GeoDataFrame: Two shapes that share one edge, in EPSG:4326.
+
+    Examples:
+        >>> len(the_issue_pair())
+        2
+    """
+    return gpd.GeoDataFrame(
+        geometry=[
+            box(10, 49, 12, 50),
+            Polygon([(10, 50), (10.31, 50), (12, 50), (12, 51), (10, 51)]),
+        ],
+        crs="EPSG:4326",
+    )
+
+
+def assert_adds_up(
+    parts: gpd.GeoDataFrame, population: Path, *, relative: float = 1e-6
+) -> None:
+    """Check that the parts add up to their union.
+
+    Args:
+        parts: Neighboring shapes.
+        population: The population raster.
+        relative: The largest allowed difference, as a share of the union's total.
+
+    Examples:
+        >>> assert_adds_up(the_issue_pair(), Path("p.tif"))  # doctest: +SKIP
+    """
+    each = assign_population(parts, population, allow_reprojection=True)
+    union = gpd.GeoDataFrame(geometry=[parts.union_all()], crs=parts.crs)
+    whole = assign_population(union, population, allow_reprojection=True)
+    total = float(whole["population"].iloc[0])
+    assert float(each["population"].sum()) == pytest.approx(total, rel=relative)
+
+
+def test_the_issue_pair_makes_a_sliver_once_converted() -> None:
+    """Show the problem the check must ignore: conversion leaves a thin sliver."""
+    converted = transform_geometries(
+        list(the_issue_pair().geometry),
+        source_crs="EPSG:4326",
+        target_crs="EPSG:3035",
+        tolerance=1_000.0,
+        max_segment_length=10_000.0,
+    )
+    assert shapely.area(shapely.intersection(*converted)) > 0
+
+
+def test_neighbors_are_accepted_after_conversion(tmp_path: Path) -> None:
+    """The issue's two neighbors pass by default, and their parts add up."""
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="EPSG:3035",
+        bounds=(9, 48, 13, 52),
+        cell=10_000,
+    )
+
+    assert_adds_up(the_issue_pair(), population)
+
+
+def test_neighbors_drawn_in_opposite_directions_are_accepted(tmp_path: Path) -> None:
+    """Reversing one shape's ring does not change the result."""
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="EPSG:3035",
+        bounds=(9, 48, 13, 52),
+        cell=10_000,
+    )
+    parts = the_issue_pair()
+    parts.loc[1, "geometry"] = shapely.reverse(parts.geometry.iloc[1])
+
+    assert_adds_up(parts, population)
+
+
+def test_a_narrow_real_overlap_is_still_refused(tmp_path: Path) -> None:
+    """A strip about 15 meters wide is a real overlap, not rounding."""
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="EPSG:3035",
+        bounds=(9, 48, 13, 52),
+        cell=10_000,
+    )
+    strip = 15 / 111_000
+    parts = gpd.GeoDataFrame(
+        geometry=[box(10, 49, 12, 50), box(10, 50 - strip, 12, 51)], crs="EPSG:4326"
+    )
+
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population, allow_reprojection=True)
+
+
+def test_a_slanted_shared_edge_with_extra_points_is_accepted(tmp_path: Path) -> None:
+    """Extra points on one side of a slanted edge leave only rounding error."""
+    population = write_grid(
+        tmp_path / "population.tif", crs="EPSG:4326", bounds=(0, 0, 3, 3), cell=0.5
+    )
+    # Seven equal steps from (0.1, 0.3) to (2.3, 2.6). Rounding puts the middle
+    # points a hair off the straight line, so the two shapes share a tiny area.
+    edge = [(0.1 + (2.3 - 0.1) * k / 7, 0.3 + (2.6 - 0.3) * k / 7) for k in range(8)]
+    left = Polygon([edge[0], edge[-1], (0.05, 2.95)])
+    right = Polygon([*edge, (2.95, 0.05)])
+    assert shapely.area(shapely.intersection(left, right)) > 0
+    parts = gpd.GeoDataFrame(geometry=[left, right], crs="EPSG:4326")
+
+    result = assign_population(parts, population)
+
+    # Compare with the clean outline of both halves. Merging the halves with
+    # union_all would leave hair-thin holes along the slanted edge.
+    outline = Polygon([edge[0], (2.95, 0.05), edge[-1], (0.05, 2.95)])
+    whole = gpd.GeoDataFrame(geometry=[outline], crs="EPSG:4326")
+    total = float(assign_population(whole, population)["population"].iloc[0])
+    assert float(result["population"].sum()) == pytest.approx(total, rel=1e-6)
+
+
+def test_census_states_are_accepted_in_mollweide(tmp_path: Path) -> None:
+    """Census state outlines converted to Mollweide no longer count as overlaps.
+
+    On a 1 km grid, converting California, Arizona and Nevada leaves slivers
+    along their shared borders, as it did for the docs example with GHS-POP.
+    """
+    states = gpd.read_file(STATES).query("STUSPS in ['CA', 'AZ', 'NV']")
+    states = states.to_crs("EPSG:4326").reset_index(drop=True)
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="ESRI:54009",
+        bounds=tuple(states.total_bounds),
+        cell=1_000,
+    )
+
+    assert_adds_up(states, population)

@@ -12,6 +12,8 @@ from population_exposure._coverage import _JUST_BELOW_ONE, RasterCoverage
 from population_exposure._errors import MissingPopulationDataError, PartialCoverageError
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     import pandas as pd
     from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
@@ -22,6 +24,9 @@ DATA_FRACTION_COLUMN = "population_data_fraction"
 DATA_COMPLETE_COLUMN = "population_data_complete"
 _ROW_ID = "__population_exposure_row__"
 _REPORTED_ROWS = 5
+# Two shapes count as overlapping only when they share more than this share of
+# the smaller one's area. Anything smaller is rounding error along a shared edge.
+OVERLAP_ROUNDING_SHARE = 1e-9
 
 
 @dataclass(frozen=True, slots=True)
@@ -235,8 +240,18 @@ class FeatureAudit:
                 )
         return ""
 
-    def reject_overlaps(self) -> None:
+    def reject_overlaps(self, shapes: Sequence[BaseGeometry] | None = None) -> None:
         """Reject any two features that overlap and share some area.
+
+        Neighbors that only share an edge are allowed, even when rounding leaves
+        them sharing a sliver of area. A pair counts as overlapping only when the
+        shared area is more than ``OVERLAP_ROUNDING_SHARE`` of the smaller shape.
+
+        Args:
+            shapes: The shapes to compare, one per feature. Pass the shapes
+                before any change of coordinate system, because converting two
+                neighbors can bend their shared edge differently and make them
+                overlap by a thin sliver. Defaults to ``geometries``.
 
         Raises:
             ValueError: If any two features overlap.
@@ -253,13 +268,16 @@ class FeatureAudit:
             ...
             ValueError: footprint vector contains overlapping polygons at row positions 0 and 1; pass allow_overlaps=True to calculate independent, non-additive feature totals.
         """
-        values = np.asarray(self.geometries, dtype=object)
+        values = np.asarray(
+            self.geometries if shapes is None else list(shapes), dtype=object
+        )
+        areas = shapely.area(values)
         pairs = shapely.STRtree(values).query(values, predicate="intersects")
         for left, right in zip(pairs[0], pairs[1], strict=True):
             if left >= right:
                 continue
-            intersection = shapely.intersection(values[left], values[right])
-            if shapely.area(intersection) > 0:
+            shared = shapely.area(shapely.intersection(values[left], values[right]))
+            if shared > OVERLAP_ROUNDING_SHARE * min(areas[left], areas[right]):
                 raise ValueError(
                     "footprint vector contains overlapping polygons at row positions "
                     f"{left} and {right}; pass allow_overlaps=True to calculate "

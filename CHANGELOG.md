@@ -252,6 +252,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Neighboring vector shapes that only share an edge are no longer refused as
+  overlapping. The overlap check now compares the shapes before any change of
+  coordinate system. It also ignores a shared area smaller than one billionth
+  of the smaller shape, which is rounding error. Before, converting two
+  neighbors with `allow_reprojection=True` could bend their shared edge slightly
+  differently and leave a sliver less than a metre wide, so ordinary layers
+  such as the Census state outlines failed unless `allow_overlaps=True` was
+  passed. Real overlaps are still refused.
 - Stop a raster footprint with coarse cells from using huge amounts of memory
   while the population is moved onto it. A piece of the warp that would reach
   over more than 4,096 by 4,096 population cells is now cut smaller. On a

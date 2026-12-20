@@ -227,7 +227,9 @@ def assign_population(
             for the calculation only. The geometry you get back is not
             changed.
         allow_overlaps: True to allow vector polygons that overlap each other.
-            It applies only to vector footprints.
+            It applies only to vector footprints. Neighbors that only share an
+            edge never count as overlapping. Shapes are compared before any
+            conversion, so ``allow_reprojection`` cannot create false overlaps.
         allow_reprojection: True to convert vector shapes into the CRS of the
             population raster. For raster footprints, True converts the
             population raster into the CRS and grid of the footprint. It applies
