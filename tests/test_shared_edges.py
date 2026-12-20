@@ -344,3 +344,64 @@ def write_population_square(path: Path) -> Path:
     ) as dataset:
         dataset.write(np.full((1, 1), 1_000.0), 1)
     return path
+
+
+def test_a_thin_overlap_far_from_the_origin_is_refused(tmp_path: Path) -> None:
+    """A 1 cm strip shared by boxes 10,000 km east is still an overlap.
+
+    The rounding allowance grows with the size of the coordinates, but stays far
+    below a centimeter there.
+    """
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="EPSG:3857",
+        bounds=(89, -1, 91, 1),
+        cell=10_000,
+    )
+    parts = gpd.GeoDataFrame(
+        geometry=[
+            box(10_000_000, 0, 10_010_000, 1),
+            box(10_000_000, 0.99, 10_010_000, 2),
+        ],
+        crs="EPSG:3857",
+    )
+
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population)
+
+
+def test_a_duplicate_with_a_thin_spur_is_refused(tmp_path: Path) -> None:
+    """A thin spur cannot hide a wide shared square in the same polygon."""
+    population = write_population_square(tmp_path / "population.tif")
+    spur = box(20, 9.99995, 1_000_020, 10.00005)
+    shape = shapely.union(box(0, 0, 20, 20), spur)
+    parts = gpd.GeoDataFrame(geometry=[shape, shape], crs="EPSG:3857")
+
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population, allow_partial_coverage=True)
+
+
+@pytest.mark.parametrize("touching", [False, True])
+def test_a_small_longitude_alias_is_refused(tmp_path: Path, touching: bool) -> None:
+    """Tiny copies at longitudes -10 and 350 overlap, even with touching parts.
+
+    With ``touching``, each feature also holds a one degree square, and those
+    squares share an edge, so the two features touch somewhere else as drawn.
+    """
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="EPSG:3857",
+        bounds=(-12, 0, -9, 2),
+        cell=1_000,
+    )
+    first = box(-10, 0, -9.9999, 0.0001)
+    second = box(350, 0, 350.0001, 0.0001)
+    if touching:
+        first = shapely.MultiPolygon([first, box(-12, 1, -11, 2)])
+        second = shapely.MultiPolygon([second, box(-11, 1, -10, 2)])
+    parts = gpd.GeoDataFrame(geometry=[first, second], crs="EPSG:4326")
+
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(
+            parts, population, allow_reprojection=True, allow_partial_coverage=True
+        )

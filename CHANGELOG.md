@@ -256,12 +256,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   overlapping. Before, converting two neighbors with `allow_reprojection=True`
   could bend their shared edge slightly differently and leave a sliver less
   than a metre wide, so ordinary layers such as the Census state outlines
-  failed unless `allow_overlaps=True` was passed. Shapes are now checked as
-  drawn, forgiving only rounding error, and again after conversion. There,
-  shapes that touched as drawn may share a sliver no wider on average than the
-  conversion's own allowance of a tenth of a population cell, and smaller than
-  1% of the smaller shape. Real overlaps are still refused, including shapes
-  that only land on the same place after conversion. Because each neighbor is
+  failed unless `allow_overlaps=True` was passed. Shapes are now compared as
+  drawn, before any conversion, and a shared piece counts as an overlap if any
+  of it is thicker than rounding error. Shapes in longitude and latitude are
+  also compared one full turn east and west, so longitudes 350 and -10 count
+  as the same place. Real overlaps are still refused. Because each neighbor is
   converted on its own, their shared edge can bend apart into a sliver counted
   twice or a gap counted by neither, so their sum can differ from their union
   by the people living in those slivers and gaps.
