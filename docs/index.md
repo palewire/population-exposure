@@ -113,7 +113,9 @@ You can then plot it using the classic [choropleth](https://en.wikipedia.org/wik
 :width: 100%
 ```
 
-## Raster band footprints
+## Raster footprints
+
+### From a GeoTIFF
 
 The assignment function accepts [raster](https://desktop.arcgis.com/en/arcmap/latest/manage-data/raster-and-images/what-is-raster-data.htm) footprints with bands of quantitative data as GeoTIFF files.
 
@@ -159,12 +161,12 @@ affected = exposed.population.where(exposed.footprint > 6)
 :width: 100%
 ```
 
-## xarray footprints
+### From xarray
 
 Climate and weather data often arrives as an xarray `DataArray`, for example
 from a NetCDF or GRIB file. You can pass one layer straight in, with no need to
 save a GeoTIFF first. It gives the same result as the same grid saved as a
-GeoTIFF.
+GeoTIFF, so the flood grid above could have been passed this way too.
 
 ```python
 import xarray as xr
