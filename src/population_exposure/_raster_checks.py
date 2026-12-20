@@ -340,17 +340,15 @@ class ConservationTolerance:
 
         The allowed difference is a share of the total. When both rasters use the
         same coordinate system, lining them up is plain math, so the difference
-        stays very small. Converting between coordinate systems is less exact,
-        because GDAL, the mapping software, only approximately splits source cells
-        among destination cells. Measured differences between coordinate systems
-        are near ``1e-4`` on ordinary grids. The default allows ``1e-3``, which
-        still catches the much larger differences a wrong footprint causes.
+        stays very small. When coordinate systems differ, the grid outline
+        and cell edges are converted separately. The default of ``1e-3`` allows
+        for small differences in how those boundaries follow curves.
 
         Args:
             conservation_tolerance: The allowed difference you chose, or None to use
                 the default.
-            reprojecting: True when the population is converted from another coordinate
-                system.
+            reprojecting: True when the footprint is converted to the population
+                coordinate system for the calculation.
 
         Returns:
             float: The allowed difference, as a share of the total.

@@ -18,6 +18,7 @@ from population_exposure._errors import PartialCoverageError
 MAX_CELLS_IN_MEMORY = 1_000_000
 
 if TYPE_CHECKING:
+    from exactextract.raster import RasterioRasterSource
     from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
 
@@ -413,6 +414,8 @@ class RasterCoverage:
     def population_in(
         self,
         footprint: BaseGeometry,
+        *,
+        source: RasterioRasterSource | None = None,
     ) -> tuple[float, float]:
         """Measure the population under the footprint, and how much of it has data.
 
@@ -429,6 +432,8 @@ class RasterCoverage:
         Args:
             footprint: The outer edge of the footprint grid, in the population
                 coordinate system.
+            source: The window reader for exactextract, when it needs one that
+                handles masked cells differently from its default.
 
         Returns:
             tuple[float, float]: The population under the footprint, and the
@@ -444,7 +449,7 @@ class RasterCoverage:
         """
         feature = gpd.GeoDataFrame(geometry=[footprint], crs=self.dataset.crs)
         summary = exact_extract(
-            self.dataset,
+            self.dataset if source is None else source,
             feature,
             ["sum", "count"],
             output="pandas",

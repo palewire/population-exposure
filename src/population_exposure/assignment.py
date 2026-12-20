@@ -151,10 +151,10 @@ def assign_population(
 
     * Vector footprints add up the share of each population cell that the footprint
       covers.
-    * Raster footprints use GDAL's sum resampling. With matching CRSs, each
-      source cell contributes according to the fraction of it the output cell
-      covers. With reprojection, GDAL uses approximate weights that can differ
-      from overlap measured on the source grid.
+    * Raster footprints add up source counts in proportion to the share of each
+      source cell covered by the footprint cell. With different coordinate systems,
+      the calculation draws the footprint cells on the population grid and
+      approximates curved edges with short segments.
 
     A finer output grid does not add any detail about where people live.
 
@@ -240,10 +240,9 @@ def assign_population(
             as one ending at 180 and the other starting at -180, are not
             matched up this way. With True, each shape is converted on its own,
             so no feature's total depends on another feature.
-        allow_reprojection: True to convert vector shapes into the CRS of the
-            population raster. For raster footprints, True converts the
-            population raster into the CRS and grid of the footprint. It applies
-            only to vector and raster footprints.
+        allow_reprojection: True to calculate vector or raster footprints in
+            the population raster's coordinate system. Raster results stay on
+            the original footprint grid.
         allow_partial_coverage: True to allow a footprint that reaches outside
             the population raster, and to report how much of it was covered.
             This share is not the share of the population that was counted,
@@ -262,11 +261,10 @@ def assign_population(
         conservation_tolerance: How far apart two totals may be, as a share
             of the total. The two totals are the population under the footprint,
             and the population after it is lined up with the
-            footprint grid. Agreement between totals can hide differences in
-            individual output cells. This tolerance only checks the grid-alignment
-            calculation; it does not assess data completeness or uncertainty.
-            It applies only to raster footprints. The default is ``1e-6``, or
-            ``1e-3`` when reprojection is used.
+            footprint grid. This measures agreement in the total. Individual
+            cell estimates, data completeness and population uncertainty require
+            separate checks. It applies only to raster footprints. The default
+            is ``1e-6``, or ``1e-3`` when reprojection is used.
 
     Returns:
         geopandas.GeoDataFrame | xarray.Dataset: The footprint with the
