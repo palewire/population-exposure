@@ -1049,3 +1049,79 @@ def test_geodesic_area_densification_rejects_nonpolygonal_segmentize_output(
 
     with pytest.raises(RuntimeError, match="did not produce a polygon shape"):
         GeodesicMeasurer().densify(box(0, 0, 0.1, 0.1))
+
+
+# A shape from merged weather-alert zones. Its second corner sits on the side
+# from (-81.94, 27.26) to (-81.98, 27.08), off by about 2e-15 degrees.
+NEAR_TOUCHING_OUTLINE = shapely.from_wkt(
+    "POLYGON ((-81.98 27.08, -81.96536585365854 27.14585365853657, -81.86 27.35, "
+    "-81.79 27.35, -81.89 27.14, -81.97 27.04, -82.02 27.04, -81.99935483870968 27.08, "
+    "-82.02 27.08, -82.01 27.26, -81.94 27.26, -81.98 27.08))"
+)
+
+
+def test_an_outline_that_nearly_touches_itself_keeps_every_inside_cell(
+    tmp_path: Path,
+) -> None:
+    """Count the cells exactextract alone marks as outside, issue #185.
+
+    On a raster of ones, the right total is the shape's area in cells. Without
+    rounding, exactextract 0.3.0 leaves out 5 whole cells inside the shape.
+    """
+    cell = 1 / 120
+    path = write_population(
+        tmp_path / "ones.tif",
+        values=np.ones((48, 48)),
+        crs="EPSG:4326",
+        transform=from_origin(-82.1, 27.4, cell, cell),
+    )
+    footprint = gpd.GeoDataFrame(geometry=[NEAR_TOUCHING_OUTLINE], crs="EPSG:4326")
+
+    result = assign_population(footprint, path)
+
+    expected = NEAR_TOUCHING_OUTLINE.area / cell**2
+    assert result["population"].iloc[0] == pytest.approx(expected, abs=1e-6)
+
+
+def test_the_near_touching_outline_still_fools_exactextract_alone(
+    tmp_path: Path,
+) -> None:
+    """Show the upstream bug is still there, so the rounding is still needed.
+
+    When this fails, a new exactextract has fixed
+    https://github.com/isciences/exactextract/issues/200, and the rounding in
+    ``vector._on_fine_grid`` may no longer be needed.
+    """
+    cell = 1 / 120
+    path = write_population(
+        tmp_path / "ones.tif",
+        values=np.ones((48, 48)),
+        crs="EPSG:4326",
+        transform=from_origin(-82.1, 27.4, cell, cell),
+    )
+    frame = gpd.GeoDataFrame(geometry=[NEAR_TOUCHING_OUTLINE], crs="EPSG:4326")
+    with rasterio.open(path) as raster:
+        found = exact_extract(raster, frame, "sum", output="pandas")
+
+    expected = NEAR_TOUCHING_OUTLINE.area / cell**2
+    assert float(found["sum"].iloc[0]) == pytest.approx(expected - 5, abs=1e-6)
+
+
+def test_rounding_for_measuring_keeps_the_covered_area() -> None:
+    """Rounding may drop the outline's zero-width spike, but not real area.
+
+    In the shape from issue #185, the outline runs out to (-81.98, 27.08) and
+    back along the same line. That spike covers no area, so rounding removes
+    it. The box's corner moves to the nearest 1e-9 step.
+    """
+    cell = 1 / 120
+    shapes = [NEAR_TOUCHING_OUTLINE, box(10.123456789123, 0, 11, 1)]
+
+    rounded = vector._on_fine_grid(shapes, cell)
+
+    # Each point moves less than one 1e-9 step, so the area that changes is
+    # at most a strip that wide along the outline.
+    for original, shape in zip(shapes, rounded, strict=True):
+        changed = shapely.symmetric_difference(original, shape).area
+        assert changed <= original.length * 1e-9
+    assert rounded[1].bounds == (10.123456789, 0.0, 11.0, 1.0)

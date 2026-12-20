@@ -6,6 +6,7 @@ zone or a wildfire boundary.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Literal, cast
 
 import geopandas as gpd
@@ -184,7 +185,7 @@ def assign_vector_population(
         outside = coverage <= 0.0
         working = gpd.GeoDataFrame(
             {_ROW_ID: np.arange(len(geometries), dtype=np.int64)},
-            geometry=geometries,
+            geometry=_on_fine_grid(geometries, cell_size(population_reader)),
             crs=population_reader.crs,
         )
         summary = cast(
@@ -324,6 +325,54 @@ def _validate_vector(
                 else ""
             )
         )
+
+
+# How much finer than one population cell the measuring grid is. Shapes are
+# rounded to the power of ten at or below this share of a cell before they are
+# measured. For LandScan's 30-arc-second cells that is 1e-9 degrees, about a
+# tenth of a millimeter.
+_FINE_GRID_SHARE = 1e-6
+
+
+def _on_fine_grid(geometries: list[BaseGeometry], cell: float) -> list[BaseGeometry]:
+    """Round shapes to a grid far finer than a population cell, for measuring.
+
+    exactextract can mark whole cells inside a shape as uncovered when a corner
+    of the outline sits on another of its sides, off by only floating-point
+    noise. Shapes merged from others often have such corners. Rounding the
+    coordinates with GEOS joins that corner onto the side, so the measure comes
+    out right. See https://github.com/isciences/exactextract/issues/200.
+
+    A shape moves by at most half a grid step, so the area changes by a
+    negligible amount. A shape that rounds away to nothing, because it is far
+    smaller than the grid, keeps its original outline.
+
+    Args:
+        geometries: The footprint shapes, in the population raster's units.
+        cell: The shorter side of one population cell, in the same units.
+
+    Returns:
+        list[shapely.geometry.base.BaseGeometry]: The rounded shapes, in the
+        same order.
+
+    Examples:
+        >>> from shapely.geometry import box
+        >>> rounded = _on_fine_grid([box(0.1 + 1e-12, 0, 1, 1)], 1 / 120)
+        >>> rounded[0].bounds
+        (0.1, 0.0, 1.0, 1.0)
+        >>> tiny = box(0, 0, 1e-12, 1e-12)
+        >>> _on_fine_grid([tiny], 1 / 120)[0] is tiny
+        True
+    """
+    grid = 10.0 ** math.floor(math.log10(cell * _FINE_GRID_SHARE))
+    rounded = shapely.set_precision(np.asarray(geometries, dtype=object), grid)
+    keep = shapely.is_empty(rounded) & ~shapely.is_empty(
+        np.asarray(geometries, dtype=object)
+    )
+    return [
+        original if kept else shape
+        for original, shape, kept in zip(geometries, rounded, keep, strict=True)
+    ]
 
 
 def _geometries_on_population_grid(
