@@ -278,6 +278,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   touched before conversion, so real overlaps are still refused, including
   shapes that only land on the same place after conversion, such as longitudes 350 and -10. A shape with a vertex lying
   on a neighbor's slanted edge is also no longer refused because of rounding.
+- Apply GeoTIFF band scale and offset to raster footprint values while
+  preserving no-data. Require population rasters to store counts directly.
 - Stop a raster footprint with coarse cells from using huge amounts of memory
   while the population is moved onto it. A piece of the warp that would reach
   over more than 4,096 by 4,096 population cells is now cut smaller. On a

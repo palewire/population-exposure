@@ -192,6 +192,10 @@ def assign_population(
     the file yourself, for example with ``geopandas.read_file``, and pass the
     GeoDataFrame.
 
+    For a GeoTIFF footprint, the returned values include the selected band's
+    scale and offset, so thresholds apply to decoded values. Population
+    GeoTIFFs must store counts directly, with a band scale of 1 and offset of 0.
+
     An xarray ``DataArray`` is treated as a raster with one band, and gives the
     same result as the same grid saved as a GeoTIFF. The rules are strict:
 
