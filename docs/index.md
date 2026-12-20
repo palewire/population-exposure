@@ -188,8 +188,8 @@ Passed straight in, such a grid hangs half off the population raster and is refu
 coverage. For a regional slice, renumber the longitudes first:
 
 ```python
-footprints = heat.assign_coords(longitude=(heat.longitude + 180) % 360 - 180)
-footprints = heat.sortby("longitude")
+footprints = footprints.assign_coords(longitude=(heat.longitude + 180) % 360 - 180)
+footprints = footprints.sortby("longitude")
 ```
 
 For a whole-globe grid, use `sum_population_to_grid()` with
