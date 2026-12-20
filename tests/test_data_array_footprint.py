@@ -145,6 +145,81 @@ def test_a_fill_value_matches_a_geotiff_nodata(
 
 
 @pytest.mark.component
+def test_cf_packing_matches_decoded_values_and_hazard_selection(
+    tmp_path: Path,
+) -> None:
+    """Raw values, a decoded DataArray, and GeoTIFF select the same people."""
+    values = np.array([[300, -9999], [400, 200]], dtype="int16")
+    array = footprint_array(values)
+    array.attrs.update(scale_factor=0.1, add_offset=5.0, _FillValue=-9999)
+    decoded = xr.decode_cf(array.to_dataset(name="hazard"))["hazard"]
+    population = write_tif(
+        tmp_path / "population.tif", np.array([[3, 7], [11, 13]], dtype="int16")
+    )
+    tif = write_tif(tmp_path / "footprint.tif", values, nodata=-9999)
+    with rasterio.open(tif, "r+") as dataset:
+        dataset.scales = (0.1,)
+        dataset.offsets = (5.0,)
+
+    result = assign_population(array, population)
+
+    np.testing.assert_array_equal(result["footprint"], [[35.0, np.nan], [45.0, 25.0]])
+    assert result["population"].where(result["footprint"] > 40).sum().item() == 11
+    xr.testing.assert_identical(result, assign_population(decoded, population))
+    xr.testing.assert_identical(result, assign_population(tif, population))
+    np.testing.assert_array_equal(array, [[300, -9999], [400, 200]])
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    ("name", "value", "expected"),
+    [("scale_factor", np.float32(0.5), 150.0), ("add_offset", 5, 305.0)],
+)
+def test_cf_packing_accepts_one_coefficient(
+    population: Path, name: str, value: float, expected: float
+) -> None:
+    """Use the default scale or offset when that coefficient is absent."""
+    array = footprint_array(np.full((2, 2), 300, dtype="int16"))
+    array.attrs[name] = value
+
+    result = assign_population(array, population)
+
+    np.testing.assert_array_equal(result["footprint"], np.full((2, 2), expected))
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    ("name", "invalid"),
+    [("scale_factor", [1, 2]), ("scale_factor", "0.1"), ("add_offset", np.nan)],
+)
+def test_unusable_cf_packing_coefficients_are_refused(
+    population: Path, name: str, invalid: object
+) -> None:
+    """Raise instead of using a coefficient that cannot decode the values."""
+    array = footprint_array(FLOAT_VALUES)
+    array.attrs[name] = invalid
+
+    with pytest.raises(ValueError, match=f"{name} must be one finite real number"):
+        assign_population(array, population)
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    ("name", "value"), [("missing_value", -9999), ("_Unsigned", "true")]
+)
+def test_other_cf_packing_metadata_requires_xarray_decoding(
+    population: Path, name: str, value: int | str
+) -> None:
+    """Direct the caller to xarray for packing metadata we cannot decode."""
+    array = footprint_array(np.full((2, 2), 300, dtype="int16"))
+    array.attrs.update(scale_factor=0.1)
+    array.attrs[name] = value
+
+    with pytest.raises(ValueError, match=rf"{name}.*xarray\.decode_cf"):
+        assign_population(array, population)
+
+
+@pytest.mark.component
 def test_a_fill_value_leaves_the_callers_array_alone(population: Path) -> None:
     values = FLOAT_VALUES.copy()
     values[2, 2] = -9999.0

@@ -15,6 +15,7 @@ The rules are strict on purpose:
 * The cell centers must be evenly spaced, with ``x`` growing from left to right
   and ``y`` shrinking from top to bottom (north at the top).
 * ``NaN`` means no data.
+* CF-packed values are decoded using the scale and offset in the attributes.
 """
 
 from __future__ import annotations
@@ -168,6 +169,8 @@ class DataArrayFootprint:
         crs: The coordinate system read from the ``spatial_ref`` coordinate.
         transform: The rule that turns row and column positions into map
             coordinates. It has no rotation.
+        scale: The CF scale factor to apply when the GeoTIFF is read.
+        offset: The CF offset to apply after scaling.
 
     Examples:
         >>> import xarray as xr
@@ -190,6 +193,8 @@ class DataArrayFootprint:
     values: np.ndarray
     crs: CRS
     transform: Affine
+    scale: float = 1.0
+    offset: float = 0.0
 
     @classmethod
     def from_data_array(cls, array: xr.DataArray) -> DataArrayFootprint:
@@ -201,12 +206,13 @@ class DataArrayFootprint:
 
         Returns:
             The footprint values, with ``NaN`` in place of any ``_FillValue``,
-            and the coordinate system and grid transform. The helpers this
-            calls raise a ``TypeError`` if the
-            values are not numbers, and a ``ValueError`` if the array does not
+            and the coordinate system, grid transform, and packing coefficients.
+            The helpers this calls raise a ``TypeError`` if the values are
+            not numbers, and a ``ValueError`` if the array does not
             have two dimensions with known names, has no usable ``spatial_ref``
             coordinate, has a ``_FillValue`` its values cannot hold, or its
-            cell centers are not evenly spaced with north at the top.
+            cell centers are not evenly spaced with north at the top. Invalid
+            or unsupported CF packing also raises a ``ValueError``.
 
         Examples:
             >>> import xarray as xr
@@ -223,6 +229,7 @@ class DataArrayFootprint:
         y_axis = _axis(array, y_name)
         x_axis = _axis(array, x_name)
         transform = _transform(x_axis, y_axis, _stored_transform(array))
+        scale, offset = _packing(array)
         # Read the values once. For a Dask-backed array, each read runs the
         # whole computation again, remote reads included.
         source = array.to_numpy()
@@ -231,7 +238,7 @@ class DataArrayFootprint:
         # float16 fill value is rounded the same way as the cells that hold it.
         stored = source if source.dtype.kind in "iuf" else values
         values = _without_fill(values, _fill_value(array, stored.dtype), stored)
-        return cls(values, crs, transform)
+        return cls(values, crs, transform, scale, offset)
 
     @contextmanager
     def open(self) -> Generator[DatasetReader]:
@@ -265,6 +272,9 @@ class DataArrayFootprint:
                 transform=self.transform,
                 nodata=nodata,
             ) as writer:
+                if self.scale != 1.0 or self.offset != 0.0:
+                    writer.scales = (self.scale,)
+                    writer.offsets = (self.offset,)
                 writer.write(self.values, 1)
             with memory.open() as reader:
                 yield reader
@@ -666,6 +676,53 @@ def _numeric_values(values: np.ndarray) -> np.ndarray:
     if kind in "iuf":
         return values
     raise TypeError(f"The footprint DataArray must hold numbers, not {values.dtype}.")
+
+
+def _packing(array: xr.DataArray) -> tuple[float, float]:
+    """Read CF scale and offset for values still stored in their packed form.
+
+    xarray moves the coefficients to ``encoding`` after decoding. Only
+    coefficients in ``attrs`` are used for assignment.
+
+    Args:
+        array: The footprint DataArray.
+
+    Returns:
+        The scale and offset, defaulting to 1 and 0, respectively.
+
+    Raises:
+        ValueError: If a coefficient is not a finite real scalar or the
+            packed values use ``missing_value`` or ``_Unsigned`` metadata.
+
+    Examples:
+        >>> import xarray as xr
+        >>> _packing(xr.DataArray([30], attrs={"scale_factor": 0.1}))
+        (0.1, 0.0)
+    """
+    attrs = array.attrs
+    if "scale_factor" not in attrs and "add_offset" not in attrs:
+        return 1.0, 0.0
+    for name in ("missing_value", "_Unsigned"):
+        if name in attrs:
+            raise ValueError(
+                f"The packed footprint DataArray uses {name}. Decode it "
+                "with xarray.decode_cf before assigning population."
+            )
+    coefficients = []
+    for name, default in (("scale_factor", 1.0), ("add_offset", 0.0)):
+        raw = attrs.get(name, default)
+        number = np.asarray(raw)
+        if (
+            number.shape != ()
+            or number.dtype.kind not in "iuf"
+            or not np.isfinite(float(number.item()))
+        ):
+            raise ValueError(
+                f"The footprint DataArray's {name} must be one finite real "
+                f"number, not {raw!r}. Fix or remove the {name} attribute."
+            )
+        coefficients.append(float(number.item()))
+    return coefficients[0], coefficients[1]
 
 
 def _fill_value(array: xr.DataArray, dtype: np.dtype) -> int | float | None:

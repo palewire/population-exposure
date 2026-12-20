@@ -262,6 +262,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Decode scale and offset in packed xarray footprint values after masking
+  fill values, so hazard thresholds use decoded values.
 - Reject explicit density labels with a leading year or product name, and
   density units such as people per 100 square meters.
 - Honor explicit population raster masks in vector, raster and global grid
