@@ -257,12 +257,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   neighbors that drew their shared edge with different points, such as the
   Census state outlines, were bent differently by the conversion and left a
   sliver less than a metre wide, so the call failed unless `allow_overlaps=True`
-  was passed. Each shape now takes its neighbors' corners that lie on its own
-  boundary before conversion, so both sides of a shared edge are converted
+  was passed. Each shape now takes the corners of neighbors whose edge runs
+  along its own before conversion, so both sides of a shared edge are converted
   the same way and still meet exactly, and their totals add up to their union.
-  Overlaps are checked on the shapes as drawn and again after conversion. A
-  shared piece is forgiven only when it is thinner than rounding error, so real
-  overlaps are still refused, including shapes that only land on the same place
+  A shape that only crosses another, or touches it at a point, is left as it
+  was. Overlaps are checked on the shapes as drawn and again after conversion.
+  A shape that holds all of another, such as a duplicate, is always refused.
+  Any other shared piece is forgiven only when it is thinner than rounding
+  error and lies along both shapes' edges, so real overlaps are still refused,
+  including shapes that only land on the same place
   after conversion, such as longitudes 350 and -10. A shape with a vertex lying
   on a neighbor's slanted edge is also no longer refused because of rounding.
 - Stop a raster footprint with coarse cells from using huge amounts of memory
