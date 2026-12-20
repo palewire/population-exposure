@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- When a raster footprint reaches past the date line of a population raster
+  that covers the whole globe, the coverage error now says so. It suggests
+  renumbering a regional grid's longitudes, or using `sum_population_to_grid()`
+  for a whole-globe grid, because the raster route does not wrap cells around
+  the date line.
 - With `allow_reprojection=True`, cut every converted side of a footprint into
   pieces no longer than one population cell, on top of the existing
   one-tenth-of-a-cell allowance. Long, gently curved sides, such as the
