@@ -75,6 +75,38 @@ jobs:
       - name: Prune uv cache
         run: uv cache prune --ci
 
+  # Most people who work on this package use Macs, so one macOS run catches
+  # results that differ from Linux, such as letter case in file names or
+  # small floating-point differences.
+  test-macos:
+    name: Test Python 3.13 on macOS
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          # Exact uv version. Bump by hand; Dependabot does not track it.
+          version: "0.13.8"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install Python
+        run: uv python install 3.13
+
+      - name: Install Python dependencies
+        run: make install-test UV_PYTHON=3.13
+
+      - name: Run tests
+        run: make test UV_PYTHON=3.13
+
+      - name: Prune uv cache
+        run: uv cache prune --ci
+
   test-minimum-dependencies:
     name: Test minimum dependencies
     runs-on: ubuntu-latest
