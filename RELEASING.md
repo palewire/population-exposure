@@ -80,6 +80,9 @@ the reproduction steps from the unpacked archive.
 
 Get explicit approval before dispatching an upload to TestPyPI, creating a
 GitHub Release, publishing to PyPI, or deploying production documentation.
+Confirm that the candidate tag can use the `testpypi` or `pypi` environment
+before using its publish target. The `check` target validates the artifacts
+without entering a publishing environment.
 
 ### TestPyPI
 
@@ -110,4 +113,4 @@ that the release is public, that it is neither a draft nor a prerelease, and
 that its tag still resolves to the recorded commit. The workflow runs the
 candidate checks again and publishes to PyPI. Production documentation uses
 the same run's docs artifact after successful PyPI publication, with
-`DOCS_DEPLOY_ENABLED=true` and the `docs-production` environment's approval.
+`DOCS_DEPLOY_ENABLED=true` and the `docs-production` environment's protections.
