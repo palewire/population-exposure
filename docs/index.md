@@ -139,7 +139,13 @@ exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 When you submit a raster, `assign_population()` returns an xarray Dataset with the footprint
 value and population estimate for each cell.
 
-XARRARY OUTPUT HEAD SNIPPET TK
+| y | x | footprint | population |
+| ---: | ---: | ---: | ---: |
+| 30.514031 | -90.042212 | 6.033700 | 61.284262 |
+| 30.514031 | -90.032134 | 6.077549 | 62.530259 |
+| 30.514031 | -90.022056 | 6.117492 | 56.438269 |
+| 30.514031 | -90.011978 | 6.153363 | 42.858398 |
+| 30.514031 | -90.001901 | 6.184999 | 31.883557 |
 
 You can then inspect and filter the Dataset like any other.
 
