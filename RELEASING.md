@@ -97,6 +97,13 @@ uv pip install \
 
 ### PyPI and production documentation
 
+Before publishing the GitHub Release, ask a repository administrator to
+authorize release tags for docs deployment. In **Settings > Environments >
+docs-production**, under **Deployment branches and tags**, keep **Selected
+branches and tags** and use **Add deployment branch or tag rule** to add
+`v*` with **Tags** selected. Keep the existing `main` rule and environment
+protections. The deployment runs on the release tag and needs this tag rule.
+
 After approval, publish the GitHub Release for the existing tag and confirm
 that the release is public, that it is neither a draft nor a prerelease, and
 that its tag still resolves to the recorded commit. The workflow runs the
