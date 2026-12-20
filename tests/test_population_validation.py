@@ -149,6 +149,8 @@ def test_optional_source_checks_can_be_unspecified(tmp_path: Path) -> None:
     [
         ("description", "Population density, persons per square kilometer"),
         ("long_name", "Population density (people per km²)"),
+        ("long_name", "Population density 2020"),
+        ("long_name", "Gridded population density (2020)"),
         ("band_unit", "people per km2"),
         ("band_unit", "persons/sq km"),
         ("band_unit", "1/km²"),
