@@ -26,44 +26,85 @@ of the project) without needing anyone's approval:
    grid, DOI and citation, plus a test. Then download it into a cache folder
    and run `uv run python scripts/update_checksums.py <cache folder>` to add
    its fingerprint to the known list.
-3. Check the population totals in real files. Download every source and year
-   into one cache folder (`populations.download(..., cache_dir=...)`), then run
-   `make release-check CACHE=<cache folder>`. It counts the world and the
-   United States in every file through the package's own functions, about 30
-   minutes in all. A new year needs its totals recorded first with
-   `uv run python scripts/update_release_totals.py <cache folder>`.
-4. Read through `CHANGELOG.md`. Move the right `Unreleased` entries into a new
-   section with the version number and date.
-5. Set the trial version number in `pyproject.toml`, such as `0.1.0rc2`.
-6. Open a pull request for the trial release, get it reviewed, and merge it.
+3. Move the appropriate `Unreleased` entries in `CHANGELOG.md` into a
+   section with the candidate version and date. Choose a fresh version that
+   has no Git tag and is unused on PyPI and TestPyPI. Set it in
+   `pyproject.toml` and run `uv lock` to update `uv.lock`.
+4. Open the release pull request, get it reviewed, and merge it. Record the
+   full commit SHA on `main` that contains the approved release changes.
 
-## Steps that need a person's clear approval
+## Validate the exact candidate
 
-Do not do any of these without a person clearly approving them first:
-
-1. Create a version tag or push one to GitHub.
-2. Run the **Publish package** workflow to put the package on TestPyPI (a
-   practice copy of the main package site).
-3. Publish to PyPI (the main package site) or create a GitHub Release.
-
-### Putting 0.1.0rc2 on TestPyPI
-
-Once a person approves, tag the merged code as `v0.1.0rc2` and push the tag.
-Then go to **Actions > Publish package > Run workflow**. Choose the `testpypi`
-target and the `v0.1.0rc2` tag you just pushed. The workflow builds the package
-from exactly that tag and puts it on TestPyPI.
-
-To install the trial version, give its full version number. Do not ask for the
-package by name alone:
+Get explicit approval to create and push the version tag. Tag the recorded
+commit as `v` followed by the version in `pyproject.toml`. Fetch the tag
+from GitHub and compare its commit to the recorded SHA:
 
 ```sh
-uv venv /tmp/population-exposure-0.1.0rc2
-uv pip install \
-  --python /tmp/population-exposure-0.1.0rc2/bin/python \
-  --index-url https://test.pypi.org/simple/ \
-  --extra-index-url https://pypi.org/simple/ \
-  "population-exposure==0.1.0rc2"
+git fetch origin tag "$TAG"
+test "$(git rev-parse "$TAG^{commit}")" = "$RELEASE_COMMIT"
 ```
 
-TestPyPI already has older `population-exposure` releases. Adding `==0.1.0rc2`
-makes sure you get the trial version and not one of those.
+Run **Actions > Publish package > Run workflow** with the tag selected and
+the `check` target. The workflow checks the event commit against the tag,
+compares the source, wheel and source archive versions with the tag, checks
+the manifest, and runs the vector and raster examples in a clean environment
+using the built wheel. Review the candidate docs artifact from the same run.
+Branch and pull request documentation builds also produce preview artifacts.
+
+From a working copy at the exact tag, run the real-file check against an
+already populated local cache:
+
+```sh
+test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+make bootstrap
+make release-check CACHE=/path/to/population-cache
+```
+
+The check counts the world and the United States for every selection with
+[recorded totals](tests/data/release_population/README.md) and takes about
+30 minutes. If you need to fill the cache, use
+`populations.download(..., cache_dir=...)` with your own LandScan email,
+primary use and sector where applicable. Record the totals for new years
+first with `uv run python scripts/update_release_totals.py <cache folder>`.
+Record the release data check result with the same commit SHA in the release
+pull request. GitHub Actions runs the package and docs checks. The real-file
+check uses the local cache.
+
+The source archive includes the globe's HTML, JSON and binary data, the
+notebook's cached UTCI table, and the two boundary archives under
+`scripts/data/`. You can unpack the candidate source archive and check those
+paths before publication. Install dependencies separately when following
+the reproduction steps from the unpacked archive.
+
+## Publish the validated candidate
+
+Get explicit approval before dispatching an upload to TestPyPI, creating a
+GitHub Release, publishing to PyPI, or deploying production documentation.
+Confirm that the candidate tag can use the `testpypi` or `pypi` environment
+before using its publish target. The `check` target validates the artifacts
+without entering a publishing environment.
+
+### TestPyPI
+
+In **Actions > Publish package > Run workflow**, choose the validated version
+tag and the `testpypi` target. After the upload succeeds, open the exact published
+version on [TestPyPI](https://test.pypi.org/project/population-exposure/#history)
+and set `WHEEL_URL` to the wheel link under **Download files**. Install the
+candidate from that link and resolve its dependencies from PyPI:
+
+```sh
+uv venv /tmp/population-exposure-candidate
+uv pip install \
+  --python /tmp/population-exposure-candidate/bin/python \
+  "population-exposure @ ${WHEEL_URL}"
+```
+
+### PyPI and production documentation
+
+After approval, publish the GitHub Release for the existing tag and confirm
+that the release is public, that it is neither a draft nor a prerelease, and
+that its tag still resolves to the recorded commit. The workflow runs the
+candidate checks again and publishes to PyPI. Production documentation uses
+the exact artifact ID recorded by the successful publishing job. The
+deployment runs from `main`, verifies that job and artifact ID, and uses
+the existing `docs-production` environment when `DOCS_DEPLOY_ENABLED=true`.
