@@ -99,12 +99,12 @@ That's passed into the assignment function with the slug for one of our populati
 exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 ```
 
-That returns a DataFrame with a population column estimating each polygon. The values below are made up for illustration, not real WorldPop estimates.
+That returns a DataFrame with a population column estimating each polygon.
 
 | NAME | population |
 | --- | ---: |
-| Alabama | 5,000,000 |
-| Arizona | 7,000,000 |
+| Alabama | 5,192,629 |
+| Arizona | 8,106,820 |
 
 You can then plot it using the classic [choropleth](https://en.wikipedia.org/wiki/Choropleth_map) technique.
 
