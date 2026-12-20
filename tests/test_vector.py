@@ -1128,3 +1128,49 @@ def test_rounding_for_measuring_keeps_the_covered_area() -> None:
         changed = shapely.symmetric_difference(original, shape).area
         assert changed <= original.length * 1e-9
     assert rounded[1].bounds == (10.123456789, 0.0, 11.0, 1.0)
+
+
+def test_a_shape_that_only_just_reaches_data_is_not_cut_off_by_rounding(
+    tmp_path: Path,
+) -> None:
+    """Measure again, as drawn, a shape rounding would leave with no data.
+
+    The left cell has no data and the right cell has 5 people. The shape
+    reaches 1e-7 of a cell into the right one, which rounding to the 1e-6 grid
+    for unit cells would remove.
+    """
+    path = write_population(
+        tmp_path / "edge.tif",
+        values=np.array([[-9999.0, 5.0]]),
+        crs="EPSG:3857",
+        transform=from_origin(0, 1, 1, 1),
+    )
+    footprint = gpd.GeoDataFrame(geometry=[box(0.1, 0, 1.0000001, 1)], crs="EPSG:3857")
+
+    result = assign_population(footprint, path, allow_missing_population_data=True)
+
+    assert result["population"].iloc[0] == pytest.approx(5e-7, rel=1e-3)
+    assert result["population_data_fraction"].iloc[0] > 0
+
+
+def test_rounding_a_long_thin_shape_keeps_its_data_complete(tmp_path: Path) -> None:
+    """The share with data compares counts and area of the same, rounded, shapes.
+
+    Rounding the top edge from 1.0000004 to 1 takes 0.004 cells off a shape
+    10,000 cells long, more than the 0.001-cell allowance, so comparing the
+    rounded count with the original area would call the data incomplete.
+    """
+    path = write_population(
+        tmp_path / "strip.tif",
+        values=np.ones((2, 10_000)),
+        crs="EPSG:3857",
+        transform=from_origin(0, 2, 1, 1),
+    )
+    footprint = gpd.GeoDataFrame(
+        geometry=[box(0, 0, 10_000, 1.0000004)], crs="EPSG:3857"
+    )
+
+    result = assign_population(footprint, path)
+
+    assert bool(result["population_data_complete"].iloc[0])
+    assert result["population_data_fraction"].iloc[0] == 1.0

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import shapely
 from exactextract import exact_extract
 
@@ -40,7 +41,6 @@ from population_exposure.raster import (
 )
 
 if TYPE_CHECKING:
-    import pandas as pd
     from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
 
@@ -183,29 +183,19 @@ def assign_vector_population(
         covered = coverage == 1.0
         audit.require_coverage(coverage, allow_partial_coverage=allow_partial_coverage)
         outside = coverage <= 0.0
-        working = gpd.GeoDataFrame(
-            {_ROW_ID: np.arange(len(geometries), dtype=np.int64)},
-            geometry=_on_fine_grid(geometries, cell_size(population_reader)),
-            crs=population_reader.crs,
-        )
-        summary = cast(
-            "pd.DataFrame",
-            exact_extract(
-                population_reader,
-                working,
-                ["sum", "count"],
-                include_cols=_ROW_ID,
-                output="pandas",
-                strategy="feature-sequential",
-                max_cells_in_memory=MAX_CELLS_IN_MEMORY,
-            ),
+        measured = _on_fine_grid(geometries, cell_size(population_reader))
+        summary = _measure(population_reader, measured, np.arange(len(geometries)))
+        summary, measured = _remeasure_lost_overlaps(
+            population_reader, summary, measured, geometries
         )
         totals, valid_cells = FeatureAudit.ordered_totals(
             summary,
-            expected_rows=len(working),
+            expected_rows=len(geometries),
             spatial_coverage=coverage,
         )
-        data = audit.data_fractions(valid_cells)
+        # The count of cells with data came from the measured shapes, so the
+        # share with data is worked out from their area too.
+        data = audit.data_fractions(valid_cells, measured)
         audit.require_population_data(
             data,
             allow_missing_population_data=allow_missing_population_data,
@@ -325,6 +315,94 @@ def _validate_vector(
                 else ""
             )
         )
+
+
+def _measure(
+    population: DatasetReader, shapes: list[BaseGeometry], row_ids: np.ndarray
+) -> pd.DataFrame:
+    """Add up the population and the cells with data under each shape.
+
+    Args:
+        population: The open population raster.
+        shapes: The shapes to measure, in the raster's coordinate system.
+        row_ids: The footprint row each shape belongs to.
+
+    Returns:
+        pandas.DataFrame: exactextract's ``sum`` and ``count`` for each shape,
+        with its footprint row in the ``_ROW_ID`` column.
+
+    Examples:
+        >>> import rasterio
+        >>> from shapely.geometry import box
+        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+        ...     _measure(raster, [box(0, 0, 1, 1)], np.array([0]))["sum"].tolist()
+        [1.0]
+    """
+    working = gpd.GeoDataFrame(
+        {_ROW_ID: row_ids.astype(np.int64)},
+        geometry=shapes,
+        crs=population.crs,
+    )
+    return cast(
+        "pd.DataFrame",
+        exact_extract(
+            population,
+            working,
+            ["sum", "count"],
+            include_cols=_ROW_ID,
+            output="pandas",
+            strategy="feature-sequential",
+            max_cells_in_memory=MAX_CELLS_IN_MEMORY,
+        ),
+    )
+
+
+def _remeasure_lost_overlaps(
+    population: DatasetReader,
+    summary: pd.DataFrame,
+    measured: list[BaseGeometry],
+    originals: list[BaseGeometry],
+) -> tuple[pd.DataFrame, list[BaseGeometry]]:
+    """Measure again, with the original outline, shapes rounding left with no data.
+
+    Rounding moves a shape's edge by less than a millionth of a cell. If the
+    shape only just reached a cell with data, that can cut it off, so the shape
+    would look as if it had no population data at all. Those few shapes are
+    measured again as they were drawn.
+
+    Args:
+        population: The open population raster.
+        summary: exactextract's results for the rounded shapes.
+        measured: The rounded shapes, in footprint order.
+        originals: The shapes as drawn, in footprint order.
+
+    Returns:
+        tuple[pandas.DataFrame, list[shapely.geometry.base.BaseGeometry]]: The
+        results with those shapes replaced, and the shapes each result was
+        measured from.
+
+    Examples:
+        >>> import pandas as pd
+        >>> from shapely.geometry import box
+        >>> shapes = [box(0, 0, 1, 1)]
+        >>> table = pd.DataFrame({_ROW_ID: [0], "sum": [1.0], "count": [1.0]})
+        >>> _remeasure_lost_overlaps(None, table, shapes, shapes)[0] is table
+        True
+    """
+    counts = summary.set_index(_ROW_ID)["count"].reindex(range(len(measured)))
+    no_data = ~(counts.to_numpy(dtype=float, na_value=np.nan) > 0)
+    changed = ~shapely.equals_exact(
+        np.asarray(measured, dtype=object), np.asarray(originals, dtype=object), 0.0
+    )
+    retry = np.flatnonzero(no_data & changed)
+    if retry.size == 0:
+        return summary, measured
+    again = _measure(population, [originals[i] for i in retry], retry)
+    kept = cast("pd.DataFrame", summary.loc[~summary[_ROW_ID].isin(retry)])
+    shapes = list(measured)
+    for i in retry:
+        shapes[i] = originals[i]
+    return pd.concat([kept, again], ignore_index=True), shapes
 
 
 # How much finer than one population cell the measuring grid is. Shapes are
