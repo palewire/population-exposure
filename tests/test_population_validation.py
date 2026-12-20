@@ -242,33 +242,49 @@ def assignment_footprint(
 
 @pytest.mark.component
 @pytest.mark.parametrize(
-    "description",
+    ("field", "label"),
     [
-        "Population density per square kilometer",
-        "Population density [persons/km²]",
-        "Population density (persons/km²), 2020",
-        "Population density, 2020.",
-        "Population density (2020 estimate)",
-        "Population density (2020 estimate) [capita/km²]",
+        ("description", "Population density per square kilometer"),
+        ("description", "Population density [persons/km²]"),
+        ("description", "Population density (persons/km²), 2020"),
+        ("description", "Population density, 2020."),
+        ("description", "Population density (2020 estimate)"),
+        ("description", "Population density (2020 estimate) [capita/km²]"),
+        ("long_name", "Population density (persons/km², 2020)"),
+        (
+            "long_name",
+            "Population density [persons per square kilometer; 2020 estimate]",
+        ),
+        ("band_unit", "(people/km2)"),
+        ("band_unit", "[persons km-2]"),
     ],
 )
-def test_assignment_rejects_density_band_description(
+def test_assignment_rejects_density_band_metadata(
     assignment_footprint: gpd.GeoDataFrame | Path | xr.DataArray,
     tmp_path: Path,
-    description: str,
+    field: str,
+    label: str,
 ) -> None:
-    """Reject a density band description through every assignment route.
+    """Reject a density band label through every assignment route.
 
     Args:
         assignment_footprint: A footprint covering the population raster.
         tmp_path: Directory for the population raster.
-        description: An explicit density label to use for the band.
+        field: The metadata field to set on the band.
+        label: An explicit density label to use for the band.
 
     Examples:
         A band labeled "Population density [persons/km²]" raises ValueError
         even when its semantics tag says count.
     """
-    path = write_raster(tmp_path / "population-2020.tif", description=description)
+    path = write_raster(tmp_path / "population-2020.tif")
+    with rasterio.open(path, "r+") as dataset:
+        if field == "description":
+            dataset.set_band_description(1, label)
+        elif field == "band_unit":
+            dataset.set_band_unit(1, label)
+        else:
+            dataset.update_tags(1, **{field: label})
 
     with pytest.raises(ValueError, match=r"describes density.*Provide counts"):
         assign_population(assignment_footprint, path)

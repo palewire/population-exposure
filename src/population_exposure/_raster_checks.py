@@ -43,12 +43,16 @@ _DENSITY_SUFFIX = (
     rf"(?:\s+{_DENSITY_QUALIFIER}|\s*[,;:]\s*{_DENSITY_QUALIFIER}"
     rf"|\s*\(\s*{_DENSITY_QUALIFIER}\s*\))"
 )
+_QUALIFIED_DENSITY_UNIT = rf"{_DENSITY_UNIT}(?:\s*[,;:]\s*{_DENSITY_QUALIFIER})?"
+_WRAPPED_DENSITY_UNIT = (
+    rf"(?:\(\s*{_QUALIFIED_DENSITY_UNIT}\s*\)|\[\s*{_QUALIFIED_DENSITY_UNIT}\s*\])"
+)
 _DENSITY_LABEL = re.compile(
-    rf"(?:(?:{_DENSITY_UNIT}|"
+    rf"(?:(?:{_DENSITY_UNIT}|{_WRAPPED_DENSITY_UNIT}|"
     rf"(?:(?:estimated|gridded|residential|ambient)\s+)*(?:population\s+)?density)"
     rf"(?:{_DENSITY_SUFFIX})?"
     rf"(?:\s*[,;:–—-]\s*{_DENSITY_UNIT}|\s+{_DENSITY_UNIT}"
-    rf"|\s*\(\s*{_DENSITY_UNIT}\s*\)|\s*\[\s*{_DENSITY_UNIT}\s*\])?"
+    rf"|\s*{_WRAPPED_DENSITY_UNIT})?"
     rf"(?:{_DENSITY_SUFFIX})?)\.?"
 )
 
