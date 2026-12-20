@@ -33,8 +33,10 @@ _DENSITY_UNIT = (
 )
 _DENSITY_LABEL = re.compile(
     rf"(?:{_DENSITY_UNIT}|(?:gridded\s+)?(?:population\s+)?density"
-    rf"(?:\s+[0-9]{{4}}|\s*\(\s*[0-9]{{4}}\s*\))?"
-    rf"(?:\s*[,;:]\s*{_DENSITY_UNIT}|\s*\(\s*{_DENSITY_UNIT}\s*\))?)"
+    rf"(?:\s+[0-9]{{4}}|\s*[,;:]\s*[0-9]{{4}}|\s*\(\s*[0-9]{{4}}\s*\))?"
+    rf"(?:\s*[,;:]\s*{_DENSITY_UNIT}|\s+{_DENSITY_UNIT}"
+    rf"|\s*\(\s*{_DENSITY_UNIT}\s*\)|\s*\[\s*{_DENSITY_UNIT}\s*\])?"
+    rf"(?:\s+[0-9]{{4}}|\s*[,;:]\s*[0-9]{{4}}|\s*\(\s*[0-9]{{4}}\s*\))?)\.?"
 )
 
 
