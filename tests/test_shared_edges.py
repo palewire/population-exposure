@@ -9,6 +9,7 @@ that their totals still add up, and that real overlaps are still refused.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import geopandas as gpd
@@ -16,6 +17,7 @@ import numpy as np
 import pytest
 import rasterio
 import shapely
+from pyproj import Transformer
 from rasterio.transform import from_origin
 from rasterio.warp import transform_bounds
 from shapely.geometry import Polygon, box
@@ -405,3 +407,39 @@ def test_a_small_longitude_alias_is_refused(tmp_path: Path, touching: bool) -> N
         assign_population(
             parts, population, allow_reprojection=True, allow_partial_coverage=True
         )
+
+
+def test_a_copy_two_turns_away_is_refused(tmp_path: Path) -> None:
+    """Longitudes -370 and 350 land on the same place once converted."""
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="EPSG:3857",
+        bounds=(-10, 0, -9.998, 0.06),
+        cell=10_000,
+    )
+    parts = gpd.GeoDataFrame(
+        geometry=[box(-370, 0, -369.998, 0.06), box(350, 0, 350.002, 0.06)],
+        crs="EPSG:4326",
+    )
+
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population, allow_reprojection=True)
+
+
+def test_a_projected_copy_one_world_away_is_refused(tmp_path: Path) -> None:
+    """Web Mercator boxes one world-width apart land on the same longitudes."""
+    x, _ = Transformer.from_crs(4326, 3857, always_xy=True).transform(-10, 0)
+    world = 2 * math.pi * 6_378_137
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="EPSG:4326",
+        bounds=(-10.01, -0.01, -9.91, 0.09),
+        cell=0.1,
+    )
+    parts = gpd.GeoDataFrame(
+        geometry=[box(x, 0, x + 200, 6_000), box(x + world, 0, x + world + 200, 6_000)],
+        crs="EPSG:3857",
+    )
+
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population, allow_reprojection=True)

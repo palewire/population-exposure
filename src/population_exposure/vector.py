@@ -175,14 +175,15 @@ def assign_vector_population(
             raise ValueError("The footprint vector contains invalid geometry.")
         audit = FeatureAudit(geometries, population_reader, source.index)
         if not allow_overlaps:
-            # Compare the shapes as drawn. Converting two neighbors can bend
-            # their shared edge differently and leave a sliver between them.
             circle = LongitudeCircle.from_crs(
                 as_crs(source.crs, parameter="footprint"), parameter="footprint"
             )
             audit.reject_overlaps(
-                shapes.prepared,
+                shapes.prepared if reprojecting else None,
                 longitude_period=None if circle is None else circle.period,
+                conversion_allowance=(
+                    boundary_tolerance(population_reader) if reprojecting else 0.0
+                ),
             )
         population_total = check.total(population_reader, resolved_population, seen)
         population_metadata = resolved_population.metadata_for(
