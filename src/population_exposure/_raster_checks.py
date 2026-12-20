@@ -111,8 +111,8 @@ class RasterChecks:
 
         Raises:
             ValueError: If the raster has no usable grid, has more than one band,
-                has a no-data value that cannot be used, or describes density
-                instead of counts.
+                has a no-data value that cannot be used, stores counts with a scale
+                or offset, or describes density instead of counts.
 
         Examples:
             >>> import rasterio
@@ -124,6 +124,12 @@ class RasterChecks:
             raise ValueError(
                 "The population raster must have exactly one band of counts; "
                 f"found {self.dataset.count}."
+            )
+        if self.dataset.scales[0] != 1.0 or self.dataset.offsets[0] != 0.0:
+            raise ValueError(
+                "The population raster stores its values with a scale or offset. "
+                "Write the actual population counts to a new raster with a band "
+                "scale of 1 and an offset of 0."
             )
         nodata = self.dataset.nodata
         if nodata is not None and not (np.isfinite(nodata) or np.isnan(nodata)):
@@ -171,9 +177,9 @@ class RasterChecks:
         """Check a population raster that has one band of counts, and return its total.
 
         Every cell is read, every time. A ``ValueError`` is raised if the raster has
-        more than one band, has a no-data value that cannot be used, describes
-        density instead of counts, holds negative values or values that are not real
-        numbers, or has no valid cells.
+        more than one band, has a no-data value that cannot be used, stores counts
+        with a scale or offset, describes density instead of counts, holds negative
+        values or values that are not real numbers, or has no valid cells.
 
         Returns:
             float: The sum of all the population values that are not no-data.

@@ -17,7 +17,11 @@ from rasterio.transform import from_origin
 from shapely.geometry import box
 
 import population_exposure.populations as populations
-from population_exposure import PopulationGrid, assign_population
+from population_exposure import (
+    PopulationGrid,
+    assign_population,
+    sum_population_to_grid,
+)
 from population_exposure._raster_checks import RasterChecks
 from population_exposure._validation_cache import (
     FileKey,
@@ -80,6 +84,34 @@ def test_second_call_skips_the_full_read(tmp_path: Path, scans: list[int]) -> No
     assert len(scans) == 1
     assert first["population"].iloc[0] == second["population"].iloc[0] == 10.0
     assert second.attrs["population_source"]["observed"]["population_total"] == 10.0
+
+
+@pytest.mark.parametrize(("scale", "offset"), [(10.0, 0.0), (1.0, 100.0)])
+def test_packed_counts_are_rejected_before_using_saved_total(
+    tmp_path: Path, scale: float, offset: float
+) -> None:
+    """Reject either transform on every entry point, even with a cached total."""
+    path = write_population(tmp_path / "packed.tif")
+    with rasterio.open(path, "r+") as dataset:
+        dataset.scales = (scale,)
+        dataset.offsets = (offset,)
+    key = FileKey.from_path(path)
+    assert key is not None
+    ValidationCache.default().remember(key, population_total=10.0)
+    hazard = write_population(tmp_path / "hazard.tif")
+
+    message = "Write the actual population counts to a new raster"
+    with pytest.raises(ValueError, match=message):
+        assign_population(footprint(), path)
+    with pytest.raises(ValueError, match=message):
+        assign_population(hazard, path)
+    with pytest.raises(ValueError, match=message):
+        sum_population_to_grid(path, cell_size=90.0)
+    with pytest.raises(ValueError, match=message):
+        PopulationGrid(path)
+    with rasterio.open(path) as reader:
+        with pytest.raises(ValueError, match=message):
+            RasterChecks(reader).validate_population()
 
 
 def test_saved_record_is_used_by_a_fresh_process(
