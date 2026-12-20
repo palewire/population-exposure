@@ -29,6 +29,7 @@ def write_raster(
     nodata: float | None = -9999,
     year: int | None = 2020,
     unit: str | None = None,
+    description: str | None = None,
 ) -> Path:
     """Write a tiny source-validation fixture."""
     with rasterio.open(
@@ -49,6 +50,8 @@ def write_raster(
             dataset.update_tags(1, year=str(year))
         if unit is not None:
             dataset.set_band_unit(1, unit)
+        if description is not None:
+            dataset.set_band_description(1, description)
     return path
 
 
@@ -138,6 +141,55 @@ def test_optional_source_checks_can_be_unspecified(tmp_path: Path) -> None:
     )
 
     assert observed["units"] == "people"
+    assert observed["population_total"] == 10.0
+
+
+@pytest.mark.parametrize(
+    ("field", "label"),
+    [
+        ("description", "Population density, persons per square kilometer"),
+        ("long_name", "Population density (people per km²)"),
+        ("band_unit", "people per km2"),
+        ("band_unit", "persons/sq km"),
+        ("band_unit", "1/km²"),
+        ("unit", "persons km−2"),
+        ("units", "km^-2"),
+        ("units", "persons per hectare"),
+    ],
+)
+def test_explicit_density_labels_reject_population_raster(
+    tmp_path: Path, field: str, label: str
+) -> None:
+    """Reject a density band description or unit even if semantics say count."""
+    path = write_raster(tmp_path / "population-2020.tif")
+    with rasterio.open(path, "r+") as dataset:
+        if field == "description":
+            dataset.set_band_description(1, label)
+        elif field == "band_unit":
+            dataset.set_band_unit(1, label)
+        else:
+            dataset.update_tags(1, **{field: label})
+
+    with pytest.raises(ValueError, match=r"describes density.*Provide counts"):
+        _raster.validate_catalog_raster(
+            path, tiny_source(), 2020, require_year_marker=True
+        )
+
+
+def test_count_description_can_mention_the_density_source(tmp_path: Path) -> None:
+    """A count band's description may describe how the counts were derived."""
+    path = write_raster(
+        tmp_path / "population-2020.tif",
+        unit="people",
+        description="Population count derived from a population density layer in persons per km²",
+    )
+    with rasterio.open(path, "r+") as dataset:
+        dataset.update_tags(1, long_name="Population count (converted from density)")
+
+    observed = _raster.validate_catalog_raster(
+        path, tiny_source(), 2020, require_year_marker=True
+    )
+
     assert observed["population_total"] == 10.0
 
 
