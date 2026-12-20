@@ -60,8 +60,9 @@ make bootstrap
 make release-check CACHE=/path/to/population-cache
 ```
 
-The check counts the world and the United States for every source and year
-and takes about 30 minutes. If you need to fill the cache, use
+The check counts the world and the United States for every selection with
+[recorded totals](tests/data/release_population/README.md) and takes about
+30 minutes. If you need to fill the cache, use
 `populations.download(..., cache_dir=...)` with your own LandScan email,
 primary use and sector where applicable. Record the totals for new years
 first with `uv run python scripts/update_release_totals.py <cache folder>`.
