@@ -363,6 +363,24 @@ def test_a_thin_overlap_far_from_the_origin_is_refused(tmp_path: Path) -> None:
         assign_population(parts, population)
 
 
+def test_overlap_wider_than_the_rounding_limit_is_refused(tmp_path: Path) -> None:
+    """An inward buffer removes half the permitted width from each side."""
+    west = 10_000_000
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="EPSG:3857",
+        bounds=(89, -1, 91, 1),
+        cell=10_000,
+    )
+    shift = 150 * np.finfo(float).eps * west
+    parts = gpd.GeoDataFrame(
+        geometry=[box(west - 1, 0, west, 1), box(west - shift, 0, west + 1, 1)],
+        crs="EPSG:3857",
+    )
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population)
+
+
 def test_a_duplicate_with_a_thin_spur_is_refused(tmp_path: Path) -> None:
     """A thin spur cannot hide a wide shared square in the same polygon."""
     population = write_population_square(tmp_path / "population.tif")

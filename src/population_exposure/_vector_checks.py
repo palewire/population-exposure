@@ -228,11 +228,12 @@ class OverlapCheck:
         west, south, east, north = piece.bounds
         size = max(abs(west), abs(south), abs(east), abs(north), 1.0)
         width = ROUNDING_STEPS * size
-        if not shapely.is_empty(shapely.buffer(piece, -width)):
+        # Erosion removes this distance from both sides of a strip.
+        if not shapely.is_empty(shapely.buffer(piece, -0.5 * width)):
             return False
         corners = shapely.points(shapely.get_coordinates(piece))
         return all(
-            bool(np.all(shapely.dwithin(corners, shapely.boundary(shape), 2 * width)))
+            bool(np.all(shapely.dwithin(corners, shapely.boundary(shape), width)))
             for shape in (first, second)
         )
 
