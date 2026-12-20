@@ -196,7 +196,7 @@ For a whole-globe grid, use `sum_population_to_grid()` with
 `longitude_range=pe.LongitudeRange.STARTS_AT_ZERO` and merge it with a table of
 your cells using pandas, as shown in the next section.
 
-## Creating your own gridded footprints
+## Custom gridded footprints
 
 Some global data sources are distributed as a grid with values spaced at equal steps of longitude and latitude.
 
