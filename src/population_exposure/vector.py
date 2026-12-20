@@ -6,16 +6,11 @@ zone or a wildfire boundary.
 
 from __future__ import annotations
 
-import math
 from typing import TYPE_CHECKING, Literal, cast
 
-import geopandas as gpd
 import numpy as np
-import pandas as pd
 import shapely
-from exactextract import exact_extract
 
-from population_exposure._coverage import MAX_CELLS_IN_MEMORY
 from population_exposure._crs import (
     as_crs,
     boundary_tolerance,
@@ -26,9 +21,9 @@ from population_exposure._crs import (
     transform_geometries,
 )
 from population_exposure._geodesic import SurfaceCoverage
+from population_exposure._measurement import PopulationMeasurer
 from population_exposure._raster_checks import RasterChecks
 from population_exposure._vector_checks import (
-    _ROW_ID,
     COVERAGE_COMPLETE_COLUMN,
     COVERAGE_FRACTION_COLUMN,
     DATA_COMPLETE_COLUMN,
@@ -41,6 +36,7 @@ from population_exposure.raster import (
 )
 
 if TYPE_CHECKING:
+    import geopandas as gpd
     from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
 
@@ -183,25 +179,17 @@ def assign_vector_population(
         covered = coverage == 1.0
         audit.require_coverage(coverage, allow_partial_coverage=allow_partial_coverage)
         outside = coverage <= 0.0
-        cell = cell_size(population_reader)
-        measured = _on_fine_grid(geometries, cell)
-        summary = _measure(population_reader, measured, np.arange(len(geometries)))
-        summary, measured = _remeasure_rounding_slivers(
-            population_reader,
-            summary,
-            measured,
-            geometries,
-            sliver_cells_per_length=_fine_grid_step(cell)
-            / abs(population_reader.transform.determinant),
+        measurement = PopulationMeasurer.for_raster(population_reader).measure(
+            geometries
         )
         totals, valid_cells = FeatureAudit.ordered_totals(
-            summary,
+            measurement.summary,
             expected_rows=len(geometries),
             spatial_coverage=coverage,
         )
         # The count of cells with data came from the measured shapes, so the
         # share with data is worked out from their area too.
-        data = audit.data_fractions(valid_cells, measured)
+        data = audit.data_fractions(valid_cells, measurement.shapes)
         audit.require_population_data(
             data,
             allow_missing_population_data=allow_missing_population_data,
@@ -321,172 +309,6 @@ def _validate_vector(
                 else ""
             )
         )
-
-
-def _measure(
-    population: DatasetReader, shapes: list[BaseGeometry], row_ids: np.ndarray
-) -> pd.DataFrame:
-    """Add up the population and the cells with data under each shape.
-
-    Args:
-        population: The open population raster.
-        shapes: The shapes to measure, in the raster's coordinate system.
-        row_ids: The footprint row each shape belongs to.
-
-    Returns:
-        pandas.DataFrame: exactextract's ``sum`` and ``count`` for each shape,
-        with its footprint row in the ``_ROW_ID`` column.
-
-    Examples:
-        >>> import rasterio
-        >>> from shapely.geometry import box
-        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-        ...     _measure(raster, [box(0, 0, 1, 1)], np.array([0]))["sum"].tolist()
-        [1.0]
-    """
-    working = gpd.GeoDataFrame(
-        {_ROW_ID: row_ids.astype(np.int64)},
-        geometry=shapes,
-        crs=population.crs,
-    )
-    return cast(
-        "pd.DataFrame",
-        exact_extract(
-            population,
-            working,
-            ["sum", "count"],
-            include_cols=_ROW_ID,
-            output="pandas",
-            strategy="feature-sequential",
-            max_cells_in_memory=MAX_CELLS_IN_MEMORY,
-        ),
-    )
-
-
-def _remeasure_rounding_slivers(
-    population: DatasetReader,
-    summary: pd.DataFrame,
-    measured: list[BaseGeometry],
-    originals: list[BaseGeometry],
-    *,
-    sliver_cells_per_length: float,
-) -> tuple[pd.DataFrame, list[BaseGeometry]]:
-    """Measure again, as drawn, shapes whose data could be only a rounding sliver.
-
-    Rounding moves each edge of a shape by less than one grid step, so it can
-    add or remove at most a sliver that wide along the outline. Two things can
-    go wrong at that scale. A shape that only just reached a cell with data
-    can lose it and look as if it had no data. A shape that covers only
-    no-data cells, with an edge on a cell edge that is not on the grid, can
-    gain a sliver of the next cell and look as if it had a little data. A
-    rounded shape whose cells with data add up to no more than that sliver
-    is measured again as drawn.
-
-    Args:
-        population: The open population raster.
-        summary: exactextract's results for the rounded shapes.
-        measured: The rounded shapes, in footprint order.
-        originals: The shapes as drawn, in footprint order.
-        sliver_cells_per_length: How many cells of area a sliver one grid
-            step wide covers, for each unit of outline length.
-
-    Returns:
-        tuple[pandas.DataFrame, list[shapely.geometry.base.BaseGeometry]]: The
-        results with those shapes replaced, and the shapes each result was
-        measured from.
-
-    Examples:
-        >>> import pandas as pd
-        >>> from shapely.geometry import box
-        >>> shapes = [box(0, 0, 1, 1)]
-        >>> table = pd.DataFrame({_ROW_ID: [0], "sum": [1.0], "count": [1.0]})
-        >>> _remeasure_rounding_slivers(
-        ...     None, table, shapes, shapes, sliver_cells_per_length=1e-6
-        ... )[0] is table
-        True
-    """
-    counts = summary.set_index(_ROW_ID)["count"].reindex(range(len(measured)))
-    count = np.nan_to_num(counts.to_numpy(dtype=float, na_value=np.nan))
-    sliver = shapely.length(np.asarray(originals, dtype=object))
-    within_sliver = count <= sliver * sliver_cells_per_length
-    changed = ~shapely.equals_exact(
-        np.asarray(measured, dtype=object), np.asarray(originals, dtype=object), 0.0
-    )
-    retry = np.flatnonzero(within_sliver & changed)
-    if retry.size == 0:
-        return summary, measured
-    again = _measure(population, [originals[i] for i in retry], retry)
-    kept = cast("pd.DataFrame", summary.loc[~summary[_ROW_ID].isin(retry)])
-    shapes = list(measured)
-    for i in retry:
-        shapes[i] = originals[i]
-    return pd.concat([kept, again], ignore_index=True), shapes
-
-
-def _fine_grid_step(cell: float) -> float:
-    """Return the grid step shapes are rounded to before they are measured.
-
-    Args:
-        cell: The shorter side of one population cell.
-
-    Returns:
-        float: The power of ten at or below a millionth of ``cell``.
-
-    Examples:
-        >>> _fine_grid_step(1 / 120)
-        1e-09
-        >>> _fine_grid_step(1.0)
-        1e-06
-    """
-    return 10.0 ** math.floor(math.log10(cell * _FINE_GRID_SHARE))
-
-
-# How much finer than one population cell the measuring grid is. Shapes are
-# rounded to the power of ten at or below this share of a cell before they are
-# measured. For LandScan's 30-arc-second cells that is 1e-9 degrees, about a
-# tenth of a millimeter.
-_FINE_GRID_SHARE = 1e-6
-
-
-def _on_fine_grid(geometries: list[BaseGeometry], cell: float) -> list[BaseGeometry]:
-    """Round shapes to a grid far finer than a population cell, for measuring.
-
-    exactextract can mark whole cells inside a shape as uncovered when a corner
-    of the outline sits on another of its sides, off by only floating-point
-    noise. Shapes merged from others often have such corners. Rounding the
-    coordinates with GEOS joins that corner onto the side, so the measure comes
-    out right. See https://github.com/isciences/exactextract/issues/200.
-
-    A shape moves by at most half a grid step, so the area changes by a
-    negligible amount. A shape that rounds away to nothing, because it is far
-    smaller than the grid, keeps its original outline.
-
-    Args:
-        geometries: The footprint shapes, in the population raster's units.
-        cell: The shorter side of one population cell, in the same units.
-
-    Returns:
-        list[shapely.geometry.base.BaseGeometry]: The rounded shapes, in the
-        same order.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> rounded = _on_fine_grid([box(0.1 + 1e-12, 0, 1, 1)], 1 / 120)
-        >>> rounded[0].bounds
-        (0.1, 0.0, 1.0, 1.0)
-        >>> tiny = box(0, 0, 1e-12, 1e-12)
-        >>> _on_fine_grid([tiny], 1 / 120)[0] is tiny
-        True
-    """
-    grid = _fine_grid_step(cell)
-    rounded = shapely.set_precision(np.asarray(geometries, dtype=object), grid)
-    keep = shapely.is_empty(rounded) & ~shapely.is_empty(
-        np.asarray(geometries, dtype=object)
-    )
-    return [
-        original if kept else shape
-        for original, shape, kept in zip(geometries, rounded, keep, strict=True)
-    ]
 
 
 def _geometries_on_population_grid(

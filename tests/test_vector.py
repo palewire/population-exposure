@@ -29,6 +29,7 @@ import population_exposure as pe
 import population_exposure.vector as vector
 from population_exposure import assign_population
 from population_exposure._geodesic import GeodesicMeasurer
+from population_exposure._measurement import FineGrid
 from population_exposure._vector_checks import FeatureAudit
 
 if TYPE_CHECKING:
@@ -1091,7 +1092,7 @@ def test_the_near_touching_outline_still_fools_exactextract_alone(
 
     When this fails, a new exactextract has fixed
     https://github.com/isciences/exactextract/issues/200, and the rounding in
-    ``vector._on_fine_grid`` may no longer be needed.
+    ``FineGrid`` in ``_measurement.py`` may no longer be needed.
     """
     cell = 1 / 120
     path = write_population(
@@ -1120,7 +1121,7 @@ def test_rounding_for_measuring_keeps_the_covered_area() -> None:
     cell = 1 / 120
     shapes = [NEAR_TOUCHING_OUTLINE, box(10.123456789123, 0, 11, 1)]
 
-    rounded = vector._on_fine_grid(shapes, cell)
+    rounded = FineGrid.for_cell(cell).round(shapes)
 
     # Each point moves less than one 1e-9 step, so the area that changes is
     # at most a strip that wide along the outline.
