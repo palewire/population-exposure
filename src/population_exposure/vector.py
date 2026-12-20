@@ -7,7 +7,6 @@ zone or a wildfire boundary.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import partial
 from typing import TYPE_CHECKING, Literal, Self, cast
 
 import geopandas as gpd
@@ -17,7 +16,6 @@ from exactextract import exact_extract
 
 from population_exposure._coverage import MAX_CELLS_IN_MEMORY
 from population_exposure._crs import (
-    LongitudeCircle,
     as_crs,
     boundary_tolerance,
     cell_size,
@@ -34,7 +32,9 @@ from population_exposure._vector_checks import (
     COVERAGE_FRACTION_COLUMN,
     DATA_COMPLETE_COLUMN,
     DATA_FRACTION_COLUMN,
+    ROUNDING_STEPS,
     FeatureAudit,
+    OverlapCheck,
 )
 from population_exposure.raster import (
     normalize_raster_source,
@@ -163,11 +163,14 @@ def assign_vector_population(
             footprint_kind="vector",
             allow_reprojection=allow_reprojection,
         )
-        shapes = _FootprintShapes.build(
-            source,
-            population_reader,
-            reprojecting=reprojecting,
-            antimeridian=antimeridian,
+        prepared = _FootprintShapes.prepare(
+            source, population_reader, antimeridian=antimeridian
+        )
+        if not allow_overlaps:
+            # Check the shapes as drawn first. It is quick, and it is exact.
+            OverlapCheck(prepared).reject()
+        shapes = _FootprintShapes.convert(
+            prepared, source, population_reader, reprojecting=reprojecting
         )
         geometries = shapes.on_grid
         if (antimeridian == "split" or reprojecting) and not shapely.is_valid(
@@ -175,22 +178,10 @@ def assign_vector_population(
         ).all():
             raise ValueError("The footprint vector contains invalid geometry.")
         audit = FeatureAudit(geometries, population_reader, source.index)
-        if not allow_overlaps:
-            circle = LongitudeCircle.from_crs(
-                as_crs(source.crs, parameter="footprint"), parameter="footprint"
-            )
-            audit.reject_overlaps(
-                shapes.prepared if reprojecting else None,
-                longitude_period=None if circle is None else circle.period,
-                conversion_allowance=boundary_tolerance(population_reader),
-                convert=partial(
-                    transform_geometries,
-                    source_crs=source.crs,
-                    target_crs=population_reader.crs,
-                    tolerance=boundary_tolerance(population_reader),
-                    max_segment_length=cell_size(population_reader),
-                ),
-            )
+        if not allow_overlaps and reprojecting:
+            # Check again on the grid. Shapes far apart as drawn can land on the
+            # same place, such as longitudes 350 and -10.
+            audit.reject_overlaps()
         population_total = check.total(population_reader, resolved_population, seen)
         population_metadata = resolved_population.metadata_for(
             population_reader,
@@ -358,28 +349,24 @@ class _FootprintShapes:
     prepared: list[BaseGeometry]
     on_grid: list[BaseGeometry]
 
-    @classmethod
-    def build(
-        cls,
+    @staticmethod
+    def prepare(
         footprint: gpd.GeoDataFrame,
         population: DatasetReader,
         *,
-        reprojecting: bool,
         antimeridian: AntimeridianMode,
-    ) -> Self:
-        """Prepare the footprint shapes and convert them to the population raster.
+    ) -> list[BaseGeometry]:
+        """Return the footprint shapes as drawn, after any split at the antimeridian.
 
         Args:
             footprint: The footprint features, after checking.
             population: The open population raster.
-            reprojecting: True when the coordinate systems differ and the caller
-                allowed automatic conversion.
             antimeridian: How to handle polygon boundaries that cross the
                 antimeridian.
 
         Returns:
-            _FootprintShapes: The prepared and converted shapes, one of each per
-            footprint feature, in the same order as the footprint rows.
+            list[BaseGeometry]: One shape per footprint feature, in the same order
+            as the footprint rows, in the footprint's coordinate system.
 
         Examples:
             >>> import geopandas as gpd
@@ -389,9 +376,7 @@ class _FootprintShapes:
             ...     geometry=[box(0, 0, 1, 1)], crs="EPSG:3857"
             ... )
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-            ...     _FootprintShapes.build(
-            ...         footprint, raster, reprojecting=False, antimeridian="error"
-            ...     ).on_grid
+            ...     _FootprintShapes.prepare(footprint, raster, antimeridian="error")
         """
         geometries = list(footprint.geometry.to_numpy())
         if antimeridian == "error":
@@ -409,14 +394,101 @@ class _FootprintShapes:
                 footprint_crs=footprint_crs,
                 target_longitude_bounds=target_bounds,
             )
-        prepared = cast("list[BaseGeometry]", list(geometries))
+        return list(geometries)
+
+    @classmethod
+    def convert(
+        cls,
+        prepared: list[BaseGeometry],
+        footprint: gpd.GeoDataFrame,
+        population: DatasetReader,
+        *,
+        reprojecting: bool,
+    ) -> Self:
+        """Move the prepared shapes onto the population grid.
+
+        Before converting, each shape takes the corners of its neighbors that lie
+        on its own boundary, so two neighbors have the same points along the
+        edge they share. Points are then added and moved the same way on both
+        sides, and the converted neighbors still meet without a gap or overlap.
+
+        Args:
+            prepared: The shapes as drawn, from ``prepare``.
+            footprint: The footprint features, for their coordinate system.
+            population: The open population raster.
+            reprojecting: True when the coordinate systems differ and the caller
+                allowed automatic conversion.
+
+        Returns:
+            _FootprintShapes: The prepared and converted shapes, one of each per
+            footprint feature, in the same order as the footprint rows.
+
+        Examples:
+            >>> import geopandas as gpd
+            >>> import rasterio
+            >>> from shapely.geometry import box
+            >>> footprint = gpd.GeoDataFrame(
+            ...     geometry=[box(0, 0, 1, 1)], crs="EPSG:3857"
+            ... )
+            >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+            ...     _FootprintShapes.convert(
+            ...         [box(0, 0, 1, 1)], footprint, raster, reprojecting=False
+            ...     ).on_grid
+        """
         if not reprojecting:
             return cls(prepared, prepared)
         converted = transform_geometries(
-            prepared,
+            _share_edge_points(prepared),
             source_crs=footprint.crs,
             target_crs=population.crs,
             tolerance=boundary_tolerance(population),
             max_segment_length=cell_size(population),
         )
         return cls(prepared, list(converted))
+
+
+def _share_edge_points(shapes: list[BaseGeometry]) -> list[BaseGeometry]:
+    """Give each shape the corners of its neighbors that lie on its boundary.
+
+    Two neighbors often draw their shared edge with different points, such as a
+    county line traced in more detail on one side. Adding each neighbor's
+    corners makes both sides of the edge identical. A shape whose result is not
+    valid keeps its own points.
+
+    Args:
+        shapes: One shape per feature.
+
+    Returns:
+        list[BaseGeometry]: The shapes with the added points, in the same order.
+
+    Examples:
+        >>> from shapely.geometry import Polygon, box
+        >>> south = box(0, 0, 2, 1)
+        >>> north = Polygon([(0, 1), (1, 1), (2, 1), (2, 2), (0, 2)])
+        >>> len(_share_edge_points([south, north])[0].exterior.coords)
+        6
+    """
+    values = np.asarray(shapes, dtype=object)
+    pairs = shapely.STRtree(values).query(values, predicate="intersects")
+    result = list(shapes)
+    for row in range(len(shapes)):
+        others = pairs[1][(pairs[0] == row) & (pairs[1] != row)]
+        if not len(others):
+            continue
+        shape = shapes[row]
+        west, south, east, north = shape.bounds
+        size = max(abs(west), abs(south), abs(east), abs(north), 1.0)
+        reach = ROUNDING_STEPS * size
+        corners = shapely.get_coordinates(values[others])
+        near = (
+            (corners[:, 0] >= west - reach)
+            & (corners[:, 0] <= east + reach)
+            & (corners[:, 1] >= south - reach)
+            & (corners[:, 1] <= north + reach)
+        )
+        if not near.any():
+            continue
+        snapped = shapely.snap(shape, shapely.multipoints(corners[near]), reach)
+        if shapely.is_valid(snapped) and not shapely.is_empty(snapped):
+            result[row] = snapped
+    return result

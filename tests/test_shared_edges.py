@@ -230,16 +230,14 @@ def the_issue_pair_flipped() -> gpd.GeoDataFrame:
 
 
 @pytest.mark.parametrize("pair", [the_issue_pair, the_issue_pair_flipped])
-def test_people_along_the_border_differ_only_by_the_slivers_and_gaps(
-    tmp_path: Path, pair
-) -> None:
-    """Bound the difference when people crowd the shared edge.
+def test_people_along_the_border_add_up(tmp_path: Path, pair) -> None:
+    """Neighbors add up to their union even when people crowd the shared edge.
 
-    Converting each neighbor on its own can bend their shared edge apart, which
-    leaves a sliver counted twice or a gap counted by neither. Whichever shape
-    holds the extra point decides which one. With every person in the cell at the
-    border, the parts can differ from their union by at most the people in the
-    slivers and gaps inside that cell.
+    Converting each neighbor on its own would bend their shared edge apart,
+    leaving a sliver counted twice or a gap counted by neither. Both neighbors
+    now carry the same points along the edge, so they meet exactly. Put 100,000
+    people in the cell where the edge bends most, with the extra point on
+    either side.
     """
     population = write_grid(
         tmp_path / "population.tif",
@@ -249,38 +247,30 @@ def test_people_along_the_border_differ_only_by_the_slivers_and_gaps(
     )
     parts = pair()
     union = gpd.GeoDataFrame(geometry=[parts.union_all()], crs=parts.crs)
-
-    def converted(shapes: gpd.GeoDataFrame) -> list:
-        return transform_geometries(
-            list(shapes.geometry),
-            source_crs="EPSG:4326",
-            target_crs="EPSG:3035",
-            tolerance=1_000.0,
-            max_segment_length=10_000.0,
-        )
-
-    first, second = converted(parts)
-    (whole_shape,) = converted(union)
-    sliver = shapely.intersection(first, second)
-    gap = shapely.symmetric_difference(whole_shape, shapely.union(first, second))
+    # Where converting each neighbor on its own would leave a sliver or a gap.
+    first, second, whole_shape = transform_geometries(
+        [*parts.geometry, union.geometry.iloc[0]],
+        source_crs="EPSG:4326",
+        target_crs="EPSG:3035",
+        tolerance=1_000.0,
+        max_segment_length=10_000.0,
+    )
+    bend = shapely.union(
+        shapely.intersection(first, second),
+        shapely.symmetric_difference(whole_shape, shapely.union(first, second)),
+    )
     with rasterio.open(population, "r+") as dataset:
-        border = shapely.union(sliver, gap)
-        row, column = dataset.index(*shapely.centroid(border).coords[0])
+        row, column = dataset.index(*shapely.centroid(bend).coords[0])
         values = np.zeros((dataset.height, dataset.width))
         values[row, column] = 100_000.0
         dataset.write(values, 1)
-        west, north = dataset.xy(row, column, offset="ul")
-        cell = box(west, north - 10_000, west + 10_000, north)
 
     each = assign_population(parts, population, allow_reprojection=True)
     whole = assign_population(union, population, allow_reprojection=True)
 
-    difference = abs(float(each["population"].sum() - whole["population"].iloc[0]))
-    in_cell = shapely.area(shapely.intersection(sliver, cell)) + shapely.area(
-        shapely.intersection(gap, cell)
-    )
-    assert difference > 0
-    assert difference <= 100_000.0 * in_cell / 10_000**2 * 1.01
+    total = float(whole["population"].iloc[0])
+    assert total > 0
+    assert float(each["population"].sum()) == pytest.approx(total, rel=1e-6)
 
 
 @pytest.mark.parametrize("size", [(1.0, 1.0), (0.002, 0.06)])
@@ -476,4 +466,246 @@ def test_touching_bands_that_wrap_onto_each_other_are_refused(tmp_path: Path) ->
     parts = gpd.GeoDataFrame(geometry=[band(-240, 0), band(0, 240)], crs="EPSG:3857")
 
     with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population, allow_reprojection=True)
+
+
+def write_one_cell(path: Path, *, crs: str, bounds: tuple[float, ...]) -> Path:
+    """Write a one-cell raster holding 100,000 people.
+
+    Args:
+        path: Where to write the GeoTIFF.
+        crs: The raster's coordinate system.
+        bounds: West, south, east and north edges, in the raster's units.
+
+    Returns:
+        Path: The path that was written.
+
+    Examples:
+        >>> write_one_cell(  # doctest: +SKIP
+        ...     Path("p.tif"), crs="EPSG:3413", bounds=(-1, -1, 1, 1)
+        ... )
+    """
+    west, south, east, north = bounds
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=1,
+        height=1,
+        count=1,
+        dtype="float64",
+        crs=crs,
+        transform=from_origin(west, north, east - west, north - south),
+        nodata=-9999,
+    ) as dataset:
+        dataset.write(np.full((1, 1), 100_000.0), 1)
+    return path
+
+
+def polar_band(west: int, east: int, latitude: float, lift: float = 0.0) -> Polygon:
+    """Return a 1 km tall Web Mercator band along a line of latitude.
+
+    Args:
+        west: West end, in degrees of longitude.
+        east: East end, in degrees of longitude.
+        latitude: The band's southern edge, in degrees.
+        lift: Meters to raise both corners at longitude 0, so a neighbor touches
+            this band at a single point.
+
+    Returns:
+        Polygon: The band in EPSG:3857.
+
+    Examples:
+        >>> polar_band(0, 20, 80).geom_type
+        'Polygon'
+    """
+    y = Transformer.from_crs(4326, 3857, always_xy=True).transform(0, latitude)[1]
+    lons = range(west, east + 1, 10)
+    bottom = [
+        (lon * math.pi / 180 * 6_378_137, y + (lift if lon == 0 else 0)) for lon in lons
+    ]
+    top = [(x, py + 1_000) for x, py in reversed(bottom)]
+    return Polygon(bottom + top)
+
+
+@pytest.mark.parametrize("point_only", [False, True])
+def test_bands_wrapping_near_their_shared_edge_are_refused(
+    tmp_path: Path, point_only: bool
+) -> None:
+    """At 84 degrees, wrapped bands overlap close to the edge they share."""
+    population = write_one_cell(
+        tmp_path / "population.tif",
+        crs="EPSG:3413",
+        bounds=(-4_000_000, -4_000_000, 4_000_000, 4_000_000),
+    )
+    right = polar_band(0, 240, 84, lift=1_000.0 if point_only else 0.0)
+    parts = gpd.GeoDataFrame(geometry=[polar_band(-240, 0, 84), right], crs="EPSG:3857")
+
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population, allow_reprojection=True)
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "crs", "bounds"),
+    [
+        (
+            box(-45, 89, 0, 90),
+            box(0, 89, 45, 90),
+            "EPSG:3413",
+            (-500_000, -500_000, 500_000, 500_000),
+        ),
+        (
+            box(178, 0, 180, 1),
+            box(178, 1, 180, 2),
+            "EPSG:3857",
+            (19_600_000, -200_000, 20_600_000, 800_000),
+        ),
+        (
+            box(-180, 0, -178, 1),
+            box(-180, 1, -178, 2),
+            "EPSG:3857",
+            (-20_600_000, -200_000, -19_600_000, 800_000),
+        ),
+    ],
+)
+def test_neighbors_at_a_projection_edge_are_accepted(
+    tmp_path: Path, first: Polygon, second: Polygon, crs: str, bounds: tuple
+) -> None:
+    """Neighbors at the pole or at longitude 180 convert and add up."""
+    population = write_one_cell(tmp_path / "population.tif", crs=crs, bounds=bounds)
+    parts = gpd.GeoDataFrame(geometry=[first, second], crs="EPSG:4326")
+
+    assert_adds_up(parts, population)
+
+
+def test_neighbors_split_at_the_antimeridian_are_accepted(tmp_path: Path) -> None:
+    """Two neighbors that both cross longitude 180 are split, then accepted."""
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="EPSG:3857",
+        bounds=(-180, -5, 180, 5),
+        cell=50_000,
+    )
+    parts = gpd.GeoDataFrame(
+        geometry=[
+            Polygon([(175, 0), (-175, 0), (-175, 1), (175, 1)]),
+            Polygon([(175, 1), (-175, 1), (-175, 2), (175, 2)]),
+        ],
+        crs="EPSG:4326",
+    )
+
+    result = assign_population(
+        parts,
+        population,
+        allow_reprojection=True,
+        allow_partial_coverage=True,
+        antimeridian="split",
+    )
+
+    assert (result["population"] > 0).all()
+
+
+@pytest.mark.parametrize(
+    ("crs", "first", "second"),
+    [
+        (
+            "EPSG:3857",
+            box(10_000_000, 0, 10_000_000.00001, 0.00001),
+            box(10_000_000, 0, 10_000_000.00001, 0.00001),
+        ),
+        (
+            "+proj=tmerc +lon_0=0 +x_0=1e12 +ellps=WGS84 +units=m +no_defs",
+            box(1e12, 0, 1e12 + 1, 1),
+            box(1e12, 0, 1e12 + 1, 1),
+        ),
+    ],
+)
+def test_tiny_duplicates_far_from_the_origin_are_refused(
+    tmp_path: Path, crs: str, first: Polygon, second: Polygon
+) -> None:
+    """Rounding never forgives a duplicate, however small or far out."""
+    west, south, east, north = first.bounds
+    population = write_one_cell(
+        tmp_path / "population.tif", crs=crs, bounds=(west, south, east, north)
+    )
+    parts = gpd.GeoDataFrame(geometry=[first, second], crs=crs)
+
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population)
+
+
+def test_same_crs_longitude_values_are_not_wrapped(tmp_path: Path) -> None:
+    """Without conversion, a shape at longitude 350 is simply off the raster."""
+    population = write_grid(
+        tmp_path / "population.tif", crs="EPSG:4326", bounds=(-12, -1, -7, 2), cell=1
+    )
+    parts = gpd.GeoDataFrame(
+        geometry=[box(-10, 0, -9, 1), box(350, 0, 351, 1)], crs="EPSG:4326"
+    )
+
+    result = assign_population(parts, population, allow_partial_coverage=True)
+
+    assert result["population"].iloc[0] > 0
+    assert result["population_coverage_fraction"].iloc[1] == 0
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (box(-10, 0, -9, 1), box(350, 0, 351, 1)),
+        (box(-370, 0, -369, 1), box(350, 0, 351, 1)),
+        (box(-550, 0, -549, 1), box(530, 0, 531, 1)),
+    ],
+)
+def test_longitude_copies_one_to_three_turns_apart_are_refused(
+    tmp_path: Path, first: Polygon, second: Polygon
+) -> None:
+    """Copies one, two and three turns apart land on one place once converted."""
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="EPSG:3857",
+        bounds=(-180, -2, 180, 2),
+        cell=100_000,
+    )
+    parts = gpd.GeoDataFrame(geometry=[first, second], crs="EPSG:4326")
+
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(
+            parts, population, allow_reprojection=True, allow_partial_coverage=True
+        )
+
+
+def test_a_t_junction_and_a_filled_hole_are_accepted(tmp_path: Path) -> None:
+    """A corner on a neighbor's edge, and a shape filling a hole, both add up."""
+    population = write_grid(
+        tmp_path / "population.tif",
+        crs="EPSG:3035",
+        bounds=(9, 48, 13, 52),
+        cell=10_000,
+    )
+    ring = Polygon(
+        box(10, 49, 12, 51).exterior.coords,
+        [box(10.5, 49.5, 11.5, 50.5).exterior.coords],
+    )
+    parts = gpd.GeoDataFrame(
+        geometry=[
+            ring,
+            box(10.5, 49.5, 11.5, 50.5),
+            box(12, 49, 12.5, 50),
+            box(12, 50, 12.5, 51),
+        ],
+        crs="EPSG:4326",
+    )
+
+    assert_adds_up(parts, population)
+
+
+def test_many_duplicates_fail_fast(tmp_path: Path) -> None:
+    """300 copies of one box are refused before anything is converted."""
+    population = write_grid(
+        tmp_path / "population.tif", crs="EPSG:3857", bounds=(0, 0, 1, 1), cell=1_000
+    )
+    parts = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)] * 300, crs="EPSG:4326")
+
+    with pytest.raises(ValueError, match="row positions 0 and 1"):
         assign_population(parts, population, allow_reprojection=True)

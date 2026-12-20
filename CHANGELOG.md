@@ -253,20 +253,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Neighboring vector shapes that only share an edge are no longer refused as
-  overlapping. Before, converting two neighbors with `allow_reprojection=True`
-  could bend their shared edge slightly differently and leave a sliver less
-  than a metre wide, so ordinary layers such as the Census state outlines
-  failed unless `allow_overlaps=True` was passed. Shapes are now compared as
-  drawn, where a shared piece counts as an overlap if any of it is thicker than
-  rounding error, and longitudes one full turn apart count as the same place.
-  They are compared again after conversion, where polygon parts that touched
-  as drawn may share a sliver, but only close to the converted edge they
-  share: within twice the conversion's own allowance of a tenth of a
-  population cell. Real overlaps are still refused, including shapes that only
-  land on the same place after conversion. Because each neighbor is
-  converted on its own, their shared edge can bend apart into a sliver counted
-  twice or a gap counted by neither, so their sum can differ from their union
-  by the people living in those slivers and gaps.
+  overlapping after `allow_reprojection=True` converts them. Before, two
+  neighbors that drew their shared edge with different points, such as the
+  Census state outlines, were bent differently by the conversion and left a
+  sliver less than a metre wide, so the call failed unless `allow_overlaps=True`
+  was passed. Each shape now takes its neighbors' corners that lie on its own
+  boundary before conversion, so both sides of a shared edge are converted
+  the same way and still meet exactly, and their totals add up to their union.
+  Overlaps are checked on the shapes as drawn and again after conversion. A
+  shared piece is forgiven only when it is thinner than rounding error, so real
+  overlaps are still refused, including shapes that only land on the same place
+  after conversion, such as longitudes 350 and -10. A shape with a vertex lying
+  on a neighbor's slanted edge is also no longer refused because of rounding.
 - Stop a raster footprint with coarse cells from using huge amounts of memory
   while the population is moved onto it. A piece of the warp that would reach
   over more than 4,096 by 4,096 population cells is now cut smaller. On a

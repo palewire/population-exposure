@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -12,8 +12,6 @@ from population_exposure._coverage import _JUST_BELOW_ONE, RasterCoverage
 from population_exposure._errors import MissingPopulationDataError, PartialCoverageError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
-
     import pandas as pd
     from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
@@ -24,97 +22,56 @@ DATA_FRACTION_COLUMN = "population_data_fraction"
 DATA_COMPLETE_COLUMN = "population_data_complete"
 _ROW_ID = "__population_exposure_row__"
 _REPORTED_ROWS = 5
-# Rounding moves a point by a few hundred times this share of the size of its
-# coordinates at most: a 64-bit float keeps about 16 digits (2.2e-16), so this
-# leaves room for thousands of rounding steps. A shared piece no thicker than
-# that anywhere is rounding along a shared edge, not a real overlap.
-ROUNDING_SHARE = 1e-12
+# A shared piece thinner than this share of its own length is a rounding sliver
+# along a shared edge, not a real overlap.
+THIN_SHARE = 1e-8
+# A 64-bit float keeps about 16 digits. A shared piece thinner than this many
+# of those steps, at the size of its coordinates, is also rounding.
+ROUNDING_STEPS = 100 * np.finfo(float).eps
 
 
 @dataclass(frozen=True, slots=True)
 class OverlapCheck:
     """Find two features that share a real piece of area, not just an edge.
 
-    Each piece two shapes share is shrunk inward by the rounding width. A sliver
-    from rounding disappears, while a real overlap keeps some area somewhere,
-    however thin the rest of it is. For the pairs in ``edge_zones``, the part of
-    the shared piece inside the zone around their shared edge is forgiven first.
+    Each piece two shapes share is shrunk inward by a rounding width. A sliver
+    left by rounding along a shared edge disappears, while a real overlap keeps
+    some area somewhere, however thin the rest of it is. The width is the larger
+    of ``THIN_SHARE`` of the piece's own length and ``ROUNDING_STEPS`` of the size
+    of its coordinates, so it never forgives a duplicate, however small or far
+    from the origin.
 
     Attributes:
-        shapes: The shapes to compare, all in one coordinate system. A feature
-            may be split into several shapes, one per polygon part.
-        rows: The footprint row of each shape. Shapes from the same row are
-            never compared. Defaults to one row per shape.
-        longitude_period: One full turn of longitude, such as 360, when the
-            shapes use longitude and latitude, or None otherwise. Shapes are then
-            also compared one turn east and west, because longitudes 350 and -10
-            are the same place.
-        edge_zones: For some pairs of shape positions, smaller first, the area
-            around the edge they shared as drawn, after conversion. Overlap
-            inside it is a conversion sliver, not a real overlap.
+        shapes: One shape per feature, all in one coordinate system.
     """
 
     shapes: list[BaseGeometry]
-    rows: tuple[int, ...] | None = None
-    longitude_period: float | None = None
-    edge_zones: Mapping[tuple[int, int], BaseGeometry] = field(default_factory=dict)
 
-    @staticmethod
-    def parts(
-        shapes: Sequence[BaseGeometry],
-    ) -> tuple[list[BaseGeometry], tuple[int, ...]]:
-        """Split features into their polygon parts.
+    def reject(self) -> None:
+        """Raise an error if any two features overlap.
 
-        Args:
-            shapes: One shape per feature.
-
-        Returns:
-            tuple[list[BaseGeometry], tuple[int, ...]]: The parts, and the row
-            of the feature each part came from.
-
-        Examples:
-            >>> from shapely.geometry import MultiPolygon, box
-            >>> parts, rows = OverlapCheck.parts(
-            ...     [MultiPolygon([box(0, 0, 1, 1), box(2, 0, 3, 1)]), box(5, 5, 6, 6)]
-            ... )
-            >>> len(parts), rows
-            (3, (0, 0, 1))
-        """
-        pieces: list[BaseGeometry] = []
-        rows: list[int] = []
-        for row, shape in enumerate(shapes):
-            for piece in shapely.get_parts(shape):
-                pieces.append(piece)
-                rows.append(row)
-        return pieces, tuple(rows)
-
-    def touching(self) -> frozenset[tuple[int, int]]:
-        """Return the pairs of shapes from different rows that touch.
-
-        Returns:
-            frozenset[tuple[int, int]]: The positions of each touching pair,
-            smaller first.
+        Raises:
+            ValueError: If any two features overlap.
 
         Examples:
             >>> from shapely.geometry import box
-            >>> sorted(
-            ...     OverlapCheck(
-            ...         [box(0, 0, 1, 1), box(1, 0, 2, 1), box(5, 5, 6, 6)]
-            ...     ).touching()
-            ... )
-            [(0, 1)]
+            >>> OverlapCheck([box(0, 0, 1, 1), box(1, 0, 2, 1)]).reject()
+            >>> OverlapCheck([box(0, 0, 2, 2), box(1, 1, 3, 3)]).reject()
+            Traceback (most recent call last):
+            ...
+            ValueError: footprint vector contains overlapping polygons at row positions 0 and 1; pass allow_overlaps=True to calculate independent, non-additive feature totals.
         """
-        rows = self._rows()
-        values = np.asarray(self.shapes, dtype=object)
-        pairs = shapely.STRtree(values).query(values, predicate="intersects")
-        return frozenset(
-            (int(left), int(right))
-            for left, right in zip(pairs[0], pairs[1], strict=True)
-            if left < right and rows[left] != rows[right]
-        )
+        found = self.first_overlap()
+        if found is not None:
+            left, right = found
+            raise ValueError(
+                "footprint vector contains overlapping polygons at row positions "
+                f"{left} and {right}; pass allow_overlaps=True to calculate "
+                "independent, non-additive feature totals."
+            )
 
     def first_overlap(self) -> tuple[int, int] | None:
-        """Return the rows of the first two overlapping features.
+        """Return the row positions of the first two overlapping features.
 
         Returns:
             tuple[int, int] | None: The two row positions, smaller first, or
@@ -125,136 +82,51 @@ class OverlapCheck:
             >>> OverlapCheck([box(0, 0, 1, 1), box(1, 0, 2, 1)]).first_overlap()
             >>> OverlapCheck([box(0, 0, 2, 2), box(1, 1, 3, 3)]).first_overlap()
             (0, 1)
-            >>> OverlapCheck(
-            ...     [box(-10, 0, -9, 1), box(350, 0, 351, 1)], longitude_period=360.0
-            ... ).first_overlap()
-            (0, 1)
-            >>> OverlapCheck(
-            ...     [box(0, 0, 1, 1), box(0.999, 0, 2, 1)],
-            ...     edge_zones={(0, 1): box(0.99, 0, 1.01, 1)},
-            ... ).first_overlap()
         """
-        count = len(self.shapes)
         values = np.asarray(self.shapes, dtype=object)
-        positions = np.arange(count)
-        if self.longitude_period is not None and count:
-            turn = self.longitude_period
-            values = np.concatenate(
-                [
-                    values,
-                    shapely.transform(values, lambda xy: xy + [turn, 0.0]),
-                    shapely.transform(values, lambda xy: xy - [turn, 0.0]),
-                ]
-            )
-            positions = np.tile(positions, 3)
-        rows = self._rows()
-        pairs = shapely.STRtree(values).query(values[:count], predicate="intersects")
-        found: tuple[int, int] | None = None
-        for left, right in zip(pairs[0], pairs[1], strict=True):
-            first, second = int(positions[left]), int(positions[right])
-            pair = (min(first, second), max(first, second))
-            rows_pair = (min(rows[first], rows[second]), max(rows[first], rows[second]))
-            if rows[first] == rows[second] or (
-                found is not None and rows_pair >= found
-            ):
-                continue
-            zone = self.edge_zones.get(pair)
-            if self._overlap(values[left], values[right], zone):
-                found = rows_pair
-        return found
-
-    def _rows(self) -> tuple[int, ...]:
-        """Return the footprint row of each shape.
-
-        Returns:
-            tuple[int, ...]: ``rows``, or one row per shape when it is None.
-
-        Examples:
-            >>> from shapely.geometry import box
-            >>> OverlapCheck([box(0, 0, 1, 1), box(1, 0, 2, 1)])._rows()
-            (0, 1)
-        """
-        return tuple(range(len(self.shapes))) if self.rows is None else self.rows
+        pairs = shapely.STRtree(values).query(values, predicate="intersects")
+        order = np.lexsort((pairs[1], pairs[0]))
+        for left, right in zip(pairs[0][order], pairs[1][order], strict=True):
+            if left < right and self.overlap(values[left], values[right]):
+                return int(left), int(right)
+        return None
 
     @staticmethod
-    def _overlap(
-        first: BaseGeometry, second: BaseGeometry, zone: BaseGeometry | None = None
-    ) -> bool:
+    def overlap(first: BaseGeometry, second: BaseGeometry) -> bool:
         """Say whether two shapes share a piece thicker than rounding error.
 
         Args:
             first: One shape.
             second: Another shape.
-            zone: The area around their shared edge, where overlap is forgiven,
-                or None.
 
         Returns:
-            bool: True when some part of what they share outside ``zone``
-            survives being shrunk inward by ``ROUNDING_SHARE`` of the size of the
-            coordinates.
+            bool: True when some piece of what they share survives being shrunk
+            inward by its rounding width.
 
         Examples:
             >>> from shapely.geometry import box
-            >>> OverlapCheck._overlap(box(0, 0, 2, 2), box(1, 1, 3, 3))
+            >>> OverlapCheck.overlap(box(0, 0, 2, 2), box(1, 1, 3, 3))
             True
-            >>> OverlapCheck._overlap(box(0, 0, 1, 1), box(1, 0, 2, 1))
+            >>> OverlapCheck.overlap(box(0, 0, 1, 1), box(1, 0, 2, 1))
             False
-            >>> OverlapCheck._overlap(
-            ...     box(0, 0, 1, 1), box(0.999, 0, 2, 1), box(0.99, 0, 1.01, 1)
+            >>> OverlapCheck.overlap(
+            ...     box(1e7, 0, 1e7 + 1e-5, 1e-5), box(1e7, 0, 1e7 + 1e-5, 1e-5)
             ... )
-            False
+            True
         """
         shared = shapely.intersection(first, second)
         if shapely.area(shared) <= 0:
             return False
-        if zone is not None:
-            shared = shapely.difference(shared, zone)
-        bounds = np.abs(np.concatenate([first.bounds, second.bounds]))
-        width = ROUNDING_SHARE * max(float(bounds.max()), 1.0)
-        return not shapely.is_empty(shapely.buffer(shared, -width))
-
-
-def _edge_zones(
-    drawn: OverlapCheck,
-    convert: Callable[[list[BaseGeometry]], list[BaseGeometry]],
-    reach: float,
-) -> dict[tuple[int, int], BaseGeometry]:
-    """Return the area around each touching pair's shared edge, after conversion.
-
-    Args:
-        drawn: The polygon parts as drawn.
-        convert: The conversion used for the shapes, applied to polygons.
-        reach: How far from the converted shared edge a sliver may lie.
-
-    Returns:
-        dict[tuple[int, int], BaseGeometry]: For each pair of parts that touch
-        as drawn, smaller position first, the area within ``reach`` of their
-        converted shared edge.
-
-    Examples:
-        >>> from shapely.geometry import box
-        >>> zones = _edge_zones(
-        ...     OverlapCheck([box(0, 0, 1, 1), box(1, 0, 2, 1)]), list, 0.1
-        ... )
-        >>> list(zones), round(zones[(0, 1)].bounds[0], 6)
-        ([(0, 1)], 0.9)
-    """
-    pairs = sorted(drawn.touching())
-    if not pairs:
-        return {}
-    edges = []
-    for left, right in pairs:
-        first, second = drawn.shapes[left], drawn.shapes[right]
-        edge = shapely.intersection(shapely.boundary(first), shapely.boundary(second))
-        bounds = np.abs(np.concatenate([first.bounds, second.bounds]))
-        # A hair-thin polygon along the edge, so the shape conversion can take it.
-        thin = ROUNDING_SHARE * 1_000 * max(float(bounds.max()), 1.0)
-        edges.append(shapely.buffer(edge, thin))
-    converted = convert(edges)
-    return {
-        pair: shapely.buffer(zone, reach)
-        for pair, zone in zip(pairs, converted, strict=True)
-    }
+        for piece in shapely.get_parts(shared):
+            if shapely.area(piece) <= 0:
+                continue
+            west, south, east, north = piece.bounds
+            length = max(east - west, north - south)
+            size = max(abs(west), abs(south), abs(east), abs(north), 1.0)
+            width = max(THIN_SHARE * length, ROUNDING_STEPS * size)
+            if not shapely.is_empty(shapely.buffer(piece, -width)):
+                return True
+        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -468,42 +340,12 @@ class FeatureAudit:
                 )
         return ""
 
-    def reject_overlaps(
-        self,
-        prepared: Sequence[BaseGeometry] | None = None,
-        *,
-        longitude_period: float | None = None,
-        conversion_allowance: float = 0.0,
-        convert: Callable[[list[BaseGeometry]], list[BaseGeometry]] | None = None,
-    ) -> None:
+    def reject_overlaps(self) -> None:
         """Reject any two features that overlap and share some area.
 
         Neighbors that only share an edge are allowed, even when rounding leaves
-        a sliver between them. When the shapes were converted to the population
-        grid, they are checked twice:
-
-        1. As drawn (``prepared``), where only rounding error is forgiven. This
-           catches every real overlap, however thin.
-        2. On the grid (``geometries``), split into polygon parts. Converting two
-           neighbors can bend their shared edge differently. So for parts that
-           touched as drawn, overlap within twice ``conversion_allowance`` of
-           their converted shared edge is forgiven: each converted side and the
-           converted edge are within the allowance of the true curve. Any other
-           overlap gets only the rounding allowance, so shapes that land on the
-           same place only after conversion are refused however small.
-
-        Args:
-            prepared: The shapes before any change of coordinate system, one per
-                feature, or None when nothing was converted.
-            longitude_period: One full turn of longitude, such as 360, when the
-                prepared shapes use longitude and latitude.
-            conversion_allowance: How far conversion may move an edge, in the
-                units of the population grid.
-            convert: The conversion used for the shapes, applied to polygons.
-                Required with ``prepared``.
-
-        Raises:
-            ValueError: If any two features overlap.
+        a hair-thin sliver between them. ``OverlapCheck.reject`` raises a
+        ``ValueError`` naming the first two overlapping rows.
 
         Examples:
             >>> from shapely.geometry import box
@@ -517,29 +359,7 @@ class FeatureAudit:
             ...
             ValueError: footprint vector contains overlapping polygons at row positions 0 and 1; pass allow_overlaps=True to calculate independent, non-additive feature totals.
         """
-        grid_parts, grid_rows = OverlapCheck.parts(self.geometries)
-        if prepared is None or convert is None:
-            checks = [OverlapCheck(grid_parts, grid_rows, longitude_period)]
-        else:
-            drawn_parts, drawn_rows = OverlapCheck.parts(prepared)
-            drawn = OverlapCheck(drawn_parts, drawn_rows, longitude_period)
-            # Conversion keeps each polygon part, in order. If it ever did not,
-            # no sliver is forgiven.
-            zones = (
-                _edge_zones(drawn, convert, 2 * conversion_allowance)
-                if drawn_rows == grid_rows
-                else {}
-            )
-            checks = [drawn, OverlapCheck(grid_parts, grid_rows, edge_zones=zones)]
-        for check in checks:
-            found = check.first_overlap()
-            if found is not None:
-                left, right = found
-                raise ValueError(
-                    "footprint vector contains overlapping polygons at row positions "
-                    f"{left} and {right}; pass allow_overlaps=True to calculate "
-                    "independent, non-additive feature totals."
-                )
+        OverlapCheck(list(self.geometries)).reject()
 
     def data_fractions(
         self,

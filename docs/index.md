@@ -311,7 +311,7 @@ api
 | `population` | A population GeoTIFF path, a `PopulationGrid`, or a catalog choice such as `"worldpop-global-1km:2020"`. |
 | `population_column` | Name of the population column or raster variable to add. Defaults to `"population"`. |
 | `antimeridian` | `"error"` (default) rejects vector shapes that cross the 180° line. `"split"` fixes them for the calculation only. |
-| `allow_overlaps` | `True` allows vector polygons that overlap each other. Neighbors that only share an edge are never counted as overlapping, even after `allow_reprojection` converts them. |
+| `allow_overlaps` | `True` allows vector polygons that overlap each other. Neighbors that only share an edge do not count as overlapping, and `allow_reprojection` converts them so they still meet exactly. |
 | `allow_reprojection` | `True` converts to a matching coordinate system instead of raising an error. Vector and raster footprints only. |
 | `allow_partial_coverage` | `True` allows a footprint that reaches outside the population raster and reports how much was covered. |
 | `allow_missing_population_data` | `True` allows footprints with no population values anywhere under them. The result is `NaN`, not zero. |
