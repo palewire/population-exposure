@@ -78,7 +78,7 @@ exposed = pe.assign_population(footprints, "/path/to/your/population.tif")
 
 ## Vector geometry footprints
 
-The assignment function accepts [vector maps](https://datacarpentry.github.io/organization-geospatial/02-intro-vector-data.html) as [GeoPandas DataFrames](https://geopandas.org/en/stable/docs/reference/api/geopandas.GeoDataFrame.html#geopandas.GeoDataFrame) with a geometry column.
+The assignment function accepts [vector maps](https://datacarpentry.github.io/organization-geospatial/02-intro-vector-data.html) as GeoPandas DataFrames with a geometry column.
 
 ```python
 # This example uses a local file of boundaries for the 48 contiguous US states.
@@ -139,7 +139,13 @@ exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 When you submit a raster, `assign_population()` returns an xarray Dataset with the footprint
 value and population estimate for each cell.
 
-XARRARY OUTPUT HEAD SNIPPET TK
+| y | x | footprint | population |
+| ---: | ---: | ---: | ---: |
+| 30.514031 | -90.042212 | 6.033700 | 61.284262 |
+| 30.514031 | -90.032134 | 6.077549 | 62.530259 |
+| 30.514031 | -90.022056 | 6.117492 | 56.438269 |
+| 30.514031 | -90.011978 | 6.153363 | 42.858398 |
+| 30.514031 | -90.001901 | 6.184999 | 31.883557 |
 
 You can then inspect and filter the Dataset like any other.
 
