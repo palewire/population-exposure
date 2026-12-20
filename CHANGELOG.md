@@ -57,6 +57,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Record SHA-256 fingerprints for external raster masks and other companion
+  files used in population assignments.
+- Include WorldPop 2020 in the offline release checks for world and U.S.
+  population totals.
 - `assign_population()` accepts a two-dimensional xarray `DataArray` as a raster
   footprint and returns the same `Dataset` a GeoTIFF of the same grid gives, so
   climate data no longer needs to be saved as a GeoTIFF first. The array needs a
@@ -90,8 +94,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Warn when a LandScan download fills in ORNL's form with the default email
   address, and ask for `landscan_email`, `landscan_primary_use` and
   `landscan_sector`. Saved files and registered files do not warn.
-- Add release checks that count the world and the United States in every
-  catalog file through the package's own functions. `make release-check
+- Add release checks that count the world and the United States in catalog
+  files with recorded totals through the package's own functions. `make release-check
   CACHE=<folder>` runs them against a cache of downloaded files (about 30
   minutes); they are skipped in ordinary test runs. The recorded totals, the
   Natural Earth US outline and `scripts/update_release_totals.py` live with the
