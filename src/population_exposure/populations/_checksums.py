@@ -14,6 +14,7 @@ from types import MappingProxyType
 
 SHA256 = MappingProxyType(
     {
+        "worldpop-global-1km:2020": "d98f9efd911ed4afed696dff9024b20a4e3ec5bf6c0e21f241a26725b7df0866",
         "ghsl-r2023a-mollweide-1km:1975": "a24d25fc14a20d224522c8848101c0dd7fb88e3696eb9152245d27ec2986caa1",
         "ghsl-r2023a-mollweide-1km:1980": "70f72b8652aff3c440e918b83bfb9cc8f05d6800e5f9c87f1508972d9de2d16a",
         "ghsl-r2023a-mollweide-1km:1985": "7921ad3d8ffd3bd9a7f4d53b45157989f568e6d526dd42330c35b6a14ebce45c",

@@ -17,7 +17,6 @@ from rasterio.io import DatasetReader
 from population_exposure._validation_cache import ValidationCache, ValidationRecord
 from population_exposure.populations._cache import Receipt
 from population_exposure.populations._downloads import CatalogDownload
-from population_exposure.populations._http import sha256_file
 from population_exposure.populations._landscan import (
     DEFAULT_EMAIL,
     LandScanPrimaryUse,
@@ -175,43 +174,74 @@ class ResolvedPopulation:
     ) -> Mapping[str, object]:
         """Return facts about the population source, for the result.
 
-        For a catalog file, the facts come from its receipt. For a file the
-        user supplied, they are read from the raster.
+        Catalog facts come from the receipt when available. A reader with
+        companion files adds their fingerprints and reports the observations
+        from the current reader.
 
         Args:
             reader: The open raster reader.
             total: The population total, already measured from the raster.
 
         Returns:
-            Receipt facts for catalog files, or facts read from the raster for
-            a file the user supplied.
+            Facts about the population raster and any companion files.
 
         Examples:
             >>> resolved.metadata_for(reader, total=1000.0)  # doctest: +SKIP
             {'source_id': 'custom', ...}
         """
-        if self.metadata:
+        if self.known_total is not None:
             return dict(self.metadata)
-        observed = observed_raster_facts(reader, total=total)
-        metadata: dict[str, object] = {
-            "source_id": "custom",
-            "units": observed.get("units"),
-            "population_meaning": "caller-supplied",
-            "observed": observed,
-            "processing_note": (
-                "Population-count raster supplied by the user. No publisher "
-                "license or citation was guessed."
-            ),
-        }
+        metadata = dict(self.metadata)
         path = self._local_path(reader)
+        if not metadata:
+            observed = observed_raster_facts(reader, total=total)
+            metadata = {
+                "source_id": "custom",
+                "units": observed.get("units"),
+                "population_meaning": "caller-supplied",
+                "observed": observed,
+                "processing_note": (
+                    "Population-count raster supplied by the user. No publisher "
+                    "license or citation was guessed."
+                ),
+            }
+            if path is not None:
+                metadata["local_path"] = str(path.resolve())
+                metadata["local_sha256"] = ValidationCache.default().sha256_for(path)
         if path is not None:
-            metadata["local_path"] = str(path.resolve())
-            metadata["local_sha256"] = (
-                sha256_file(path)
-                if isinstance(self.source, DatasetReader)
-                else ValidationCache.default().sha256_for(path)
-            )
+            companions = self._companion_hashes(reader, path)
+            if companions:
+                metadata["companion_files"] = companions
+                metadata["observed"] = observed_raster_facts(reader, total=total)
         return metadata
+
+    @staticmethod
+    def _companion_hashes(reader: DatasetReader, path: Path) -> dict[str, str]:
+        """Fingerprint the files GDAL uses alongside the primary raster.
+
+        Args:
+            reader: The open raster reader.
+            path: The path to the primary raster.
+
+        Returns:
+            SHA-256 fingerprints keyed by path relative to the raster's folder.
+
+        Examples:
+            >>> ResolvedPopulation._companion_hashes(
+            ...     reader, Path("a.tif")
+            ... )  # doctest: +SKIP
+            {'a.tif.msk': '...'}
+        """
+        cache = ValidationCache.default()
+        main_file = path.resolve()
+        companions = sorted({Path(filename).absolute() for filename in reader.files})
+        return {
+            os.path.relpath(companion, path.absolute().parent): cache.sha256_for(
+                companion
+            )
+            for companion in companions
+            if companion.resolve() != main_file
+        }
 
     def _local_path(self, reader: DatasetReader) -> Path | None:
         """Return the local file path of the raster, if it has one.

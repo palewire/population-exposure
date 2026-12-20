@@ -26,8 +26,8 @@ class PopulationGrid:
     as many times as you like. Results are the same as with the file path.
 
     Close it when you are done, or use it in a ``with`` block. A closed grid
-    raises the same error as a closed reader. Do not replace the file while
-    the grid is open.
+    raises the same error as a closed reader. Keep the raster and its companion
+    files unchanged while the grid is open.
 
     Every result is finished before ``assign_population`` returns, so results
     keep working after the grid is closed.

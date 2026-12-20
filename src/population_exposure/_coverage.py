@@ -206,6 +206,49 @@ class RasterCoverage:
             return ""
         return f"It reaches {', '.join(parts)}. "
 
+    def describe_date_line(
+        self,
+        bounds: tuple[float, float, float, float],
+    ) -> str:
+        """Point a grid that crosses the date line to the route that handles it.
+
+        The raster route does not wrap cells around the date line. A whole-globe
+        grid, such as a weather grid numbered from 0 to 360 or one with a column
+        of cells centered on 180 degrees, then hangs off a population raster that
+        runs from -180 to 180. ``pe.sum_population_to_grid()`` counts those cells
+        correctly.
+
+        Args:
+            bounds: The shape's ``(left, bottom, right, top)`` edges in the
+                raster's coordinate system.
+
+        Returns:
+            str: A short note naming ``pe.sum_population_to_grid()``. It is empty
+            unless the population raster uses longitude and latitude, runs from
+            -180 to 180, and the shape reaches past one of those edges.
+
+        Examples:
+            >>> import rasterio
+            >>> with rasterio.open("global.tif") as raster:  # doctest: +SKIP
+            ...     RasterCoverage(raster).describe_date_line((0, -90, 360, 90))
+            'It crosses the date line, ...'
+        """
+        crs = self.dataset.crs
+        if crs is None or not crs.is_geographic:
+            return ""
+        left, _, right, _ = self.dataset.bounds
+        if not (np.isclose(left, -180.0) and np.isclose(right, 180.0)):
+            return ""
+        if bounds[0] >= left and bounds[2] <= right:
+            return ""
+        return (
+            "It crosses the date line, at 180 degrees, and the raster route does "
+            "not wrap cells around it. For a regional grid, renumber the "
+            "longitudes to run from -180 to 180. For a whole-globe grid, use "
+            "pe.sum_population_to_grid() and merge the result with your cells on "
+            "longitude and latitude. "
+        )
+
     def data_complete(
         self,
         valid_cells: np.ndarray,
@@ -339,7 +382,8 @@ class RasterCoverage:
             raise PartialCoverageError(
                 "The footprint raster lies entirely outside the population raster. "
                 f"Footprint edges on the population grid: ({footprint_bounds}). "
-                f"Population edges: ({population_bounds}). Use a population raster "
+                f"Population edges: ({population_bounds}). "
+                f"{self.describe_date_line(footprint.bounds)}Use a population raster "
                 "that overlaps the footprint raster, or allow partial coverage with "
                 "pe.assign_population(footprint, population, "
                 "allow_partial_coverage=True). That records a coverage fraction "
@@ -357,7 +401,8 @@ class RasterCoverage:
         raise PartialCoverageError(
             f"The footprint raster reaches outside the population raster. Only "
             f"{RasterCoverage.format_percent(fraction)} of its grid sits inside. "
-            f"{self.describe_overhang(footprint.bounds)}By default, coverage "
+            f"{self.describe_overhang(footprint.bounds)}"
+            f"{self.describe_date_line(footprint.bounds)}By default, coverage "
             "must be complete, because cells beyond the population raster would "
             "come back as NaN, the same as cells with no data. Footprint edges on "
             f"the population grid: ({footprint_bounds}). Population edges: "

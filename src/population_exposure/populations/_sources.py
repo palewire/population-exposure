@@ -203,7 +203,7 @@ class SourceSpec:
         Examples:
             >>> len(LANDSCAN.known_sha256_for(2024))
             64
-            >>> WORLDPOP.known_sha256_for(2020) is None
+            >>> WORLDPOP.known_sha256_for(2019) is None
             True
         """
         return self.known_sha256_by_year.get(year)
@@ -223,7 +223,7 @@ class SourceSpec:
                 match.
 
         Examples:
-            >>> WORLDPOP.require_known_checksum(WORLDPOP.selection_info(2020), "0" * 64)
+            >>> WORLDPOP.require_known_checksum(WORLDPOP.selection_info(2019), "0" * 64)
         """
         known = self.known_sha256_for(selected.year)
         if known is None or known == sha256:

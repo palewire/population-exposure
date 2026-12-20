@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- When a raster footprint reaches past the date line of a population raster
+  that covers the whole globe, the coverage error now says so. It suggests
+  renumbering a regional grid's longitudes, or using `sum_population_to_grid()`
+  for a whole-globe grid, because the raster route does not wrap cells around
+  the date line.
 - With `allow_reprojection=True`, cut every converted side of a footprint into
   pieces no longer than one population cell, on top of the existing
   one-tenth-of-a-cell allowance. Long, gently curved sides, such as the
@@ -57,6 +62,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Record SHA-256 fingerprints for external raster masks and other companion
+  files used in population assignments.
+- Include WorldPop 2020 in the offline release checks for world and U.S.
+  population totals.
 - Reject population bands labeled as density and xarray footprints with
   rotated or sheared transforms.
 - `assign_population()` accepts a two-dimensional xarray `DataArray` as a raster
@@ -92,8 +101,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Warn when a LandScan download fills in ORNL's form with the default email
   address, and ask for `landscan_email`, `landscan_primary_use` and
   `landscan_sector`. Saved files and registered files do not warn.
-- Add release checks that count the world and the United States in every
-  catalog file through the package's own functions. `make release-check
+- Add release checks that count the world and the United States in catalog
+  files with recorded totals through the package's own functions. `make release-check
   CACHE=<folder>` runs them against a cache of downloaded files (about 30
   minutes); they are skipped in ordinary test runs. The recorded totals, the
   Natural Earth US outline and `scripts/update_release_totals.py` live with the

@@ -158,6 +158,7 @@ def test_optional_source_checks_can_be_unspecified(tmp_path: Path) -> None:
         ("band_unit", "people per km2"),
         ("band_unit", "persons/sq km"),
         ("band_unit", "1/km²"),
+        ("band_unit", "capita/km²"),
         ("unit", "persons km−2"),
         ("units", "km^-2"),
         ("units", "persons per hectare"),
@@ -241,6 +242,8 @@ def assignment_footprint(
         "Population density [persons/km²]",
         "Population density (persons/km²), 2020",
         "Population density, 2020.",
+        "Population density (2020 estimate)",
+        "Population density (2020 estimate) [capita/km²]",
     ],
 )
 def test_assignment_rejects_density_band_description(
@@ -266,23 +269,31 @@ def test_assignment_rejects_density_band_description(
 
 
 @pytest.mark.component
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Population count derived from a population density layer in persons per km²",
+        "Population density converted to population count",
+        "Density-derived population counts",
+    ],
+)
 def test_assignment_accepts_count_description_that_mentions_density(
-    assignment_footprint: gpd.GeoDataFrame | Path | xr.DataArray, tmp_path: Path
+    assignment_footprint: gpd.GeoDataFrame | Path | xr.DataArray,
+    tmp_path: Path,
+    description: str,
 ) -> None:
     """Assign a count band whose description mentions a density source.
 
     Args:
         assignment_footprint: A footprint covering the population raster.
         tmp_path: Directory for the population raster.
+        description: A description of how the population counts were made.
 
     Examples:
         A count raster totaling ten people assigns all ten when its description
         says how the counts were derived from density.
     """
-    path = write_raster(
-        tmp_path / "population-2020.tif",
-        description="Population count derived from a population density layer in persons per km²",
-    )
+    path = write_raster(tmp_path / "population-2020.tif", description=description)
 
     result = assign_population(assignment_footprint, path)
 

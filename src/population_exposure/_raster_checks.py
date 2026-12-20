@@ -33,13 +33,18 @@ _DENSITY_UNIT = (
     rf"|(?:{_POPULATION_UNIT}\s+)?{_LENGTH_UNIT}\s*(?:\^|\*\*)?\s*-\s*2"
     r"|density)"
 )
-_DENSITY_QUALIFIER = r"[0-9a-z][0-9a-z ._/-]*"
+# Recognize common date and estimate qualifiers without consuming free-form
+# descriptions of how the raster was made.
+_DENSITY_QUALIFIER = (
+    r"(?:[0-9]{4}(?:\s+(?:estimates?|est\.?))?|estimates?(?:\s+[0-9]{4})?)"
+)
 _DENSITY_SUFFIX = (
     rf"(?:\s+{_DENSITY_QUALIFIER}|\s*[,;:]\s*{_DENSITY_QUALIFIER}"
     rf"|\s*\(\s*{_DENSITY_QUALIFIER}\s*\))"
 )
 _DENSITY_LABEL = re.compile(
     rf"(?:(?:{_DENSITY_UNIT}|(?:gridded\s+)?(?:population\s+)?density)"
+    rf"(?:{_DENSITY_SUFFIX})?"
     rf"(?:\s*[,;:]\s*{_DENSITY_UNIT}|\s+{_DENSITY_UNIT}"
     rf"|\s*\(\s*{_DENSITY_UNIT}\s*\)|\s*\[\s*{_DENSITY_UNIT}\s*\])?"
     rf"(?:{_DENSITY_SUFFIX})?)\.?"
