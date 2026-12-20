@@ -105,6 +105,6 @@ After approval, publish the GitHub Release for the existing tag and confirm
 that the release is public, that it is neither a draft nor a prerelease, and
 that its tag still resolves to the recorded commit. The workflow runs the
 candidate checks again and publishes to PyPI. Production documentation uses
-the docs artifact from that publishing run. The deployment runs from
-`main`, verifies that the run published to PyPI, and uses the existing
-`docs-production` environment when `DOCS_DEPLOY_ENABLED=true`.
+the exact artifact ID recorded by the successful publishing job. The
+deployment runs from `main`, verifies that job and artifact ID, and uses
+the existing `docs-production` environment when `DOCS_DEPLOY_ENABLED=true`.

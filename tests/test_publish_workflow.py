@@ -46,13 +46,20 @@ def test_candidate_checks_use_one_commit_before_publishing() -> None:
     workflow_dir = Path(__file__).resolve().parents[1] / ".github" / "workflows"
     publish = (workflow_dir / "publish.yml").read_text(encoding="utf-8")
     docs = (workflow_dir / "docs.yaml").read_text(encoding="utf-8")
+    docs_build = (workflow_dir / "docs-build.yml").read_text(encoding="utf-8")
 
     assert "ref: ${{ github.sha }}" in publish
-    assert "ref: ${{ github.sha }}" in docs
+    assert "ref: ${{ github.sha }}" in docs_build
     assert 'test "$GITHUB_REF" = "refs/tags/$RELEASE_TAG"' in publish
     assert "run: make manifest-check" in publish
     assert "run: make package-check PACKAGE_DIST=dist" in publish
-    assert "uses: ./.github/workflows/docs.yaml" in publish
+    assert "uses: ./.github/workflows/docs-build.yml" in publish
+    assert "uses: ./.github/workflows/docs-build.yml" in docs
+    assert "workflow_call:" in docs_build
+    assert "workflow_call:" not in docs
+    assert "permissions:\n  contents: read" in docs_build
+    assert "id-token: write" not in docs_build
+    assert "actions: read" not in docs_build
     assert publish.count("needs: [build, release-docs]") == 2
     assert "environment: docs-production" not in publish
 
@@ -65,8 +72,26 @@ def test_candidate_checks_use_one_commit_before_publishing() -> None:
         in docs
     )
     assert 'test "$release_workflow" = "$workflow_id"' in docs
-    assert 'select(.name == "Publish to PyPI" and .conclusion == "success")' in docs
+    assert (
+        r"select(.name == \"Publish to PyPI\" and .conclusion == \"success\")" in docs
+    )
     assert "needs: verify-release" in docs
     assert "if: needs.verify-release.outputs.published == 'true'" in docs
     assert "run-id: ${{ inputs.release_run_id }}" in docs
+    assert "artifact-ids: ${{ inputs.release_artifact_id }}" in docs
+    assert "name: release-candidate" not in docs
+    assert "name: release-candidate-${{ github.run_attempt }}" in docs_build
+    assert "value: ${{ jobs.build.outputs.artifact-id }}" in docs_build
+    assert (
+        "artifact-id: ${{ steps.upload-release-candidate.outputs.artifact-id }}"
+        in docs_build
+    )
+    assert "ARTIFACT_ID: ${{ needs.release-docs.outputs.artifact-id }}" in publish
+    assert "ARTIFACT_ID: ${{ needs.publish-pypi.outputs.docs-artifact-id }}" in publish
+    assert "Record documentation artifact $ARTIFACT_ID" in docs
+    assert '-f "release_artifact_id=$ARTIFACT_ID"' in publish
+    assert (
+        "PUBLISH_ATTEMPT: ${{ needs.publish-pypi.outputs.publish-attempt }}" in publish
+    )
+    assert '-f "release_run_attempt=$PUBLISH_ATTEMPT"' in publish
     assert "environment: docs-production" in docs

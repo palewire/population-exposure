@@ -16,7 +16,9 @@ on:
       release_run_attempt:
         description: Attempt that published the package
         type: string
-  workflow_call:
+      release_artifact_id:
+        description: Exact documentation artifact used by the publishing job
+        type: string
 
 concurrency:
   group: documentation-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.release_run_id }}
@@ -25,48 +27,8 @@ concurrency:
 jobs:
   build:
     name: Build
-    runs-on: ubuntu-latest
     if: github.event_name != 'schedule' && !inputs.release_run_id
-    steps:
-      - id: checkout
-        name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-
-      - id: install-uv
-        name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
-        with:
-          # Exact uv version. Bump by hand; Dependabot does not track it.
-          version: "0.13.8"
-          enable-cache: true
-          cache-dependency-glob: "uv.lock"
-
-      - id: install-python
-        name: Install Python
-        run: uv python install 3.13
-
-      - id: install-python-dependencies
-        name: Install Python dependencies
-        run: make install-docs UV_PYTHON=3.13
-
-      - id: build-sphinx-documentation
-        name: Build Sphinx documentation
-        run: make docs-check UV_PYTHON=3.13
-
-      - name: Prune uv cache
-        run: uv cache prune --ci
-
-      - id: upload-release-candidate
-        name: Upload release candidate
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-candidate
-          path: ./docs/_build/html/
-          if-no-files-found: error
-          retention-days: 7
+    uses: ./.github/workflows/docs-build.yml
 
   linkcheck:
     name: Check documentation links
@@ -117,8 +79,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.release_run_id }}
           RUN_ATTEMPT: ${{ inputs.release_run_attempt }}
+          ARTIFACT_ID: ${{ inputs.release_artifact_id }}
         run: |
-          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ && "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
           workflow_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/publish.yml" --jq .id)
           release_workflow=$(
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" \
@@ -128,7 +91,9 @@ jobs:
           published_job=$(
             gh api --paginate \
               "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" \
-              --jq '.jobs[] | select(.name == "Publish to PyPI" and .conclusion == "success") | .id'
+              --jq ".jobs[] | select(.name == \"Publish to PyPI\" and .conclusion == \"success\")
+                | select(any(.steps[]; .name == \"Record documentation artifact $ARTIFACT_ID\" and .conclusion == \"success\"))
+                | .id"
           )
           if [ -n "$published_job" ]; then
             echo "published=true" >> "$GITHUB_OUTPUT"
@@ -150,7 +115,8 @@ jobs:
       - name: Download release candidate
         uses: actions/download-artifact@v8
         with:
-          name: release-candidate
+          artifact-ids: ${{ inputs.release_artifact_id }}
+          merge-multiple: true
           path: docs-site
           github-token: ${{ github.token }}
           run-id: ${{ inputs.release_run_id }}

@@ -107,7 +107,7 @@ jobs:
   release-docs:
     name: Build candidate documentation
     needs: build
-    uses: ./.github/workflows/docs.yaml
+    uses: ./.github/workflows/docs-build.yml
 
   publish-testpypi:
     name: Publish to TestPyPI
@@ -133,6 +133,9 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
+    outputs:
+      docs-artifact-id: ${{ steps.docs-artifact.outputs.artifact-id }}
+      publish-attempt: ${{ steps.docs-artifact.outputs.publish-attempt }}
     if: github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft
     needs: [build, release-docs]
     runs-on: ubuntu-latest
@@ -148,6 +151,16 @@ jobs:
           name: distributions
           path: dist/
 
+      # The deployment verifies this step name in the successful publishing job.
+      - name: Record documentation artifact ${{ needs.release-docs.outputs.artifact-id }}
+        id: docs-artifact
+        env:
+          ARTIFACT_ID: ${{ needs.release-docs.outputs.artifact-id }}
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+          echo "artifact-id=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"
+          echo "publish-attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
       - name: Publish distributions to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
 
@@ -162,7 +175,10 @@ jobs:
       - name: Run deployment from main
         env:
           GH_TOKEN: ${{ github.token }}
+          PUBLISH_ATTEMPT: ${{ needs.publish-pypi.outputs.publish-attempt }}
+          ARTIFACT_ID: ${{ needs.publish-pypi.outputs.docs-artifact-id }}
         run: |
           gh workflow run docs.yaml --repo "$GITHUB_REPOSITORY" --ref main \
             -f "release_run_id=$GITHUB_RUN_ID" \
-            -f "release_run_attempt=$GITHUB_RUN_ATTEMPT"
+            -f "release_run_attempt=$PUBLISH_ATTEMPT" \
+            -f "release_artifact_id=$ARTIFACT_ID"
