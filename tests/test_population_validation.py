@@ -258,6 +258,11 @@ def assignment_footprint(
         ),
         ("band_unit", "(people/km2)"),
         ("band_unit", "[persons km-2]"),
+        ("long_name", "population_density"),
+        ("long_name", "population_density (persons/km²)"),
+        ("long_name", "population-density"),
+        ("band_unit", "Number of people per square kilometer"),
+        ("band_unit", "Population density (number of people per square kilometer)"),
     ],
 )
 def test_assignment_rejects_density_band_metadata(
@@ -299,6 +304,7 @@ def test_assignment_rejects_density_band_metadata(
         "Population density converted to population count",
         "Estimated residential population density - converted to counts",
         "Density-derived population counts",
+        "Population count derived from population_density (persons/km²)",
     ],
 )
 def test_assignment_accepts_count_description_that_mentions_density(

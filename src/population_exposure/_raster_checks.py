@@ -24,9 +24,7 @@ CROSS_CRS_CONSERVATION_TOLERANCE = 1e-3
 # does not get mistaken for the units of the values actually in the band.
 _LENGTH_UNIT = r"(?:km|m|mi|kilomet(?:er|re)s?|met(?:er|re)s?|miles?)"
 _AREA_UNIT = rf"(?:{_LENGTH_UNIT}\s*(?:\^|\*\*)?2|(?:square\s+|sq\.?\s*){_LENGTH_UNIT}|ha|hectares?|acres?)"
-_POPULATION_UNIT = (
-    r"(?:people|persons?|population|inhabitants?|capita|residents?|individuals?)"
-)
+_POPULATION_UNIT = r"(?:(?:number\s+of\s+)?(?:people|persons?|population|inhabitants?|capita|residents?|individuals?))"
 _DENSITY_UNIT = (
     rf"(?:(?:{_POPULATION_UNIT}|1)?\s*/\s*{_AREA_UNIT}"
     rf"|(?:{_POPULATION_UNIT}\s+)?per\s+{_AREA_UNIT}"
@@ -49,7 +47,7 @@ _WRAPPED_DENSITY_UNIT = (
 )
 _DENSITY_LABEL = re.compile(
     rf"(?:(?:{_DENSITY_UNIT}|{_WRAPPED_DENSITY_UNIT}|"
-    rf"(?:(?:estimated|gridded|residential|ambient)\s+)*(?:population\s+)?density)"
+    rf"(?:(?:estimated|gridded|residential|ambient)\s+)*(?:population(?:\s+|-))?density)"
     rf"(?:{_DENSITY_SUFFIX})?"
     rf"(?:(?:\s*[,;:–—-]\s*|\s+)(?:{_DENSITY_UNIT}|{_WRAPPED_DENSITY_UNIT})"
     rf"|{_WRAPPED_DENSITY_UNIT})?"
@@ -74,7 +72,12 @@ def _describes_density(label: str) -> bool:
         ... )
         False
     """
-    normalized = unicodedata.normalize("NFKC", label).casefold().replace("−", "-")
+    normalized = (
+        unicodedata.normalize("NFKC", label)
+        .casefold()
+        .replace("−", "-")
+        .replace("_", " ")
+    )
     return _DENSITY_LABEL.fullmatch(normalized.strip()) is not None
 
 
