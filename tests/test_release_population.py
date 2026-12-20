@@ -60,18 +60,16 @@ def test_counts_match_the_file_and_the_record(selection: str) -> None:
     )
 
 
-def test_every_downloadable_year_has_recorded_totals() -> None:
-    recorded = {selection.split(":")[0] for selection in EXPECTED}
-    for source in SOURCES.values():
-        if source.source_id == "worldpop-global-1km":
-            continue  # Not yet downloadable from our network; see issue #112.
-        assert source.source_id in recorded, source.source_id
-        missing = [
-            year
-            for year in source.years
-            if f"{source.source_id}:{year}" not in EXPECTED
-        ]
-        assert not missing, f"{source.source_id} has no recorded totals for {missing}."
+def test_every_catalog_year_is_recorded_or_explicitly_deferred() -> None:
+    # Only the 2020 WorldPop artifact has been verified for the release checks.
+    deferred = {f"worldpop-global-1km:{year}" for year in range(2000, 2020)}
+    catalog = {
+        f"{source.source_id}:{year}"
+        for source in SOURCES.values()
+        for year in source.years
+    }
+    assert deferred <= catalog
+    assert set(EXPECTED) == catalog - deferred
 
 
 def test_recorded_totals_belong_to_the_known_files() -> None:
