@@ -252,7 +252,8 @@ def test_different_crs_and_resolution_preserve_counts(tmp_path: Path) -> None:
 
     assert footprint_values.shape == aligned.shape == (4, 4)
     assert result.attrs["population_assignment"]["reprojected"] is True
-    assert float(aligned.sum()) == pytest.approx(10.0, rel=1e-12)
+    # exactextract stores partial coverage fractions in single precision.
+    assert float(aligned.sum()) == pytest.approx(10.0, rel=5e-8)
     assert result.attrs["population_assignment"]["covered_total"] == pytest.approx(10.0)
     assert result.attrs["population_assignment"]["aligned_total"] == pytest.approx(10.0)
 
