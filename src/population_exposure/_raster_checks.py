@@ -24,10 +24,11 @@ CROSS_CRS_CONSERVATION_TOLERANCE = 1e-3
 # does not get mistaken for the units of the values actually in the band.
 _LENGTH_UNIT = r"(?:km|m|mi|kilomet(?:er|re)s?|met(?:er|re)s?|miles?)"
 _AREA_UNIT = rf"(?:{_LENGTH_UNIT}\s*(?:\^|\*\*)?2|(?:square\s+|sq\.?\s*){_LENGTH_UNIT}|ha|hectares?|acres?)"
+_AREA_DENOMINATOR = rf"(?:[0-9]+(?:\.[0-9]+)?\s*)?{_AREA_UNIT}"
 _POPULATION_UNIT = r"(?:(?:number\s+of\s+)?(?:people|persons?|population|inhabitants?|capita|residents?|individuals?))"
 _DENSITY_UNIT = (
-    rf"(?:(?:{_POPULATION_UNIT}|1)?\s*/\s*{_AREA_UNIT}"
-    rf"|(?:{_POPULATION_UNIT}\s+)?per\s+{_AREA_UNIT}"
+    rf"(?:(?:{_POPULATION_UNIT}|1)?\s*/\s*{_AREA_DENOMINATOR}"
+    rf"|(?:{_POPULATION_UNIT}\s+)?per\s+{_AREA_DENOMINATOR}"
     rf"|(?:{_POPULATION_UNIT}(?:\s+|\s*[.*·×]\s*))?"
     rf"{_LENGTH_UNIT}\s*(?:\^|\*\*)?\s*-\s*2"
     r"|density)"
@@ -45,9 +46,16 @@ _QUALIFIED_DENSITY_UNIT = rf"{_DENSITY_UNIT}(?:{_DENSITY_SUFFIX})?"
 _WRAPPED_DENSITY_UNIT = (
     rf"(?:\(\s*{_QUALIFIED_DENSITY_UNIT}\s*\)|\[\s*{_QUALIFIED_DENSITY_UNIT}\s*\])"
 )
+# Limit leading qualifiers to years and recognizable product names so an
+# arbitrary phrase ending in "population density" cannot match.
+_YEAR_PREFIX = r"(?:[0-9]{4}\s+)"
+_PROVIDER_PREFIX = r"(?:(?:worldpop|landscan|ghs[- ]pop|ghsl|gpw(?:v4)?|hrsl)\s+)"
+_DENSITY_PREFIX = (
+    rf"(?:{_YEAR_PREFIX}(?:{_PROVIDER_PREFIX})?|{_PROVIDER_PREFIX}(?:{_YEAR_PREFIX})?)"
+)
 _DENSITY_LABEL = re.compile(
     rf"(?:(?:{_DENSITY_UNIT}|{_WRAPPED_DENSITY_UNIT}|"
-    rf"(?:(?:estimated|gridded|residential|ambient)\s+)*(?:population(?:\s+|-))?density)"
+    rf"(?:{_DENSITY_PREFIX})?(?:(?:estimated|gridded|residential|ambient)\s+)*(?:population(?:\s+|-))?density)"
     rf"(?:{_DENSITY_SUFFIX})?"
     rf"(?:(?:\s*[,;:–—-]\s*|\s+)(?:{_DENSITY_UNIT}|{_WRAPPED_DENSITY_UNIT})"
     rf"|{_WRAPPED_DENSITY_UNIT})?"
