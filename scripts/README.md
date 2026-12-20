@@ -11,6 +11,8 @@ Inputs:
 - WorldPop Global 2020 1 km population counts: download with
   `population_exposure.populations.download("worldpop-global-1km:2020")`.
   This is a large file. No LandScan download is needed.
+- GHS-POP 2020 1 km population counts, for the state map: download with
+  `population_exposure.populations.download("ghsl-r2023a-mollweide-1km:2020")`.
 - For the heat map, the peak UTCI grid for July 22, 2024 saved in
   `notebooks/data/utci-2024-07-22.csv.gz`. The hottest day notebook reads the
   same file, so the map and the notebook use the same numbers.
@@ -19,7 +21,7 @@ With the files downloaded locally, set `DATA` to their folder (the Census and
 Natural Earth files are in `scripts/data/`) and run:
 
 ```sh
-make run ARGS="--group charts python scripts/docs_charts.py states --census $DATA/cb_2023_us_state_20m.zip --worldpop $DATA/ppp_2020_1km_Aggregated.tif --output $DATA/charts"
+make run ARGS="--group charts python scripts/docs_charts.py states --census $DATA/cb_2023_us_state_20m.zip --ghs-pop $DATA/GHS_POP_E2020_GLOBE_R2023A_54009_1000_V1_0.tif --output $DATA/charts"
 make run ARGS="--group charts python scripts/docs_charts.py flood --census $DATA/cb_2023_us_state_20m.zip --worldpop $DATA/ppp_2020_1km_Aggregated.tif --output $DATA/charts"
 make run ARGS="--group charts python scripts/docs_charts.py grid --coast $DATA/ne_110m_coastline.zip --output $DATA/charts"
 make run ARGS="--group charts python scripts/docs_charts.py population --coast $DATA/ne_110m_coastline.zip --worldpop $DATA/ppp_2020_1km_Aggregated.tif --output $DATA/charts"
