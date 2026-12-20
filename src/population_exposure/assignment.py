@@ -151,9 +151,10 @@ def assign_population(
 
     * Vector footprints add up the share of each population cell that the footprint
       covers.
-    * Raster footprints add up the population of all the source cells that fall
-      inside each output cell, weighted by how much of each source cell the
-      output cell covers.
+    * Raster footprints use GDAL's sum resampling. With matching CRSs, each
+      source cell contributes according to the fraction of it the output cell
+      covers. With reprojection, GDAL uses approximate weights that can differ
+      from overlap measured on the source grid.
 
     A finer output grid does not add any detail about where people live.
 
@@ -257,10 +258,11 @@ def assign_population(
         conservation_tolerance: How far apart two totals may be, as a share
             of the total. The two totals are the population under the footprint,
             and the population after it is lined up with the
-            footprint grid. This only checks the math of moving population onto
-            a new grid. It does not measure how complete or how uncertain the
-            data is. It applies only to raster footprints. The default is
-            ``1e-6``, or ``1e-3`` when reprojection is used.
+            footprint grid. Agreement between totals can hide differences in
+            individual output cells. This tolerance only checks the grid-alignment
+            calculation; it does not assess data completeness or uncertainty.
+            It applies only to raster footprints. The default is ``1e-6``, or
+            ``1e-3`` when reprojection is used.
 
     Returns:
         geopandas.GeoDataFrame | xarray.Dataset: The footprint with the
