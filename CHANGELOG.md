@@ -41,10 +41,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `assign_population()` no longer misses whole cells inside a vector footprint
   whose outline nearly touches itself, such as a corner left by merging shapes
   that sits on another side to within floating-point noise. exactextract
-  marked such cells as outside (isciences/exactextract#200). Shapes are now
-  rounded to a grid a million times finer than a population cell before they
-  are measured. Other totals do not change: all 21,209 National Weather Service
-  zones on LandScan 2024 come out identical.
+  marked such cells as outside (isciences/exactextract#200). Such shapes are
+  now rounded to a grid a million times finer than a population cell, which
+  removes the near-touch, before they are measured. Shapes that rounding would
+  not change in structure are measured as drawn, so other totals do not change:
+  all 21,209 National Weather Service zones on LandScan 2024 come out
+  identical.
 
 ### Removed
 

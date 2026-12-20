@@ -1092,7 +1092,7 @@ def test_the_near_touching_outline_still_fools_exactextract_alone(
 
     When this fails, a new exactextract has fixed
     https://github.com/isciences/exactextract/issues/200, and the rounding in
-    ``FineGrid`` in ``_measurement.py`` may no longer be needed.
+    ``FineGrid.repair`` in ``_measurement.py`` may no longer be needed.
     """
     cell = 1 / 120
     path = write_population(
@@ -1111,24 +1111,21 @@ def test_the_near_touching_outline_still_fools_exactextract_alone(
     assert float(found["sum"].iloc[0]) < expected - 0.5
 
 
-def test_rounding_for_measuring_keeps_the_covered_area() -> None:
-    """Rounding may drop the outline's zero-width spike, but not real area.
+def test_only_outlines_that_rounding_repairs_are_rounded() -> None:
+    """Round the near-touching shape, and leave an ordinary box as drawn.
 
     In the shape from issue #185, the outline runs out to (-81.98, 27.08) and
-    back along the same line. That spike covers no area, so rounding removes
-    it. The box's corner moves to the nearest 1e-9 step.
+    back along the same line. Rounding drops that spike, which covers no area.
+    The box keeps its points when rounded, so it is measured as drawn.
     """
-    cell = 1 / 120
-    shapes = [NEAR_TOUCHING_OUTLINE, box(10.123456789123, 0, 11, 1)]
+    plain = box(10.123456789123, 0, 11, 1)
 
-    rounded = FineGrid.for_cell(cell).round(shapes)
+    repaired = FineGrid.for_cell(1 / 120).repair([NEAR_TOUCHING_OUTLINE, plain])
 
-    # Each point moves less than one 1e-9 step, so the area that changes is
-    # at most a strip that wide along the outline.
-    for original, shape in zip(shapes, rounded, strict=True):
-        changed = shapely.symmetric_difference(original, shape).area
-        assert changed <= original.length * 1e-9
-    assert rounded[1].bounds == (10.123456789, 0.0, 11.0, 1.0)
+    assert len(repaired[0].exterior.coords) < len(NEAR_TOUCHING_OUTLINE.exterior.coords)
+    changed = shapely.symmetric_difference(NEAR_TOUCHING_OUTLINE, repaired[0]).area
+    assert changed <= NEAR_TOUCHING_OUTLINE.length * 1e-9
+    assert repaired[1] is plain
 
 
 def test_a_shape_that_only_just_reaches_data_is_not_cut_off_by_rounding(
@@ -1205,3 +1202,59 @@ def test_a_no_data_shape_does_not_gain_a_rounding_sliver_of_data(
         float(as_drawn["sum"].iloc[0]), abs=1e-12
     )
     assert result["population_data_fraction"].iloc[0] < 1e-12
+
+
+def test_a_tiny_shape_on_a_data_edge_gains_no_data_from_rounding(
+    tmp_path: Path,
+) -> None:
+    """A tiny box next to a cell with data stays over no-data only.
+
+    The cell edge sits at 2**-21 + 2**-25, off the 1e-6 grid for unit cells.
+    """
+    edge = 2**-21 + 2**-25
+    path = write_population(
+        tmp_path / "edge.tif",
+        values=np.array([[-9999.0, 5.0]]),
+        crs="EPSG:3857",
+        transform=from_origin(edge - 1, 1, 1, 1),
+    )
+    footprint = gpd.GeoDataFrame(
+        geometry=[box(edge - 1e-8, 0.49e-6, edge, 0.51e-6)], crs="EPSG:3857"
+    )
+
+    result = assign_population(footprint, path, allow_missing_population_data=True)
+
+    assert np.isnan(result["population"].iloc[0])
+
+
+def test_a_complete_shape_on_an_offset_grid_stays_complete(tmp_path: Path) -> None:
+    """A shape that exactly covers a row of full cells is complete.
+
+    The rows start at y = 0.3333336667, off the 1e-6 grid, so rounding would
+    move the shape 0.003 cells into the no-data row above it.
+    """
+    y0 = 0.3333336667
+    path = write_population(
+        tmp_path / "rows.tif",
+        values=np.vstack([np.full(10_000, -9999.0), np.ones(10_000)]),
+        crs="EPSG:3857",
+        transform=from_origin(0, y0 + 2, 1, 1),
+    )
+    footprint = gpd.GeoDataFrame(geometry=[box(0, y0, 10_000, y0 + 1)], crs="EPSG:3857")
+
+    result = assign_population(footprint, path)
+
+    assert bool(result["population_data_complete"].iloc[0])
+    assert result["population"].iloc[0] == pytest.approx(10_000)
+
+
+def test_a_shape_geos_cannot_round_is_measured_as_drawn() -> None:
+    """One outline GEOS refuses to round must not stop the others."""
+    folded = Polygon([(0, 0), (2, 0), (2, 1), (1, 1), (1, 3), (1, 1), (0, 1)])
+    plain = box(0, 0, 1, 1)
+
+    repaired = FineGrid(1e-9).repair([folded, NEAR_TOUCHING_OUTLINE, plain])
+
+    assert repaired[0] is folded
+    assert len(repaired[1].exterior.coords) < len(NEAR_TOUCHING_OUTLINE.exterior.coords)
+    assert repaired[2] is plain
