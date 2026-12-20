@@ -54,6 +54,19 @@ def test_candidate_checks_use_one_commit_before_publishing() -> None:
     assert "run: make package-check PACKAGE_DIST=dist" in publish
     assert "uses: ./.github/workflows/docs.yaml" in publish
     assert publish.count("needs: [build, release-docs]") == 2
-    assert "needs: [release-docs, publish-pypi]" in publish
-    assert "environment: docs-production" in publish
-    assert "aws s3 sync" not in docs
+    assert "environment: docs-production" not in publish
+
+    assert "needs: publish-pypi" in publish
+    assert 'gh workflow run docs.yaml --repo "$GITHUB_REPOSITORY" --ref main' in publish
+    assert '-f "release_run_id=$GITHUB_RUN_ID"' in publish
+    assert "github.ref == 'refs/heads/main'" in docs
+    assert (
+        'select(.event == "release" and .head_repository.full_name == .repository.full_name)'
+        in docs
+    )
+    assert 'test "$release_workflow" = "$workflow_id"' in docs
+    assert 'select(.name == "Publish to PyPI" and .conclusion == "success")' in docs
+    assert "needs: verify-release" in docs
+    assert "if: needs.verify-release.outputs.published == 'true'" in docs
+    assert "run-id: ${{ inputs.release_run_id }}" in docs
+    assert "environment: docs-production" in docs
