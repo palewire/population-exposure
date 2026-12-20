@@ -30,12 +30,9 @@ if TYPE_CHECKING:
 # forgives that, and is far too small to hide a real sliver of missing ground.
 COVERAGE_TOLERANCE = 1e-4
 
-# A cell, feature or footprint counts as having complete data when the area
-# missing is under this share of one source pixel. Measuring in source pixels
-# keeps the rule the same at any output cell size. Real files hold rounding
-# noise well under a millionth of a pixel (WorldPop does, for example), and one
-# thousandth of a pixel is far too small to hide a real gap in the data.
-# The grid, vector and raster paths all use this one number.
+# Allow rounding noise up to this share of both a source pixel and the area
+# the footprint is expected to have data for. The pixel limit protects large
+# footprints, and the footprint limit protects shapes smaller than a pixel.
 DATA_COMPLETE_TOLERANCE = 0.001
 
 # The largest number just below 1. It stops a share that is not complete from
@@ -263,9 +260,10 @@ class RasterCoverage:
 
         Returns:
             numpy.ndarray: True for each shape whose cells with values add up to
-            its whole area. A tiny gap at the raster edge is forgiven (see
-            ``covered_by_raster``), and so is rounding noise far smaller than one
-            cell. A shape with no cells that have values is never complete.
+            its required area. A tiny gap at the raster edge is forgiven (see
+            ``covered``). Rounding noise up to one thousandth of both the required
+            area and a source cell is also forgiven. A shape with no cells that
+            have values is never complete.
 
         Examples:
             >>> import numpy as np
@@ -281,9 +279,8 @@ class RasterCoverage:
         cell_area = abs(self.dataset.transform.determinant)
         supported = np.asarray(valid_cells, dtype=float) * cell_area
         needed = self.required_data_areas(geometries)
-        return (np.asarray(valid_cells) > 0) & (
-            needed - supported <= DATA_COMPLETE_TOLERANCE * cell_area
-        )
+        tolerance = DATA_COMPLETE_TOLERANCE * np.minimum(cell_area, needed)
+        return (supported > 0) & (needed - supported <= tolerance)
 
     def data_fractions(
         self,
