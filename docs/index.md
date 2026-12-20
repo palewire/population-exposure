@@ -78,7 +78,7 @@ exposed = pe.assign_population(footprints, "/path/to/your/population.tif")
 
 ## Vector geometry footprints
 
-The assignment function accepts [vector maps](https://datacarpentry.github.io/organization-geospatial/02-intro-vector-data.html) as GeoPandas DataFrames with a geometry column.
+The assignment function accepts [vector maps](https://datacarpentry.github.io/organization-geospatial/02-intro-vector-data.html) as [GeoPandas DataFrames](https://geopandas.org/en/stable/docs/reference/api/geopandas.GeoDataFrame.html#geopandas.GeoDataFrame) with a geometry column.
 
 ```python
 # This example uses a local file of boundaries for the 48 contiguous US states.
