@@ -31,7 +31,7 @@
 #
 # - UNOSAT calls its counts preliminary. One is rounded ("about 33 million").
 # - The package's `worldpop-global-1km:2020` selects the unconstrained Global
-#   2000–2020 1 km mosaic. In earlier tests outside this notebook, other
+#   2000-2020 1 km mosaic. In earlier tests outside this notebook, other
 #   population grids gave different totals for the July-August shape (about
 #   21 to 24 million for LandScan and GHS-POP, and about 39 million for GPWv4,
 #   compared with 33.6 million here).
