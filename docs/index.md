@@ -4,7 +4,7 @@ Estimate how many people are in any given area
 
 ## What it does
 
-This open-source Python library calculates the population of vector shapes, raster bands and gridded cells using established scientific techniques.
+This open-source Python library estimates population in vector shapes, raster bands and gridded cells. The [methods page](methods.md) explains the estimates and how to check their coverage and data support.
 
 ```{raw} html
 <div style="width: 100%; height: 780px;">
@@ -53,6 +53,8 @@ exposed.set_index("name")[["population"]]
 The library provides data from the sources below for a variety of years. Use
 the source shorthand and a year to select a dataset. The first use may require
 a large download. Some sources require a key or token to access.
+Use `pe.populations.info("worldpop-global-1km:2020")` to check the reference
+year and meaning of a particular selection.
 
 ```python
 # Add population estimates using the shorthand.
@@ -124,7 +126,7 @@ The assignment function accepts [raster](https://desktop.arcgis.com/en/arcmap/la
 footprints = "louisiana-flood-depth.tif"
 ```
 
-This simulated example shows fictional flood depths in Louisiana.
+This simulated example combines fictional flood depths in Louisiana with WorldPop Global 2020 residential estimates.
 
 ```{image} images/louisiana-flood-depth.png
 :alt: Simulated flood depths across Louisiana, with a scale in inches.
@@ -200,6 +202,7 @@ grid, use `sum_population_to_grid()` with
 `longitude_range=pe.LongitudeRange.STARTS_AT_ZERO` and merge it with a table of
 your cells using pandas, as shown in the next section.
 
+(checked-grid-merge)=
 ## Custom gridded footprints
 
 Some global data sources are distributed as a grid with values spaced at equal steps of longitude and latitude.
@@ -269,7 +272,10 @@ would a grid with different cell centers, such as 0.125, 0.375 and so on against
 0, 0.25 and so on.
 ```
 
-This example could group and count the people in each of the standard UTCI heat-stress categories:
+This example combines WorldPop Global 2020 residential estimates with peak UTCI
+from ERA5 on July 22, 2024 (UTC). The percentages use the estimated population
+of quarter-degree cells with both a population estimate and a heat category.
+Each temperature cutoff starts the hotter category.
 
 | category | people | percent |
 | --- | ---: | ---: |
@@ -300,6 +306,7 @@ table uses. The people counted do not change. With quarter-degree cells:
 ```{toctree}
 :hidden:
 
+methods
 api
 ```
 
@@ -312,7 +319,7 @@ api
 | `population_column` | Name of the population column or raster variable to add. Defaults to `"population"`. |
 | `antimeridian` | `"error"` (default) rejects vector shapes that cross the 180° line. `"split"` fixes them for the calculation only. |
 | `allow_overlaps` | `True` allows vector polygons that overlap each other. |
-| `allow_reprojection` | `True` converts to a matching coordinate system instead of raising an error. Vector and raster footprints only. |
+| `allow_reprojection` | `True` converts to a matching coordinate system. See the {ref}`raster reprojection caveat <population-weighting>`. |
 | `allow_partial_coverage` | `True` allows a footprint that reaches outside the population raster and reports how much was covered. |
 | `allow_missing_population_data` | `True` allows footprints with no population values anywhere under them. The result is `NaN`, not zero. |
 | `footprint_band` | Band number to use, starting at 1, for a raster footprint with more than one band. |
@@ -320,6 +327,7 @@ api
 
 ## Links
 
+- [Methods and limits](methods.md)
 - [API reference](api.md)
 - {ref}`Data credits <data-credits>`
 - [Source code](https://github.com/palewire/population-exposure)
