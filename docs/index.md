@@ -269,10 +269,7 @@ would a grid with different cell centers, such as 0.125, 0.375 and so on against
 0, 0.25 and so on.
 ```
 
-This example combines WorldPop Global 2020 residential estimates with peak UTCI
-from ERA5 on July 22, 2024 (UTC). The percentages use the estimated population
-of quarter-degree cells with both a population estimate and a heat category.
-Each temperature cutoff starts the hotter category.
+This example could group and count the people in each of the UTCI heat-stress categories:
 
 | category | people | percent |
 | --- | ---: | ---: |
