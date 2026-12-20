@@ -46,6 +46,10 @@ _X_NAMES = ("x", "longitude", "lon")
 # and still catches grids whose spacing really changes, such as Gaussian grids.
 _LARGEST_EXACT_FLOAT64 = 2**53
 _SPACING_TOLERANCE = 1e-3
+
+# Ignore rounding noise in stored rotation and shear coefficients relative to
+# the cell size in the same map direction.
+_AFFINE_ROUNDING_TOLERANCE = 1e-12
 # How many of the smallest steps the stored number type can take, at the size of
 # the coordinates, a center may also be off by. A float32 center far from zero,
 # such as 150.005, can be rounded by more than a thousandth of a small cell.
@@ -453,8 +457,8 @@ def _stored_transform(array: xr.DataArray) -> Affine | None:
     """Read the grid stored in the ``GeoTransform`` attribute of ``spatial_ref``.
 
     Results of ``assign_population`` and files written by rioxarray store the
-    grid there. It is returned only when it has no rotation and north is at the
-    top, with every number finite. Whether it still fits the cell centers is checked later, axis by axis,
+    grid there. A finite grid with north at the top provides cell sizes.
+    Whether it still fits the cell centers is checked later, axis by axis,
     because slicing an array keeps the old attribute.
 
     Args:
@@ -462,6 +466,9 @@ def _stored_transform(array: xr.DataArray) -> Affine | None:
 
     Returns:
         The stored transform, or None when there is none or it cannot be used.
+
+    Raises:
+        ValueError: If the stored grid is rotated or sheared.
 
     Examples:
         >>> import xarray as xr
@@ -488,8 +495,15 @@ def _stored_transform(array: xr.DataArray) -> Affine | None:
         return None
     if not np.all(np.isfinite(numbers)):
         return None
-    if transform.b != 0 or transform.d != 0:
-        return None
+    if (
+        abs(transform.b) > abs(transform.a) * _AFFINE_ROUNDING_TOLERANCE
+        or abs(transform.d) > abs(transform.e) * _AFFINE_ROUNDING_TOLERANCE
+    ):
+        raise ValueError(
+            "The footprint DataArray's 'GeoTransform' describes a rotated or "
+            "sheared grid. Warp it to a north-up grid first, for example with "
+            "gdalwarp or rasterio.warp.reproject."
+        )
     if transform.a <= 0 or transform.e >= 0:
         return None
     return transform

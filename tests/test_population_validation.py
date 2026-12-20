@@ -8,12 +8,16 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
+import xarray as xr
 from rasterio import Affine
 from rasterio.transform import from_origin
+from shapely import box
 
+from population_exposure import assign_population
 from population_exposure.populations import _cache, _raster, _sources
 from population_exposure.populations._http import sha256_file
 
@@ -29,6 +33,7 @@ def write_raster(
     nodata: float | None = -9999,
     year: int | None = 2020,
     unit: str | None = None,
+    description: str | None = None,
 ) -> Path:
     """Write a tiny source-validation fixture."""
     with rasterio.open(
@@ -49,6 +54,8 @@ def write_raster(
             dataset.update_tags(1, year=str(year))
         if unit is not None:
             dataset.set_band_unit(1, unit)
+        if description is not None:
+            dataset.set_band_description(1, description)
     return path
 
 
@@ -139,6 +146,188 @@ def test_optional_source_checks_can_be_unspecified(tmp_path: Path) -> None:
 
     assert observed["units"] == "people"
     assert observed["population_total"] == 10.0
+
+
+@pytest.mark.parametrize(
+    ("field", "label"),
+    [
+        ("description", "Population density, persons per square kilometer"),
+        ("long_name", "Population density (people per km²)"),
+        ("long_name", "Population density 2020"),
+        ("long_name", "Gridded population density (2020)"),
+        ("long_name", "Estimated population density"),
+        ("long_name", "Residential population density"),
+        ("long_name", "Population density - persons per square kilometer"),
+        ("band_unit", "people per km2"),
+        ("band_unit", "persons/sq km"),
+        ("band_unit", "1/km²"),
+        ("band_unit", "capita/km²"),
+        ("unit", "persons km−2"),
+        ("unit", "persons.km-2"),
+        ("unit", "people*km^-2"),
+        ("unit", "inhabitants · km⁻²"),
+        ("units", "km^-2"),
+        ("units", "persons per hectare"),
+    ],
+)
+def test_explicit_density_labels_reject_population_raster(
+    tmp_path: Path, field: str, label: str
+) -> None:
+    """Reject a density band description or unit even if semantics say count."""
+    path = write_raster(tmp_path / "population-2020.tif")
+    with rasterio.open(path, "r+") as dataset:
+        if field == "description":
+            dataset.set_band_description(1, label)
+        elif field == "band_unit":
+            dataset.set_band_unit(1, label)
+        else:
+            dataset.update_tags(1, **{field: label})
+
+    with pytest.raises(ValueError, match=r"describes density.*Provide counts"):
+        _raster.validate_catalog_raster(
+            path, tiny_source(), 2020, require_year_marker=True
+        )
+
+
+def test_count_description_can_mention_the_density_source(tmp_path: Path) -> None:
+    """A count band's description may describe how the counts were derived."""
+    path = write_raster(
+        tmp_path / "population-2020.tif",
+        unit="people",
+        description="Population count derived from a population density layer in persons per km²",
+    )
+    with rasterio.open(path, "r+") as dataset:
+        dataset.update_tags(1, long_name="Population count (converted from density)")
+
+    observed = _raster.validate_catalog_raster(
+        path, tiny_source(), 2020, require_year_marker=True
+    )
+
+    assert observed["population_total"] == 10.0
+
+
+@pytest.fixture(params=["vector", "geotiff", "data-array"])
+def assignment_footprint(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> gpd.GeoDataFrame | Path | xr.DataArray:
+    """Create a footprint covering the entire 2-by-2 population grid.
+
+    Args:
+        request: Selects a vector, GeoTIFF, or DataArray footprint.
+        tmp_path: Directory for the GeoTIFF footprint.
+
+    Returns:
+        The footprint in the requested format.
+
+    Examples:
+        Use ``assignment_footprint`` as a pytest fixture to run a test with all
+        three footprint types.
+    """
+    if request.param == "vector":
+        return gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:4326")
+    if request.param == "geotiff":
+        return write_raster(tmp_path / "footprint.tif")
+    return xr.DataArray(
+        np.ones((2, 2)),
+        dims=("latitude", "longitude"),
+        coords={
+            "latitude": [1.5, 0.5],
+            "longitude": [0.5, 1.5],
+            "spatial_ref": xr.DataArray(
+                0, attrs={"crs_wkt": rasterio.CRS.from_epsg(4326).to_wkt()}
+            ),
+        },
+    )
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    ("field", "label"),
+    [
+        ("description", "Population density per square kilometer"),
+        ("description", "Population density [persons/km²]"),
+        ("description", "Population density (persons/km²), 2020"),
+        ("description", "Population density, 2020."),
+        ("description", "Population density (2020 estimate)"),
+        ("description", "Population density (2020 estimate) [capita/km²]"),
+        ("long_name", "Population density (persons/km², 2020)"),
+        ("long_name", "Population density: (persons/km² 2020 estimate)"),
+        (
+            "long_name",
+            "Population density [persons per square kilometer; 2020 estimate]",
+        ),
+        ("band_unit", "(people/km2)"),
+        ("band_unit", "[persons km-2]"),
+        ("long_name", "population_density"),
+        ("long_name", "population_density (persons/km²)"),
+        ("long_name", "population-density"),
+        ("band_unit", "Number of people per square kilometer"),
+        ("band_unit", "Population density (number of people per square kilometer)"),
+    ],
+)
+def test_assignment_rejects_density_band_metadata(
+    assignment_footprint: gpd.GeoDataFrame | Path | xr.DataArray,
+    tmp_path: Path,
+    field: str,
+    label: str,
+) -> None:
+    """Reject a density band label through every assignment route.
+
+    Args:
+        assignment_footprint: A footprint covering the population raster.
+        tmp_path: Directory for the population raster.
+        field: The metadata field to set on the band.
+        label: An explicit density label to use for the band.
+
+    Examples:
+        A band labeled "Population density [persons/km²]" raises ValueError
+        even when its semantics tag says count.
+    """
+    path = write_raster(tmp_path / "population-2020.tif")
+    with rasterio.open(path, "r+") as dataset:
+        if field == "description":
+            dataset.set_band_description(1, label)
+        elif field == "band_unit":
+            dataset.set_band_unit(1, label)
+        else:
+            dataset.update_tags(1, **{field: label})
+
+    with pytest.raises(ValueError, match=r"describes density.*Provide counts"):
+        assign_population(assignment_footprint, path)
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Population count derived from a population density layer in persons per km²",
+        "Population density converted to population count",
+        "Estimated residential population density - converted to counts",
+        "Density-derived population counts",
+        "Population count derived from population_density (persons/km²)",
+    ],
+)
+def test_assignment_accepts_count_description_that_mentions_density(
+    assignment_footprint: gpd.GeoDataFrame | Path | xr.DataArray,
+    tmp_path: Path,
+    description: str,
+) -> None:
+    """Assign a count band whose description mentions a density source.
+
+    Args:
+        assignment_footprint: A footprint covering the population raster.
+        tmp_path: Directory for the population raster.
+        description: A description of how the population counts were made.
+
+    Examples:
+        A count raster totaling ten people assigns all ten when its description
+        says how the counts were derived from density.
+    """
+    path = write_raster(tmp_path / "population-2020.tif", description=description)
+
+    result = assign_population(assignment_footprint, path)
+
+    assert result["population"].sum().item() == pytest.approx(10.0)
 
 
 def test_bad_geotiff_and_year_markers_fail_clearly(tmp_path: Path) -> None:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -16,6 +18,67 @@ if TYPE_CHECKING:
 # been measured at about 1e-4.
 SAME_CRS_CONSERVATION_TOLERANCE = 1e-6
 CROSS_CRS_CONSERVATION_TOLERANCE = 1e-3
+
+
+# Match whole labels or units so that prose about a count raster's source
+# does not get mistaken for the units of the values actually in the band.
+_LENGTH_UNIT = r"(?:km|m|mi|kilomet(?:er|re)s?|met(?:er|re)s?|miles?)"
+_AREA_UNIT = rf"(?:{_LENGTH_UNIT}\s*(?:\^|\*\*)?2|(?:square\s+|sq\.?\s*){_LENGTH_UNIT}|ha|hectares?|acres?)"
+_POPULATION_UNIT = r"(?:(?:number\s+of\s+)?(?:people|persons?|population|inhabitants?|capita|residents?|individuals?))"
+_DENSITY_UNIT = (
+    rf"(?:(?:{_POPULATION_UNIT}|1)?\s*/\s*{_AREA_UNIT}"
+    rf"|(?:{_POPULATION_UNIT}\s+)?per\s+{_AREA_UNIT}"
+    rf"|(?:{_POPULATION_UNIT}(?:\s+|\s*[.*·×]\s*))?"
+    rf"{_LENGTH_UNIT}\s*(?:\^|\*\*)?\s*-\s*2"
+    r"|density)"
+)
+# Recognize common date and estimate qualifiers without consuming free-form
+# descriptions of how the raster was made.
+_DENSITY_QUALIFIER = (
+    r"(?:[0-9]{4}(?:\s+(?:estimates?|est\.?))?|estimates?(?:\s+[0-9]{4})?)"
+)
+_DENSITY_SUFFIX = (
+    rf"(?:\s+{_DENSITY_QUALIFIER}|\s*[,;:]\s*{_DENSITY_QUALIFIER}"
+    rf"|\s*\(\s*{_DENSITY_QUALIFIER}\s*\))"
+)
+_QUALIFIED_DENSITY_UNIT = rf"{_DENSITY_UNIT}(?:{_DENSITY_SUFFIX})?"
+_WRAPPED_DENSITY_UNIT = (
+    rf"(?:\(\s*{_QUALIFIED_DENSITY_UNIT}\s*\)|\[\s*{_QUALIFIED_DENSITY_UNIT}\s*\])"
+)
+_DENSITY_LABEL = re.compile(
+    rf"(?:(?:{_DENSITY_UNIT}|{_WRAPPED_DENSITY_UNIT}|"
+    rf"(?:(?:estimated|gridded|residential|ambient)\s+)*(?:population(?:\s+|-))?density)"
+    rf"(?:{_DENSITY_SUFFIX})?"
+    rf"(?:(?:\s*[,;:–—-]\s*|\s+)(?:{_DENSITY_UNIT}|{_WRAPPED_DENSITY_UNIT})"
+    rf"|{_WRAPPED_DENSITY_UNIT})?"
+    rf"(?:{_DENSITY_SUFFIX})?)\.?"
+)
+
+
+def _describes_density(label: str) -> bool:
+    """Tell if a band label names density or gives units per area.
+
+    Args:
+        label: A band description, long name, or unit string.
+
+    Returns:
+        Whether the label identifies values as density.
+
+    Examples:
+        >>> _describes_density("Population density, persons per square kilometer")
+        True
+        >>> _describes_density(
+        ...     "Population count derived from a layer in persons per km²"
+        ... )
+        False
+    """
+    normalized = (
+        unicodedata.normalize("NFKC", label)
+        .casefold()
+        .replace("−", "-")
+        .replace("_", " ")
+    )
+    return _DENSITY_LABEL.fullmatch(normalized.strip()) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,26 +271,15 @@ class RasterChecks:
             raise ValueError(
                 "The population raster metadata must say population_semantics=count."
             )
-        metadata = " ".join(
-            value
-            for key, value in tags.items()
-            if key in {"description", "long_name", "unit", "units"}
+        labels = (
+            tags.get("description"),
+            tags.get("long_name"),
+            tags.get("unit"),
+            tags.get("units"),
+            *self.dataset.descriptions,
+            *self.dataset.units,
         )
-        unit = self.dataset.units[0] if self.dataset.units else None
-        if unit:
-            metadata = f"{metadata} {unit.lower()}"
-        density_markers = (
-            "density",
-            "people/km",
-            "persons/km",
-            "population/km",
-            "people per square",
-            "persons per square",
-            "population per square",
-            "km-2",
-            "km^-2",
-        )
-        if any(marker in metadata for marker in density_markers):
+        if any(label and _describes_density(label) for label in labels):
             raise ValueError(
                 "The population raster metadata describes density. Provide counts of people instead."
             )
