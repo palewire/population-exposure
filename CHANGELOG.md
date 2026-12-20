@@ -261,12 +261,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   along its own before conversion, so both sides of a shared edge are converted
   the same way and still meet exactly, and their totals add up to their union.
   A shape that only crosses another, or touches it at a point, is left as it
-  was. Overlaps are checked on the shapes as drawn and again after conversion.
-  A shape that holds all of another, such as a duplicate, is always refused.
-  Any other shared piece is forgiven only when it is thinner than rounding
-  error and lies along both shapes' edges, so real overlaps are still refused,
-  including shapes that only land on the same place
-  after conversion, such as longitudes 350 and -10. A shape with a vertex lying
+  was, and with `allow_overlaps=True` every shape is converted on its own as
+  before. Overlaps are checked on the shapes as drawn and again after
+  conversion. A shape or part that holds all of another, such as a duplicate,
+  is always refused. Any other shared piece is forgiven only when it is thinner
+  than rounding error, lies along both shapes' edges, and the two shapes
+  touched before conversion, so real overlaps are still refused, including
+  shapes that only land on the same place after conversion, such as longitudes 350 and -10. A shape with a vertex lying
   on a neighbor's slanted edge is also no longer refused because of rounding.
 - Stop a raster footprint with coarse cells from using huge amounts of memory
   while the population is moved onto it. A piece of the warp that would reach

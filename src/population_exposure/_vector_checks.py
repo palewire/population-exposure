@@ -36,14 +36,45 @@ class OverlapCheck:
     left by rounding along an edge they both draw. A piece counts as that kind
     of sliver only when it is thinner than ``ROUNDING_STEPS`` of the size of
     its coordinates and every corner of it lies on both shapes' edges, within
-    that width. A shape that holds all of the other, such as a duplicate, always
-    overlaps, however small or far from the origin.
+    that width. A shape, or a part of one, that holds all of the other's, such
+    as a duplicate, always overlaps, however small or far from the origin.
 
     Attributes:
         shapes: One shape per feature, all in one coordinate system.
+        touching: The pairs of row positions, smaller first, that may share a
+            rounding sliver. Any other pair overlaps if it shares any area at
+            all. None lets every pair share one.
     """
 
     shapes: list[BaseGeometry]
+    touching: frozenset[tuple[int, int]] | None = None
+
+    @staticmethod
+    def touching_pairs(shapes: list[BaseGeometry]) -> frozenset[tuple[int, int]]:
+        """Return the pairs of shapes that touch or overlap.
+
+        Args:
+            shapes: One shape per feature.
+
+        Returns:
+            frozenset[tuple[int, int]]: Pairs of row positions, smaller first.
+
+        Examples:
+            >>> from shapely.geometry import box
+            >>> sorted(
+            ...     OverlapCheck.touching_pairs(
+            ...         [box(0, 0, 1, 1), box(1, 0, 2, 1), box(5, 5, 6, 6)]
+            ...     )
+            ... )
+            [(0, 1)]
+        """
+        values = np.asarray(shapes, dtype=object)
+        pairs = shapely.STRtree(values).query(values, predicate="intersects")
+        return frozenset(
+            (int(left), int(right))
+            for left, right in zip(pairs[0], pairs[1], strict=True)
+            if left < right
+        )
 
     def reject(self) -> None:
         """Raise an error if any two features overlap.
@@ -85,8 +116,15 @@ class OverlapCheck:
         pairs = shapely.STRtree(values).query(values, predicate="intersects")
         order = np.lexsort((pairs[1], pairs[0]))
         for left, right in zip(pairs[0][order], pairs[1][order], strict=True):
-            if left < right and self.overlap(values[left], values[right]):
-                return int(left), int(right)
+            if left >= right:
+                continue
+            pair = (int(left), int(right))
+            if self.touching is not None and pair not in self.touching:
+                shared = shapely.intersection(values[left], values[right])
+                if shapely.area(shared) > 0:
+                    return pair
+            elif self.overlap(values[left], values[right]):
+                return pair
         return None
 
     @staticmethod
@@ -115,13 +153,52 @@ class OverlapCheck:
         shared = shapely.intersection(first, second)
         if shapely.area(shared) <= 0:
             return False
-        if shapely.covers(first, second) or shapely.covers(second, first):
+        if OverlapCheck.part_holds_part(first, second):
             return True
         return any(
             not OverlapCheck.rounding_sliver(piece, first, second)
             for piece in shapely.get_parts(shared)
             if shapely.area(piece) > 0
         )
+
+    @staticmethod
+    def part_holds_part(first: BaseGeometry, second: BaseGeometry) -> bool:
+        """Say whether a part of one shape holds all of a part of the other.
+
+        Rounding never makes one part a copy of another, so this is always a
+        real overlap, such as a part duplicated in two features.
+
+        Args:
+            first: One shape.
+            second: Another shape.
+
+        Returns:
+            bool: True when either shape, or any part of it, covers a part of
+            the other that shares area with it.
+
+        Examples:
+            >>> from shapely.geometry import MultiPolygon, box
+            >>> small = box(0, 0, 1, 1)
+            >>> OverlapCheck.part_holds_part(
+            ...     MultiPolygon([small, box(5, 5, 6, 6)]),
+            ...     MultiPolygon([small, box(8, 8, 9, 9)]),
+            ... )
+            True
+            >>> OverlapCheck.part_holds_part(box(0, 0, 1, 1), box(1, 0, 2, 1))
+            False
+        """
+        if shapely.covers(first, second) or shapely.covers(second, first):
+            return True
+        firsts = shapely.get_parts(first)
+        seconds = shapely.get_parts(second)
+        pairs = shapely.STRtree(seconds).query(firsts, predicate="intersects")
+        for left, right in zip(pairs[0], pairs[1], strict=True):
+            one, other = firsts[left], seconds[right]
+            if shapely.area(shapely.intersection(one, other)) <= 0:
+                continue
+            if shapely.covers(one, other) or shapely.covers(other, one):
+                return True
+        return False
 
     @staticmethod
     def rounding_sliver(
@@ -371,12 +448,19 @@ class FeatureAudit:
                 )
         return ""
 
-    def reject_overlaps(self) -> None:
+    def reject_overlaps(
+        self, touching: frozenset[tuple[int, int]] | None = None
+    ) -> None:
         """Reject any two features that overlap and share some area.
 
         Neighbors that only share an edge are allowed, even when rounding leaves
         a hair-thin sliver between them. ``OverlapCheck.reject`` raises a
         ``ValueError`` naming the first two overlapping rows.
+
+        Args:
+            touching: The pairs of row positions that touched before
+                conversion. Only they may share a rounding sliver. None lets
+                every pair share one.
 
         Examples:
             >>> from shapely.geometry import box
@@ -390,7 +474,7 @@ class FeatureAudit:
             ...
             ValueError: footprint vector contains overlapping polygons at row positions 0 and 1; pass allow_overlaps=True to calculate independent, non-additive feature totals.
         """
-        OverlapCheck(list(self.geometries)).reject()
+        OverlapCheck(list(self.geometries), touching).reject()
 
     def data_fractions(
         self,

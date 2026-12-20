@@ -20,10 +20,11 @@ import shapely
 from pyproj import Transformer
 from rasterio.transform import from_origin
 from rasterio.warp import transform_bounds
-from shapely.geometry import Polygon, box
+from shapely.geometry import MultiPolygon, Polygon, box
 
 from population_exposure import assign_population
 from population_exposure._crs import transform_geometries
+from population_exposure._vector_checks import OverlapCheck
 
 # California, Arizona and Nevada from the Census Bureau's 2023 state outlines
 # at 1:20 million (cb_2023_us_state_20m), converted to EPSG:4326.
@@ -740,8 +741,19 @@ def test_a_long_thin_real_overlap_is_refused(tmp_path: Path) -> None:
         assign_population(parts, population)
 
 
-def test_a_crossing_shape_leaves_its_neighbor_alone(tmp_path: Path) -> None:
-    """A shape that only crosses another must not change how it is converted."""
+@pytest.mark.parametrize(
+    "crossing",
+    [
+        Polygon([(10.31, 50), (11, 49.5), (11, 50.5)]),
+        Polygon([(10.31, 50), (11, 49.9999), (11, 50.0001)]),
+        Polygon([(10, 50), (10.31, 50), (11, 50), (11, 51), (10, 51)]),
+    ],
+    ids=["steep", "shallow", "shared-edge"],
+)
+def test_allowed_overlaps_leave_each_shape_alone(
+    tmp_path: Path, crossing: Polygon
+) -> None:
+    """With overlaps allowed, no other shape changes how one is converted."""
     population = write_grid(
         tmp_path / "population.tif",
         crs="EPSG:3035",
@@ -753,7 +765,6 @@ def test_a_crossing_shape_leaves_its_neighbor_alone(tmp_path: Path) -> None:
         values[24, 9] = 100_000
         dataset.write(values, 1)
     square = box(10, 49, 12, 50)
-    crossing = Polygon([(10.31, 50), (11, 49.5), (11, 50.5)])
     options = {"allow_reprojection": True, "allow_overlaps": True}
     alone = assign_population(
         gpd.GeoDataFrame(geometry=[square], crs="EPSG:4326"), population, **options
@@ -764,3 +775,29 @@ def test_a_crossing_shape_leaves_its_neighbor_alone(tmp_path: Path) -> None:
         **options,
     )
     assert both["population"].iloc[0] == alone["population"].iloc[0]
+
+
+def test_a_duplicated_part_is_refused(tmp_path: Path) -> None:
+    """A part copied into two features overlaps, however small it is."""
+    small = box(1e7, 0, 1e7 + 1e-7, 1e-7)
+    population = write_one_cell(
+        tmp_path / "population.tif", crs="EPSG:3857", bounds=small.bounds
+    )
+    parts = gpd.GeoDataFrame(
+        geometry=[
+            MultiPolygon([small, box(1e7 + 10, 10, 1e7 + 11, 11)]),
+            MultiPolygon([small, box(1e7 + 12, 10, 1e7 + 13, 11)]),
+        ],
+        crs="EPSG:3857",
+    )
+    with pytest.raises(ValueError, match="overlapping polygons"):
+        assign_population(parts, population, allow_partial_coverage=True)
+
+
+def test_only_shapes_that_touched_may_share_a_rounding_sliver() -> None:
+    """After conversion, a sliver counts only between shapes that touched."""
+    left = Polygon([(0, 0), (1, 0), (1 + 1e-15, 1), (0, 1)])
+    right = box(1, 0, 2, 1)
+    assert OverlapCheck([left, right]).first_overlap() is None
+    assert OverlapCheck([left, right], frozenset({(0, 1)})).first_overlap() is None
+    assert OverlapCheck([left, right], frozenset()).first_overlap() == (0, 1)

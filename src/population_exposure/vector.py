@@ -173,7 +173,11 @@ def assign_vector_population(
             # Check the shapes as drawn first. It is quick, and it is exact.
             OverlapCheck(prepared).reject()
         shapes = _FootprintShapes.convert(
-            prepared, source, population_reader, reprojecting=reprojecting
+            prepared,
+            source,
+            population_reader,
+            reprojecting=reprojecting,
+            share_edges=not allow_overlaps,
         )
         geometries = shapes.on_grid
         if (antimeridian == "split" or reprojecting) and not shapely.is_valid(
@@ -183,8 +187,9 @@ def assign_vector_population(
         audit = FeatureAudit(geometries, population_reader, source.index)
         if not allow_overlaps and reprojecting:
             # Check again on the grid. Shapes far apart as drawn can land on the
-            # same place, such as longitudes 350 and -10.
-            audit.reject_overlaps()
+            # same place, such as longitudes 350 and -10. Only shapes that
+            # touched as drawn may share a rounding sliver.
+            audit.reject_overlaps(OverlapCheck.touching_pairs(prepared))
         population_total = check.total(population_reader, resolved_population, seen)
         population_metadata = resolved_population.metadata_for(
             population_reader,
@@ -407,13 +412,16 @@ class _FootprintShapes:
         population: DatasetReader,
         *,
         reprojecting: bool,
+        share_edges: bool = True,
     ) -> Self:
         """Move the prepared shapes onto the population grid.
 
-        Before converting, each shape takes the corners of its neighbors that lie
-        on its own boundary, so two neighbors have the same points along the
+        Before converting, each shape takes the corners of neighbors whose edge
+        runs along its own, so two neighbors have the same points along the
         edge they share. Points are then added and moved the same way on both
         sides, and the converted neighbors still meet without a gap or overlap.
+        When overlaps are allowed, each shape is converted on its own instead,
+        so no feature's result depends on another's.
 
         Args:
             prepared: The shapes as drawn, from ``prepare``.
@@ -421,6 +429,8 @@ class _FootprintShapes:
             population: The open population raster.
             reprojecting: True when the coordinate systems differ and the caller
                 allowed automatic conversion.
+            share_edges: True to give neighbors the same points along their
+                shared edges first. Pass False when overlaps are allowed.
 
         Returns:
             _FootprintShapes: The prepared and converted shapes, one of each per
@@ -441,7 +451,7 @@ class _FootprintShapes:
         if not reprojecting:
             return cls(prepared, prepared)
         converted = transform_geometries(
-            _share_edge_points(prepared),
+            _share_edge_points(prepared) if share_edges else prepared,
             source_crs=footprint.crs,
             target_crs=population.crs,
             tolerance=boundary_tolerance(population),
