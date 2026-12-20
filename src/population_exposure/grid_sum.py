@@ -45,10 +45,15 @@ if TYPE_CHECKING:
 _EDGE_ROUNDING = 1e-9
 
 
-# How far a raster may reach past -180 or 180 degrees and still count as
-# sitting inside the usual turn of longitude. Real files stop a hair short of
-# the date line or run a hair past it.
+# Allow for rounding in world rasters that extend a little past a full turn.
 _WORLD_ROUNDING = 1e-6
+
+# A sparse quarter-degree grid used about 85 extra bytes per output cell.
+# A dense two-degree grid processed in one chunk used about 2 KiB extra per
+# cell. Allow headroom for frame copies, extraction and geometry processing.
+_GRID_MEMORY_BUDGET = 1024**3
+_BYTES_PER_GRID_CELL = 128
+_BYTES_PER_CHUNK_CELL = 3072
 
 # How close to the end of a longitude range a longitude may be, in degrees, and
 # still count as sitting on it.
@@ -200,13 +205,9 @@ class LongitudeRange(StrEnum):
             >>> LongitudeRange.STARTS_AT_ZERO.apply(grid, 0.25)["longitude"].tolist()
             [0.0, 180.0]
         """
-        moved = self.renumber(frame["longitude"].to_numpy(dtype="float64"))
-        whole_cells = np.rint(moved / cell_size) * cell_size
-        # Only floating-point noise is cleaned up. When a full turn is not a
-        # whole number of cells (360 degrees is not a whole number of 7 degree
-        # cells), the columns keep the numbers they were moved to.
-        is_noise = np.abs(whole_cells - moved) <= _RANGE_ROUNDING
-        longitudes = np.where(is_noise & self.fits(whole_cells), whole_cells, moved)
+        longitudes = self._labels(
+            frame["longitude"].to_numpy(dtype="float64"), cell_size
+        )
         return (
             frame.assign(longitude=longitudes)
             .sort_values(
@@ -214,6 +215,27 @@ class LongitudeRange(StrEnum):
             )
             .reset_index(drop=True)
         )
+
+    def _labels(self, centers: np.ndarray, cell_size: float) -> np.ndarray:
+        """Number the cell centers in this range, with exact labels for joins.
+
+        Args:
+            centers: The cell centers in degrees.
+            cell_size: The nominal width of a cell, in degrees.
+
+        Returns:
+            numpy.ndarray: A label for each center, in the original order.
+
+        Examples:
+            >>> LongitudeRange.STARTS_AT_ZERO._labels(np.array([-0.1]), 0.1).tolist()
+            [359.90000000000003]
+        """
+        moved = self.renumber(centers)
+        whole_cells = np.rint(moved / cell_size) * cell_size
+        # Only floating-point noise is cleaned up. When a full turn is not a
+        # whole number of cells, the columns keep the numbers they were moved to.
+        is_noise = np.abs(whole_cells - moved) <= _RANGE_ROUNDING
+        return np.where(is_noise & self.fits(whole_cells), whole_cells, moved)
 
 
 class GridOptions(BaseModel):
@@ -292,6 +314,36 @@ class GridOptions(BaseModel):
         return value
 
 
+def _check_grid_memory(options: GridOptions) -> None:
+    """Reject a grid whose estimated working memory exceeds the budget.
+
+    Args:
+        options: The grid choices.
+
+    Raises:
+        ValueError: If the grid would exceed the memory budget.
+
+    Examples:
+        >>> _check_grid_memory(GridOptions(cell_size=0.25))
+    """
+    columns = 360.0 / options.cell_size
+    rows = 180.0 / options.cell_size
+    if math.isfinite(columns) and math.isfinite(rows):
+        # Each pole or end of the turn can leave a partial cell.
+        width = math.ceil(columns) + 1
+        height = math.ceil(rows) + 1
+        output_bytes = width * height * _BYTES_PER_GRID_CELL
+        chunk_bytes = (
+            width * min(height, options.rows_per_chunk) * _BYTES_PER_CHUNK_CELL
+        )
+        if output_bytes + chunk_bytes <= _GRID_MEMORY_BUDGET:
+            return
+    raise ValueError(
+        "The grid would exceed the estimated 1 GiB memory budget. "
+        "Increase cell_size, or reduce rows_per_chunk to use less working memory."
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _Axis:
     """The cells along one direction of the grid.
@@ -346,20 +398,14 @@ class _CellLayout:
     """Where every grid cell sits, with the raster's bounds.
 
     Args:
-        longitudes: The cells from west to east.
+        longitudes: The output labels and cell edges. The edges are shifted
+            to the raster's turn and may extend past the end of that turn.
         latitudes: The cells from north to south.
-        wraps: True when the last column also covers the first.
-        bounds: West, south, east and north edges of the span the grid
-            covers. This is the whole globe: a full turn of longitude starting
-            at -180, or at the raster's west edge when the raster reaches
-            outside -180 to 180.
         raster_bounds: West, south, east and north edges of the raster.
     """
 
     longitudes: _Axis
     latitudes: _Axis
-    wraps: bool
-    bounds: tuple[float, float, float, float]
     raster_bounds: tuple[float, float, float, float]
 
     @classmethod
@@ -380,24 +426,29 @@ class _CellLayout:
         Raises:
             ValueError: If the raster is not in longitude and latitude, if it
                 is tilted (rotated or sheared) instead of having north at the
-                top.
+                top, if it uses a non-Greenwich prime meridian, or if it spans
+                more than 360 degrees of longitude.
 
         Examples:
             >>> import rasterio
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
             ...     _CellLayout.for_raster(raster, GridOptions(cell_size=0.25))
         """
+        crs = None if raster.crs is None else CRS.from_wkt(raster.crs.to_wkt())
         circle = (
             None
-            if raster.crs is None
-            else LongitudeCircle.from_crs(
-                CRS.from_wkt(raster.crs.to_wkt()), parameter="population"
-            )
+            if crs is None
+            else LongitudeCircle.from_crs(crs, parameter="population")
         )
         if circle is None or not math.isclose(circle.half_turn, 180.0, abs_tol=1e-9):
             raise ValueError(
                 "The population raster must use longitude and latitude in degrees "
                 "to be added up onto a grid."
+            )
+        meridian = None if crs is None else crs.prime_meridian
+        if meridian is None or meridian.longitude != 0.0:
+            raise ValueError(
+                "The population raster must use Greenwich as its prime meridian."
             )
         if raster.transform.b != 0 or raster.transform.d != 0:
             raise ValueError(
@@ -405,33 +456,35 @@ class _CellLayout:
                 "top can be added up onto a grid."
             )
         west, south, east, north = raster.bounds
-        # The grid always covers the whole globe. A raster inside the usual
-        # -180 to 180 turn gets that turn. One that sits in another turn, such
-        # as 0 to 360, gets a full turn that starts at its own west edge.
-        in_usual_turn = (
-            west >= -180.0 - _WORLD_ROUNDING and east <= 180.0 + _WORLD_ROUNDING
-        )
-        turn_start = -180.0 if in_usual_turn else west
-        longitudes = _Axis.cover(turn_start, turn_start + 360.0, options)
+        if east - west > 360.0 + _WORLD_ROUNDING:
+            raise ValueError(
+                "The population raster spans more than 360 degrees of longitude."
+            )
+        longitudes = _Axis.cover(-180.0, 180.0, options)
         latitudes = _Axis.cover(-90.0, 90.0, options)
         latitudes = _Axis(latitudes.edges[::-1], latitudes.centers[::-1])
-        # When the first and last columns are centered a full turn (360 degrees)
-        # apart, they are the two halves of one column, at opposite ends of the
-        # raster. That holds for a raster that runs once round the globe from
-        # any starting longitude, and for one that stops a little short of it.
-        wraps = len(longitudes.centers) > 1 and math.isclose(
+        # Join the two halves of a date-line cell before shifting the edges.
+        # The labels stay fixed regardless of how the raster stores longitude.
+        if len(longitudes.centers) > 1 and math.isclose(
             longitudes.centers[-1] - longitudes.centers[0],
             360.0,
-            abs_tol=_RANGE_ROUNDING,
-        )
-        if wraps:
+            rel_tol=0.0,
+            abs_tol=2 * _RANGE_ROUNDING,
+        ):
+            longitudes.edges[0, 0] = longitudes.edges[-1, 0] - 360.0
             longitudes = _Axis(longitudes.edges[:-1], longitudes.centers[:-1])
+        edges = longitudes.edges
+        if len(edges) == 1:
+            edges = np.array([[west, max(west + 360.0, east)]])
+        else:
+            # Shift both edges by the same amount, then split cells as needed
+            # where the raster's longitude range wraps.
+            turns = np.floor((edges[:, 0] - west) / 360.0)
+            edges = edges - turns[:, None] * 360.0
+        labels = options.longitude_range._labels(longitudes.centers, options.cell_size)
+        order = np.argsort(labels, kind="stable")
         return cls(
-            longitudes,
-            latitudes,
-            wraps,
-            (turn_start, -90.0, turn_start + 360.0, 90.0),
-            (west, south, east, north),
+            _Axis(edges[order], labels[order]), latitudes, (west, south, east, north)
         )
 
     def chunks(self, rows: int) -> Iterator[range]:
@@ -446,7 +499,7 @@ class _CellLayout:
         Examples:
             >>> axis = _Axis.cover(0.0, 3.0, GridOptions(cell_size=1.0))
             >>> box_ = (0.0, 0.0, 3.0, 3.0)
-            >>> layout = _CellLayout(axis, axis, False, box_, box_)
+            >>> layout = _CellLayout(axis, axis, box_)
             >>> [list(run) for run in layout.chunks(2)]
             [[0, 1], [2, 3]]
         """
@@ -468,20 +521,14 @@ class _CellLayout:
         Examples:
             >>> axis = _Axis.cover(0.0, 2.0, GridOptions(cell_size=1.0))
             >>> box_ = (0.0, 0.0, 2.0, 2.0)
-            >>> positions, shapes = _CellLayout(axis, axis, False, box_, box_).reached(
-            ...     range(0, 1)
-            ... )
+            >>> positions, shapes = _CellLayout(axis, axis, box_).reached(range(0, 1))
             >>> positions.tolist()
             [0, 1, 2]
         """
         west, south, east, north = self.raster_bounds
         lon = self.longitudes.edges
         lat = self.latitudes.edges[list(rows)]
-        in_columns = (lon[:, 1] > west) & (lon[:, 0] < east)
-        if self.wraps:
-            # The cell on the seam also holds a sliver at the east end.
-            sliver_west = lon[-1][1]
-            in_columns[0] |= sliver_west < east and self.bounds[2] > west
+        in_columns = (lon[:, 0] < east) | (lon[:, 1] > west + 360.0)
         in_rows = (lat[:, 1] > south) & (lat[:, 0] < north)
         grid = np.outer(in_rows, in_columns)
         reached = np.flatnonzero(grid.ravel())
@@ -509,25 +556,25 @@ class _CellLayout:
         Examples:
             >>> axis = _Axis.cover(0.0, 2.0, GridOptions(cell_size=1.0))
             >>> box_ = (0.0, 0.0, 2.0, 2.0)
-            >>> _CellLayout(axis, axis, False, box_, box_).footprint(0, 0).bounds
+            >>> _CellLayout(axis, axis, box_).footprint(0, 0).bounds
             (0.0, 0.0, 0.5, 0.5)
         """
         west, east = self.longitudes.edges[column]
         south, north = self.latitudes.edges[row]
-        # A raster may hang a hair past the edge of the turn (a pixel that
-        # ends at 180.0000005, say). The cells at the ends reach out to hold
-        # that sliver, so no people are lost.
         raster_west, _, raster_east, _ = self.raster_bounds
-        if column == 0:
-            west = min(west, raster_west)
-        if not self.wraps and column == len(self.longitudes.centers) - 1:
-            east = max(east, raster_east)
-        main: Polygon = box(west, south, east, north)
-        if self.wraps and column == 0:
-            sliver_west = self.longitudes.edges[-1][1]
-            sliver = box(sliver_west, south, max(self.bounds[2], raster_east), north)
-            return MultiPolygon([main, sliver])
-        return main
+        seam = raster_west + 360.0
+        if east <= seam or len(self.longitudes.edges) == 1:
+            # Keep a tiny overhang from rounding at the end of a full turn.
+            main: Polygon = box(
+                west, south, max(east, raster_east) if east == seam else east, north
+            )
+            return main
+        return MultiPolygon(
+            [
+                box(west, south, max(seam, raster_east), north),
+                box(raster_west, south, east - 360.0, north),
+            ]
+        )
 
 
 class GridSums:
@@ -537,8 +584,6 @@ class GridSums:
         raster: An open population raster in degrees.
         layout: Where the grid cells sit.
         rows_per_chunk: How many rows of cells to handle at one time.
-        longitude_range: Which range of numbers the longitudes run through.
-        cell_size: Width of each grid cell, in degrees.
 
     Examples:
         >>> GridSums.__name__
@@ -550,8 +595,6 @@ class GridSums:
         raster: DatasetReader,
         layout: _CellLayout,
         rows_per_chunk: int,
-        longitude_range: LongitudeRange,
-        cell_size: float,
     ) -> None:
         """Remember the raster and the grid.
 
@@ -559,8 +602,6 @@ class GridSums:
             raster: An open population raster in degrees.
             layout: Where the grid cells sit.
             rows_per_chunk: How many rows of cells to handle at one time.
-            longitude_range: Which range of numbers the longitudes run through.
-            cell_size: Width of each grid cell, in degrees.
 
         Examples:
             >>> GridSums.__init__.__name__
@@ -569,8 +610,6 @@ class GridSums:
         self.raster = raster
         self.layout = layout
         self.rows_per_chunk = rows_per_chunk
-        self.longitude_range = longitude_range
-        self.cell_size = cell_size
 
     def frame(self) -> pd.DataFrame:
         """Add up every row of cells and join the answers.
@@ -586,9 +625,7 @@ class GridSums:
             'frame'
         """
         parts = [self._chunk(rows) for rows in self.layout.chunks(self.rows_per_chunk)]
-        return self.longitude_range.apply(
-            pd.concat(parts, ignore_index=True), self.cell_size
-        )
+        return pd.concat(parts, ignore_index=True)
 
     def _chunk(self, rows: range) -> pd.DataFrame:
         """Add up one run of rows of cells.
@@ -704,7 +741,10 @@ def sum_population_to_grid(
     the poles are half cells. The column on the date line covers -180.125 to
     -179.875 for 0.25 degree cells. Its western half is past the edge of the
     globe, so the matching sliver at the eastern end is added to it, and the
-    date line is one column, never two.
+    date line is one column, never two. When the cell size does not divide
+    360 degrees evenly, cells at the date line can be narrower and keep their
+    usual labels. The grid is fixed in place even if the raster stores
+    longitudes a full turn away.
 
     Missing is never confused with zero. A cell with no population data at all
     is ``NaN``, whether the source has no-data there, such as ocean, or does not
@@ -726,13 +766,15 @@ def sum_population_to_grid(
     Args:
         population: A population GeoTIFF path, a ``PopulationGrid``, or a
             catalog choice such as the ones ``assign_population`` accepts. It
-            must have one band and use longitude and latitude in degrees.
+            must have one band and use longitude and latitude in degrees with
+            Greenwich as its prime meridian.
         cell_size: Width and height of each grid cell, in degrees.
         longitude_range: Which range of numbers the longitudes run through, as a
             ``LongitudeRange`` choice or its text value, such as
             ``"starts_at_zero"``. The people in each cell do not change.
         rows_per_chunk: How many rows of grid cells to add up at one time.
-            Smaller numbers use less memory.
+            Smaller numbers use less memory. The estimated memory for the
+            result and its processing chunks must fit in 1 GiB.
 
     Returns:
         pd.DataFrame: One row per cell, from north to south and, within a row,
@@ -773,6 +815,7 @@ def sum_population_to_grid(
         longitude_range=longitude_range,
         rows_per_chunk=rows_per_chunk,
     )
+    _check_grid_memory(options)
     resolved = ResolvedPopulation.from_input(population)
     source = normalize_raster_source(resolved.source, parameter="population")
     check = PopulationCheck()
@@ -785,8 +828,6 @@ def sum_population_to_grid(
             raster,
             layout,
             options.rows_per_chunk,
-            options.longitude_range,
-            options.cell_size,
         )
         frame = cells.frame()
     problem = _problem_with_cells(frame, layout, source_total)

@@ -275,6 +275,40 @@ def test_projected_raster_is_refused(tmp_path: Path) -> None:
         sum_population_to_grid(path)
 
 
+def test_raster_with_a_non_greenwich_prime_meridian_is_refused(tmp_path: Path) -> None:
+    """A degree-based raster with a Paris meridian cannot use Greenwich labels."""
+    path = tmp_path / "paris.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=1,
+        width=1,
+        count=1,
+        dtype="int32",
+        crs="+proj=longlat +ellps=WGS84 +pm=paris",
+        transform=from_origin(0, 1, 1, 1),
+    ) as dataset:
+        dataset.write(np.ones((1, 1), dtype="int32"), 1)
+    with pytest.raises(ValueError, match="Greenwich as its prime meridian"):
+        sum_population_to_grid(path)
+
+
+@pytest.mark.parametrize("cell_size", [0.01, 1e-6, 5e-324])
+def test_oversized_grids_are_refused_before_opening_the_raster(
+    tmp_path: Path, cell_size: float
+) -> None:
+    """Even the smallest positive float gives a clear memory error."""
+    with pytest.raises(ValueError, match=r"1 GiB memory budget.*Increase cell_size"):
+        sum_population_to_grid(tmp_path / "missing.tif", cell_size=cell_size)
+
+
+def test_oversized_chunks_are_refused_before_opening_the_raster(tmp_path: Path) -> None:
+    """Keeping all quarter-degree coverage geometries at once is too large."""
+    with pytest.raises(ValueError, match=r"1 GiB memory budget.*reduce rows_per_chunk"):
+        sum_population_to_grid(tmp_path / "missing.tif", rows_per_chunk=10_000)
+
+
 def test_options_have_defaults() -> None:
     """The options model fills in the defaults."""
     options = GridOptions(cell_size=0.25)
@@ -788,6 +822,89 @@ def test_a_cell_size_that_does_not_divide_a_full_turn_has_no_repeated_names(
     assert not frame.duplicated(["longitude", "latitude"]).any()
     assert frame.population.sum() == values.sum()
     assert longitude_range.fits(frame.longitude.to_numpy()).all()
+
+
+@pytest.mark.parametrize("cell_size", [0.25, 7.0])
+@pytest.mark.parametrize("longitude_range", list(LongitudeRange))
+def test_longitude_storage_does_not_move_the_grid(
+    tmp_path: Path, cell_size: float, longitude_range: LongitudeRange
+) -> None:
+    """A shifted raster lands in the same physical cells, including by the seam."""
+    reference = None
+    for turn in (0, -1, 1):
+        path = tmp_path / f"turn_{turn}.tif"
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            height=1,
+            width=182,
+            count=1,
+            dtype="int32",
+            crs="EPSG:4326",
+            transform=from_origin(-1 + 360 * turn, 1, 1, 1),
+            nodata=NODATA,
+        ) as dataset:
+            values = np.full((1, 182), NODATA, dtype="int32")
+            values[0, [1, 180, 181]] = [100, 20, 30]
+            dataset.write(values, 1)
+        frame = sum_population_to_grid(
+            path, cell_size=cell_size, longitude_range=longitude_range
+        )
+        assert frame.population.sum() == 150
+        if cell_size == 7.0:
+            assert cell(frame, 0.0, 0.0).population == 100
+        if reference is None:
+            reference = frame
+        else:
+            pd.testing.assert_frame_equal(frame, reference)
+
+
+@pytest.mark.parametrize("west", [179.0 - 1e-8, 179.0, 179.0 + 1e-8])
+def test_whole_turn_with_rounding_at_a_cell_edge(tmp_path: Path, west: float) -> None:
+    """A tiny world-raster overhang is counted once in any longitude encoding."""
+    width = 360
+    values = np.ones((1, width), dtype="int32")
+    values[0, [0, -1]] = [15, 100]
+    reference = None
+    for turn in (0, -1, 1):
+        path = tmp_path / f"world_{turn}.tif"
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            height=1,
+            width=width,
+            count=1,
+            dtype="int32",
+            crs="EPSG:4326",
+            transform=from_origin(west + 360 * turn, 1, 1 + 1e-9, 1),
+        ) as dataset:
+            dataset.write(values, 1)
+        frame = sum_population_to_grid(path, cell_size=2.0)
+        assert frame.population.sum() == pytest.approx(values.sum(), abs=1e-5)
+        if reference is None:
+            reference = frame
+        else:
+            pd.testing.assert_frame_equal(frame, reference, atol=1e-9, rtol=1e-9)
+
+
+def test_raster_with_more_than_a_full_turn_is_refused(tmp_path: Path) -> None:
+    """A raster with repeated longitude cannot be treated as a single world."""
+    path = write_world(tmp_path / "too_wide.tif", np.ones((1, 2), dtype="int32"))
+    with rasterio.open(path, "r+") as raster:
+        raster.transform = from_origin(-180, 90, 181, 180)
+    with pytest.raises(ValueError, match="spans more than 360 degrees"):
+        sum_population_to_grid(path, cell_size=7.0)
+
+
+def test_longitude_options_relabel_the_same_seven_degree_cells(one_degree) -> None:
+    """A non-dividing step leaves the physical seam fixed across label choices."""
+    path, _ = one_degree
+    reference = sum_population_to_grid(path, cell_size=7.0)
+    for style in (LongitudeRange.STARTS_AT_ZERO, LongitudeRange.ENDS_AT_180):
+        frame = sum_population_to_grid(path, cell_size=7.0, longitude_range=style)
+        pd.testing.assert_frame_equal(frame, style.apply(reference, 7.0))
 
 
 QUARTER_DEGREE_STARTS = {
