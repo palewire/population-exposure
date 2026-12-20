@@ -92,10 +92,11 @@ That starts as a set of polygons that we will mesh against the population data l
 :width: 100%
 ```
 
-Download the LandScan Global 2020 GeoTIFF from [ORNL](https://landscan.ornl.gov/) and pass its path to the assignment function.
+That's passed into the assignment function with the slug for one of our population sources.
 
 ```python
-exposed = pe.assign_population(footprints, "landscan-global-2020.tif")
+# Here we add 2020 population estimates from LandScan.
+exposed = pe.assign_population(footprints, "landscan-global:2020")
 ```
 
 That returns a DataFrame with a population column estimating each polygon.
