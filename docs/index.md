@@ -171,16 +171,16 @@ import xarray as xr
 from rasterio.crs import CRS
 
 # Read one layer from your file, here we reduce the daily high from an hourly file
-# The array must have exactly two dimensions, named `y` and `x`, `latitude` and `longitude`, or `lat` and `lon`. 
+# The array must have exactly two dimensions, named `y` and `x`, `latitude` and `longitude`, or `lat` and `lon`.
 footprints = xr.open_dataset("heat.nc")["utci"].sel(time="2024-07-22").max("time")
 
 # Say which map system the coordinates use. The package never guesses it.
-footprints = heat.assign_coords(
+footprints = footprints.assign_coords(
     spatial_ref=xr.DataArray(0, attrs={"crs_wkt": CRS.from_epsg(4326).to_wkt()})
 )
 
 # Estimate the population like any other footprint
-exposed = pe.assign_population(heat, "worldpop-global-1km:2020")
+exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 ```
 
 Some global grids run from 0 to 360 degrees of longitude, while population rasters run from -180 to 180.
@@ -188,11 +188,15 @@ Passed straight in, such a grid hangs half off the population raster and is refu
 coverage. For a regional slice, renumber the longitudes first:
 
 ```python
-footprints = footprints.assign_coords(longitude=(heat.longitude + 180) % 360 - 180)
+footprints = footprints.assign_coords(
+    longitude=(footprints.longitude + 180) % 360 - 180
+)
 footprints = footprints.sortby("longitude")
 ```
 
-For a whole-globe grid, use `sum_population_to_grid()` with
+The raster route does not wrap cells around the date line, so the edge
+columns of a whole-globe grid hang off the population raster. For a whole-globe
+grid, use `sum_population_to_grid()` with
 `longitude_range=pe.LongitudeRange.STARTS_AT_ZERO` and merge it with a table of
 your cells using pandas, as shown in the next section.
 
@@ -281,6 +285,17 @@ Which could then be filtered to the highest category and plotted on the map.
 :alt: Estimated residential population in cells with peak UTCI at or above 46 degrees Celsius on July 22, 2024.
 :width: 100%
 ```
+
+### Longitude ranges
+
+The `longitude_range` option sets how the cells are numbered. Pick the one your
+table uses. The people counted do not change. With quarter-degree cells:
+
+| Option | Longitudes run | Date line column |
+| --- | --- | ---: |
+| `STARTS_AT_MINUS_180` (default) | -180.0 to 179.75 | -180.0 |
+| `ENDS_AT_180` | -179.75 to 180.0 | 180.0 |
+| `STARTS_AT_ZERO` | 0.0 to 359.75 | 180.0 |
 
 ```{toctree}
 :hidden:
