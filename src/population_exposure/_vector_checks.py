@@ -27,6 +27,9 @@ _REPORTED_ROWS = 5
 # Rounding moves a point by about this share of the size of its coordinates. A
 # shared piece no wider than that, on average, is rounding along a shared edge.
 ROUNDING_SHARE = 1e-9
+# A conversion sliver between neighbors is forgiven only while it stays below
+# this share of the smaller neighbor's area.
+SLIVER_SHARE = 0.01
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,12 +45,45 @@ class OverlapCheck:
     Attributes:
         shapes: One shape per feature, all in the same coordinate system.
         allowed_width: The widest a shared piece may be, on average, in the units
-            of the coordinate system, before it counts as an overlap. Rounding
-            error is always allowed on top of it.
+            of the coordinate system, before it counts as an overlap. It applies
+            only to the pairs in ``neighbors``, and only while all they share is
+            below ``SLIVER_SHARE`` of the smaller shape. Rounding error is
+            always allowed for every pair.
+        neighbors: The pairs of row positions, smaller first, that may use
+            ``allowed_width``.
     """
 
     shapes: list[BaseGeometry]
     allowed_width: float = 0.0
+    neighbors: frozenset[tuple[int, int]] = frozenset()
+
+    @staticmethod
+    def touching_pairs(shapes: Sequence[BaseGeometry]) -> frozenset[tuple[int, int]]:
+        """Return the pairs of shapes that touch or share an edge.
+
+        Args:
+            shapes: One shape per feature.
+
+        Returns:
+            frozenset[tuple[int, int]]: The row positions of each touching pair,
+            smaller first.
+
+        Examples:
+            >>> from shapely.geometry import box
+            >>> sorted(
+            ...     OverlapCheck.touching_pairs(
+            ...         [box(0, 0, 1, 1), box(1, 0, 2, 1), box(5, 5, 6, 6)]
+            ...     )
+            ... )
+            [(0, 1)]
+        """
+        values = np.asarray(list(shapes), dtype=object)
+        pairs = shapely.STRtree(values).query(values, predicate="intersects")
+        return frozenset(
+            (int(left), int(right))
+            for left, right in zip(pairs[0], pairs[1], strict=True)
+            if left < right
+        )
 
     def first_overlap(self) -> tuple[int, int] | None:
         """Return the row positions of the first two overlapping shapes.
@@ -62,40 +98,60 @@ class OverlapCheck:
             >>> OverlapCheck([box(0, 0, 2, 2), box(1, 1, 3, 3)]).first_overlap()
             (0, 1)
             >>> OverlapCheck(
-            ...     [box(0, 0, 1, 1), box(0.99, 0, 2, 1)], allowed_width=0.1
+            ...     [box(0, 0, 1, 1), box(0.999, 0, 2, 1)],
+            ...     allowed_width=0.1,
+            ...     neighbors=frozenset({(0, 1)}),
             ... ).first_overlap()
+            >>> OverlapCheck(
+            ...     [box(0, 0, 1, 1), box(0.999, 0, 2, 1)], allowed_width=0.1
+            ... ).first_overlap()
+            (0, 1)
         """
         values = np.asarray(self.shapes, dtype=object)
         pairs = shapely.STRtree(values).query(values, predicate="intersects")
         for left, right in zip(pairs[0], pairs[1], strict=True):
-            if left < right and self._overlap(values[left], values[right]):
+            if left >= right:
+                continue
+            allowed = (
+                self.allowed_width if (int(left), int(right)) in self.neighbors else 0.0
+            )
+            if self._overlap(values[left], values[right], allowed):
                 return int(left), int(right)
         return None
 
-    def _overlap(self, first: BaseGeometry, second: BaseGeometry) -> bool:
-        """Say whether two shapes share a piece wider than the allowance.
+    @staticmethod
+    def _overlap(first: BaseGeometry, second: BaseGeometry, allowed: float) -> bool:
+        """Say whether two shapes share more than a sliver.
 
         Args:
             first: One shape.
             second: Another shape.
+            allowed: The widest a shared piece may be, on average, on top of
+                rounding error. When it is above 0, all the pair shares must also
+                stay below ``SLIVER_SHARE`` of the smaller shape.
 
         Returns:
-            bool: True when some shared piece is wider, on average, than
-            ``allowed_width`` plus rounding error.
+            bool: True when the shapes share more than the allowance.
 
         Examples:
             >>> from shapely.geometry import box
-            >>> OverlapCheck([])._overlap(box(0, 0, 2, 2), box(1, 1, 3, 3))
+            >>> OverlapCheck._overlap(box(0, 0, 2, 2), box(1, 1, 3, 3), 0.0)
             True
-            >>> OverlapCheck([])._overlap(box(0, 0, 1, 1), box(1, 0, 2, 1))
+            >>> OverlapCheck._overlap(box(0, 0, 1, 1), box(1, 0, 2, 1), 0.0)
             False
+            >>> OverlapCheck._overlap(box(0, 0, 1, 1), box(0.5, 0, 0.6, 1), 1.0)
+            True
         """
         shared = shapely.intersection(first, second)
-        if shapely.area(shared) <= 0:
+        shared_area = shapely.area(shared)
+        if shared_area <= 0:
             return False
+        smaller = min(shapely.area(first), shapely.area(second))
+        if allowed > 0 and shared_area > SLIVER_SHARE * smaller:
+            return True
         bounds = np.abs(np.concatenate([first.bounds, second.bounds]))
         rounding = ROUNDING_SHARE * max(float(bounds.max()), 1.0)
-        limit = self.allowed_width + rounding
+        limit = allowed + rounding
         for piece in shapely.get_parts(shared):
             area = shapely.area(piece)
             if area > 0 and 2 * area / shapely.length(piece) > limit:
@@ -328,11 +384,13 @@ class FeatureAudit:
 
         1. As drawn (``prepared``), where only rounding error is forgiven. This
            catches every real overlap, however narrow.
-        2. On the population grid (``geometries``), where a sliver up to
-           ``conversion_allowance`` wide is also forgiven, because converting
-           two neighbors can bend their shared edge differently. This catches
-           shapes that land on the same place only after conversion, such as
-           longitudes 350 and -10.
+        2. On the population grid (``geometries``). For shapes that already
+           touched as drawn, a sliver up to ``conversion_allowance`` wide is
+           also forgiven, because converting two neighbors can bend their shared
+           edge differently. It must stay below ``SLIVER_SHARE`` of the smaller
+           shape. Shapes that did not touch get no allowance, so shapes that land
+           on the same place only after conversion, such as longitudes 350 and
+           -10, are refused however small they are.
 
         Args:
             prepared: The shapes before any change of coordinate system, one per
@@ -355,9 +413,17 @@ class FeatureAudit:
             ...
             ValueError: footprint vector contains overlapping polygons at row positions 0 and 1; pass allow_overlaps=True to calculate independent, non-additive feature totals.
         """
-        checks = [OverlapCheck(list(self.geometries), conversion_allowance)]
-        if prepared is not None:
-            checks.insert(0, OverlapCheck(list(prepared)))
+        if prepared is None:
+            checks = [OverlapCheck(list(self.geometries))]
+        else:
+            checks = [
+                OverlapCheck(list(prepared)),
+                OverlapCheck(
+                    list(self.geometries),
+                    conversion_allowance,
+                    OverlapCheck.touching_pairs(prepared),
+                ),
+            ]
         for check in checks:
             found = check.first_overlap()
             if found is not None:

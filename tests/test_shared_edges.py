@@ -208,14 +208,36 @@ def test_census_states_are_accepted_in_mollweide(tmp_path: Path) -> None:
     assert_adds_up(states, population)
 
 
-def test_people_along_the_border_are_counted_twice_only_in_the_sliver(
-    tmp_path: Path,
-) -> None:
-    """Bound the double count when people crowd the shared edge.
+def the_issue_pair_flipped() -> gpd.GeoDataFrame:
+    """Return the issue's neighbors with the extra point on the southern shape.
 
-    The sliver left by conversion is counted for both neighbors. With every
-    person in the cell that holds the sliver, the parts can exceed their union
-    by at most the people living in the sliver itself.
+    Returns:
+        geopandas.GeoDataFrame: Two shapes that share one edge, in EPSG:4326.
+
+    Examples:
+        >>> len(the_issue_pair_flipped())
+        2
+    """
+    return gpd.GeoDataFrame(
+        geometry=[
+            Polygon([(10, 49), (12, 49), (12, 50), (10.31, 50), (10, 50)]),
+            box(10, 50, 12, 51),
+        ],
+        crs="EPSG:4326",
+    )
+
+
+@pytest.mark.parametrize("pair", [the_issue_pair, the_issue_pair_flipped])
+def test_people_along_the_border_differ_only_by_the_slivers_and_gaps(
+    tmp_path: Path, pair
+) -> None:
+    """Bound the difference when people crowd the shared edge.
+
+    Converting each neighbor on its own can bend their shared edge apart, which
+    leaves a sliver counted twice or a gap counted by neither. Whichever shape
+    holds the extra point decides which one. With every person in the cell at the
+    border, the parts can differ from their union by at most the people in the
+    slivers and gaps inside that cell.
     """
     population = write_grid(
         tmp_path / "population.tif",
@@ -223,49 +245,61 @@ def test_people_along_the_border_are_counted_twice_only_in_the_sliver(
         bounds=(9, 48, 13, 52),
         cell=10_000,
     )
-    parts = the_issue_pair()
-    converted = transform_geometries(
-        list(parts.geometry),
-        source_crs="EPSG:4326",
-        target_crs="EPSG:3035",
-        tolerance=1_000.0,
-        max_segment_length=10_000.0,
-    )
-    sliver = shapely.intersection(*converted)
+    parts = pair()
+    union = gpd.GeoDataFrame(geometry=[parts.union_all()], crs=parts.crs)
+
+    def converted(shapes: gpd.GeoDataFrame) -> list:
+        return transform_geometries(
+            list(shapes.geometry),
+            source_crs="EPSG:4326",
+            target_crs="EPSG:3035",
+            tolerance=1_000.0,
+            max_segment_length=10_000.0,
+        )
+
+    first, second = converted(parts)
+    (whole_shape,) = converted(union)
+    sliver = shapely.intersection(first, second)
+    gap = shapely.symmetric_difference(whole_shape, shapely.union(first, second))
     with rasterio.open(population, "r+") as dataset:
-        row, column = dataset.index(*shapely.centroid(sliver).coords[0])
+        border = shapely.union(sliver, gap)
+        row, column = dataset.index(*shapely.centroid(border).coords[0])
         values = np.zeros((dataset.height, dataset.width))
         values[row, column] = 100_000.0
         dataset.write(values, 1)
+        west, north = dataset.xy(row, column, offset="ul")
+        cell = box(west, north - 10_000, west + 10_000, north)
 
     each = assign_population(parts, population, allow_reprojection=True)
-    union = gpd.GeoDataFrame(geometry=[parts.union_all()], crs=parts.crs)
     whole = assign_population(union, population, allow_reprojection=True)
 
-    extra = float(each["population"].sum() - whole["population"].iloc[0])
-    in_sliver = 100_000.0 * shapely.area(sliver) / 10_000**2
-    assert 0 <= extra <= in_sliver * 1.01
+    difference = abs(float(each["population"].sum() - whole["population"].iloc[0]))
+    in_cell = shapely.area(shapely.intersection(sliver, cell)) + shapely.area(
+        shapely.intersection(gap, cell)
+    )
+    assert difference > 0
+    assert difference <= 100_000.0 * in_cell / 10_000**2 * 1.01
 
 
-def test_longitudes_that_land_on_the_same_place_are_refused(tmp_path: Path) -> None:
-    """Longitudes -10 and 350 are one place once converted, so they overlap."""
-    west, south, east, north = transform_bounds("EPSG:4326", "EPSG:3857", -10, 0, -9, 1)
-    population = tmp_path / "population.tif"
-    with rasterio.open(
-        population,
-        "w",
-        driver="GTiff",
-        width=1,
-        height=1,
-        count=1,
-        dtype="float64",
+@pytest.mark.parametrize("size", [(1.0, 1.0), (0.002, 0.06)])
+def test_longitudes_that_land_on_the_same_place_are_refused(
+    tmp_path: Path, size: tuple[float, float]
+) -> None:
+    """Longitudes -10 and 350 are one place once converted, so they overlap.
+
+    The small copy is narrower than the allowance for conversion slivers, but
+    the two shapes never touched as drawn, so no allowance applies.
+    """
+    width, height = size
+    population = write_grid(
+        tmp_path / "population.tif",
         crs="EPSG:3857",
-        transform=from_origin(west, north, east - west, north - south),
-        nodata=-9999,
-    ) as dataset:
-        dataset.write(np.full((1, 1), 1_000.0), 1)
+        bounds=(-10, 0, -10 + width, height),
+        cell=10_000,
+    )
     parts = gpd.GeoDataFrame(
-        geometry=[box(-10, 0, -9, 1), box(350, 0, 351, 1)], crs="EPSG:4326"
+        geometry=[box(-10, 0, -10 + width, height), box(350, 0, 350 + width, height)],
+        crs="EPSG:4326",
     )
 
     with pytest.raises(ValueError, match="overlapping polygons"):

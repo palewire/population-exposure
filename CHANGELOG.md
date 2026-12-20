@@ -257,11 +257,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   could bend their shared edge slightly differently and leave a sliver less
   than a metre wide, so ordinary layers such as the Census state outlines
   failed unless `allow_overlaps=True` was passed. Shapes are now checked as
-  drawn, forgiving only rounding error, and again after conversion, forgiving
-  slivers no wider on average than the conversion's own allowance of a tenth
-  of a population cell. Real overlaps are still refused, including shapes that
-  only land on the same place after conversion. A sliver is counted for both
-  neighbors, so their sum can exceed their union by the people living in it.
+  drawn, forgiving only rounding error, and again after conversion. There,
+  shapes that touched as drawn may share a sliver no wider on average than the
+  conversion's own allowance of a tenth of a population cell, and smaller than
+  1% of the smaller shape. Real overlaps are still refused, including shapes
+  that only land on the same place after conversion. Because each neighbor is
+  converted on its own, their shared edge can bend apart into a sliver counted
+  twice or a gap counted by neither, so their sum can differ from their union
+  by the people living in those slivers and gaps.
 - Stop a raster footprint with coarse cells from using huge amounts of memory
   while the population is moved onto it. A piece of the warp that would reach
   over more than 4,096 by 4,096 population cells is now cut smaller. On a
