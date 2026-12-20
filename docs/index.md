@@ -95,21 +95,21 @@ That starts as a set of polygons that we will mesh against the population data l
 That's passed into the assignment function with the slug for one of our population sources.
 
 ```python
-# Here we add 2020 population estimates from WorldPop.
-exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
+# Here we add 2020 population estimates from LandScan.
+exposed = pe.assign_population(footprints, "landscan-global:2020")
 ```
 
 That returns a DataFrame with a population column estimating each polygon.
 
 | NAME | population |
 | --- | ---: |
-| Alabama | 5,192,629 |
-| Arizona | 8,106,820 |
+| Alabama | 4,876,282 |
+| Arizona | 7,262,793 |
 
 You can then plot it using the classic [choropleth](https://en.wikipedia.org/wiki/Choropleth_map) technique.
 
 ```{image} images/us-states-population.png
-:alt: WorldPop 2020 residential population estimates for the 48 contiguous U.S. states.
+:alt: LandScan 2020 population estimates for the 48 contiguous U.S. states.
 :width: 100%
 ```
 
