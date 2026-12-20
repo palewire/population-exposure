@@ -4,13 +4,13 @@ Estimate how many people are in any given area
 
 ## What it does
 
-This open-source Python library estimates population in vector shapes, raster bands and gridded cells. The [methods page](methods.md) explains the estimates and how to check their coverage and data support.
+This open-source Python library calculates the population of vector shapes, raster bands and gridded cells using established scientific techniques.
 
 ```{raw} html
 <div style="width: 100%; height: 780px;">
   <iframe
     src="heat-columns.html"
-    title="A rotating globe showing LandScan ambient population and peak heat stress for each UTC day from July 19 to 25, 2024"
+    title="A rotating globe of columns showing where people live, colored by peak heat stress each day from July 19 to 25, 2024, with the share of people at each level"
     loading="lazy"
     style="width: 100%; height: 100%; border: 0; display: block;"
   ></iframe>
@@ -53,8 +53,6 @@ exposed.set_index("name")[["population"]]
 The library provides data from the sources below for a variety of years. Use
 the source shorthand and a year to select a dataset. The first use may require
 a large download. Some sources require a key or token to access.
-Use `pe.populations.info("worldpop-global-1km:2020")` to check the reference
-year and meaning of a particular selection.
 
 ```python
 # Add population estimates using the shorthand.
@@ -126,7 +124,7 @@ The assignment function accepts [raster](https://desktop.arcgis.com/en/arcmap/la
 footprints = "louisiana-flood-depth.tif"
 ```
 
-This simulated example combines fictional flood depths in Louisiana with WorldPop Global 2020 residential estimates.
+This simulated example shows fictional flood depths in Louisiana.
 
 ```{image} images/louisiana-flood-depth.png
 :alt: Simulated flood depths across Louisiana, with a scale in inches.
@@ -202,7 +200,6 @@ grid, use `sum_population_to_grid()` with
 `longitude_range=pe.LongitudeRange.STARTS_AT_ZERO` and merge it with a table of
 your cells using pandas, as shown in the next section.
 
-(checked-grid-merge)=
 ## Custom gridded footprints
 
 Some global data sources are distributed as a grid with values spaced at equal steps of longitude and latitude.
@@ -306,7 +303,6 @@ table uses. The people counted do not change. With quarter-degree cells:
 ```{toctree}
 :hidden:
 
-methods
 api
 ```
 
@@ -319,7 +315,7 @@ api
 | `population_column` | Name of the population column or raster variable to add. Defaults to `"population"`. |
 | `antimeridian` | `"error"` (default) rejects vector shapes that cross the 180° line. `"split"` fixes them for the calculation only. |
 | `allow_overlaps` | `True` allows vector polygons that overlap each other. |
-| `allow_reprojection` | `True` converts to a matching coordinate system. See the {ref}`raster reprojection caveat <population-weighting>`. |
+| `allow_reprojection` | `True` converts to a matching coordinate system instead of raising an error. Vector and raster footprints only. |
 | `allow_partial_coverage` | `True` allows a footprint that reaches outside the population raster and reports how much was covered. |
 | `allow_missing_population_data` | `True` allows footprints with no population values anywhere under them. The result is `NaN`, not zero. |
 | `footprint_band` | Band number to use, starting at 1, for a raster footprint with more than one band. |
@@ -327,7 +323,6 @@ api
 
 ## Links
 
-- [Methods and limits](methods.md)
 - [API reference](api.md)
 - {ref}`Data credits <data-credits>`
 - [Source code](https://github.com/palewire/population-exposure)

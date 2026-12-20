@@ -39,6 +39,44 @@ width (2560 pixels), the same orange palette and grey outlines as the
 notebooks, and the same small legend. Text is sized to stay readable when a
 phone shrinks the image, and `docs/index.md` shows each image at full width.
 
+## How the examples count people
+
+The state, Louisiana flood and July 22 heat examples use WorldPop Global 2020
+residential estimates. The rotating globe and the hottest-day notebook use
+LandScan Global 2024 ambient estimates, which describe average presence over
+a 24-hour day. Each estimate describes the population product and its reference
+year. The hour of peak UTCI varies by location. See the [data credits](https://palewi.re/docs/population-exposure/api.html#data-credits).
+
+For matching coordinate systems, the calculation allocates each source cell's
+count by its fraction covered. Covering a quarter of a cell with 100 people
+therefore assigns 25 people. This assumes people are distributed uniformly in
+the source cell. Fractions are measured in the source coordinate plane. In
+longitude and latitude, one degree of longitude covers a shorter distance at
+higher latitudes. A finer output grid adds no new population information.
+If raster reprojection is needed, GDAL resampling can shift counts between
+cells even when the total agrees. Use matching grids or equivalent vector
+polygons when the source-grid weights matter. [Reprojection example](https://github.com/palewire/population-exposure/issues/193)
+
+Coverage describes how much of the footprint falls inside the source raster's
+bounds. Data support measures the part with usable source counts. Vector results
+report data support by feature, grid tables by cell, and raster results for the
+whole grid in `attrs["population_assignment"]`. Keep unknown counts as
+`NaN`. When selecting cells by hazard value, report the missing cells alongside
+the total and use `.sum(min_count=1)` to preserve an unknown total when every
+selected cell lacks a count. Dissolve overlapping polygons before totaling
+population inside their combined area.
+
+Join weather and population tables using matching cell sizes, centers and
+longitude ranges. Use a checked one-to-one merge and verify every weather row
+matched. Each UTCI cutoff starts the hotter category. Report the share using
+the population in cells with both a count and a heat category.
+
+Use the repository revision for the examples and install from its lock file.
+Record the package revision, Rasterio and GDAL versions, input files and options.
+Save the result's `attrs["population_source"]` with the estimate. `local_sha256`
+identifies the main population GeoTIFF, and `companion_files` records a SHA-256
+fingerprint for any file used alongside it, such as an external mask.
+
 ## Home page globe
 
 The rotating globe shows peak heat stress (UTCI) for each UTC day from

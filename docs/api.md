@@ -1,6 +1,6 @@
 # API reference
 
-See [Methods and limits](methods.md) for how counts are assigned and how to interpret the results.
+The public API is kept small on purpose.
 
 ```{eval-rst}
 .. autofunction:: population_exposure.assign_population
