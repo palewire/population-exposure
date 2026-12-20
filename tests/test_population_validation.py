@@ -8,12 +8,16 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
+import xarray as xr
 from rasterio import Affine
 from rasterio.transform import from_origin
+from shapely import box
 
+from population_exposure import assign_population
 from population_exposure.populations import _cache, _raster, _sources
 from population_exposure.populations._http import sha256_file
 
@@ -193,6 +197,96 @@ def test_count_description_can_mention_the_density_source(tmp_path: Path) -> Non
     )
 
     assert observed["population_total"] == 10.0
+
+
+@pytest.fixture(params=["vector", "geotiff", "data-array"])
+def assignment_footprint(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> gpd.GeoDataFrame | Path | xr.DataArray:
+    """Create a footprint covering the entire 2-by-2 population grid.
+
+    Args:
+        request: Selects a vector, GeoTIFF, or DataArray footprint.
+        tmp_path: Directory for the GeoTIFF footprint.
+
+    Returns:
+        The footprint in the requested format.
+
+    Examples:
+        Use ``assignment_footprint`` as a pytest fixture to run a test with all
+        three footprint types.
+    """
+    if request.param == "vector":
+        return gpd.GeoDataFrame(geometry=[box(0, 0, 2, 2)], crs="EPSG:4326")
+    if request.param == "geotiff":
+        return write_raster(tmp_path / "footprint.tif")
+    return xr.DataArray(
+        np.ones((2, 2)),
+        dims=("latitude", "longitude"),
+        coords={
+            "latitude": [1.5, 0.5],
+            "longitude": [0.5, 1.5],
+            "spatial_ref": xr.DataArray(
+                0, attrs={"crs_wkt": rasterio.CRS.from_epsg(4326).to_wkt()}
+            ),
+        },
+    )
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Population density per square kilometer",
+        "Population density [persons/km²]",
+        "Population density (persons/km²), 2020",
+        "Population density, 2020.",
+    ],
+)
+def test_assignment_rejects_density_band_description(
+    assignment_footprint: gpd.GeoDataFrame | Path | xr.DataArray,
+    tmp_path: Path,
+    description: str,
+) -> None:
+    """Reject a density band description through every assignment route.
+
+    Args:
+        assignment_footprint: A footprint covering the population raster.
+        tmp_path: Directory for the population raster.
+        description: An explicit density label to use for the band.
+
+    Examples:
+        A band labeled "Population density [persons/km²]" raises ValueError
+        even when its semantics tag says count.
+    """
+    path = write_raster(tmp_path / "population-2020.tif", description=description)
+
+    with pytest.raises(ValueError, match=r"describes density.*Provide counts"):
+        assign_population(assignment_footprint, path)
+
+
+@pytest.mark.component
+def test_assignment_accepts_count_description_that_mentions_density(
+    assignment_footprint: gpd.GeoDataFrame | Path | xr.DataArray, tmp_path: Path
+) -> None:
+    """Assign a count band whose description mentions a density source.
+
+    Args:
+        assignment_footprint: A footprint covering the population raster.
+        tmp_path: Directory for the population raster.
+
+    Examples:
+        A count raster totaling ten people assigns all ten when its description
+        says how the counts were derived from density.
+    """
+    path = write_raster(
+        tmp_path / "population-2020.tif",
+        description="Population count derived from a population density layer in persons per km²",
+    )
+
+    result = assign_population(assignment_footprint, path)
+
+    assert result["population"].sum().item() == pytest.approx(10.0)
 
 
 def test_bad_geotiff_and_year_markers_fail_clearly(tmp_path: Path) -> None:
