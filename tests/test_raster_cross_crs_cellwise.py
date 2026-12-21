@@ -145,7 +145,7 @@ def test_curved_non_aligned_cells_match_source_grid_intersections(
     result = pe.assign_population(
         footprint, population, allow_reprojection=True, allow_partial_coverage=True
     )
-    monkeypatch.setattr(_blocks, "_REPROJECT_BLOCK_SHAPE", (1, 2))
+    monkeypatch.setattr(_blocks, "_CELLWISE_BLOCK_SHAPE", (1, 2))
     batched = pe.assign_population(
         footprint, population, allow_reprojection=True, allow_partial_coverage=True
     )

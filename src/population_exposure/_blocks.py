@@ -10,7 +10,6 @@ import geopandas as gpd
 import numpy as np
 import shapely
 from exactextract import exact_extract
-from exactextract.raster import RasterioRasterSource
 from pyproj import CRS as PYPROJ_CRS
 from pyproj import Transformer
 from rasterio.enums import Resampling
@@ -19,7 +18,7 @@ from rasterio.windows import Window
 from rasterio.windows import bounds as window_bounds
 from rasterio.windows import transform as window_transform
 
-from population_exposure._coverage import MAX_CELLS_IN_MEMORY
+from population_exposure._coverage import MAX_CELLS_IN_MEMORY, MaskedPopulationSource
 from population_exposure._crs import (
     GeometryTransformer,
     LongitudeCircle,
@@ -40,7 +39,7 @@ if TYPE_CHECKING:
 _DEFAULT_BLOCK_SHAPE = (256, 256)
 # Keep polygon construction and extraction results small, irrespective of the
 # layout of the input file. exactextract separately limits source reads.
-_REPROJECT_BLOCK_SHAPE = (32, 32)
+_CELLWISE_BLOCK_SHAPE = (32, 32)
 # Keep both individual cells and the entire outline within this fraction
 # of a source cell side when approximating curved boundaries.
 _REPROJECT_CELL_FRACTION = 1e-6
@@ -311,48 +310,9 @@ class AlignedPopulation:
         return values
 
 
-class MaskedPopulationSource(RasterioRasterSource):
-    """Pass Rasterio's window masks to both exactextract processing strategies."""
-
-    def nodata_value(self) -> float:
-        """Return the sentinel used to pass masked cells to exactextract.
-
-        Returns:
-            NaN, so a valid value equal to the band no-data tag stays valid
-            when an explicit mask overrides that tag.
-
-        Examples:
-            >>> np.isnan(source.nodata_value())  # doctest: +SKIP
-            True
-        """
-        return np.nan
-
-    def read_window(self, x0: int, y0: int, nx: int, ny: int) -> np.ndarray:
-        """Read a window and put NaN at every cell masked by Rasterio.
-
-        The raster-sequential strategy in exactextract 0.3.0 ignores NumPy's
-        separate mask when it takes subsets of a source window.
-
-        Args:
-            x0: The first source column.
-            y0: The first source row.
-            nx: The number of columns to read.
-            ny: The number of rows to read.
-
-        Returns:
-            A float64 array with NaN wherever there was no data.
-
-        Examples:
-            >>> source.read_window(0, 0, 5, 2).shape  # doctest: +SKIP
-            (2, 5)
-        """
-        values = super().read_window(x0, y0, nx, ny)
-        return np.ma.asarray(values, dtype="float64").filled(np.nan)
-
-
 @dataclass(frozen=True, slots=True)
-class ReprojectedPopulation:
-    """Read cross-CRS counts by measuring overlap on the population grid.
+class CellwisePopulation:
+    """Read counts by measuring overlap on the population grid.
 
     Attributes:
         population: The open population raster.
@@ -364,24 +324,25 @@ class ReprojectedPopulation:
     crs: CRS
     transform: Affine
 
-    def read_grid(self, shape: tuple[int, int]) -> np.ndarray:
+    def read_grid(self, shape: tuple[int, int], *, reprojecting: bool) -> np.ndarray:
         """Assign counts in batches of footprint cells.
 
         Args:
             shape: The footprint grid shape as rows and columns.
+            reprojecting: Whether the footprint cells need coordinate conversion.
 
         Returns:
             A float64 array of counts on the footprint grid. Cells with no
             population data hold ``NaN``.
 
         Examples:
-            >>> reprojected.read_grid((10, 10)).shape  # doctest: +SKIP
+            >>> cellwise.read_grid((10, 10), reprojecting=True).shape  # doctest: +SKIP
             (10, 10)
         """
         values = np.full(shape, np.nan, dtype="float64")
         source = MaskedPopulationSource(self.population)
-        converter = self.converter(for_cells=True)
-        for window in BlockGrid(shape, _REPROJECT_BLOCK_SHAPE).windows():
+        converter = self.converter(for_cells=True) if reprojecting else None
+        for window in BlockGrid(shape, _CELLWISE_BLOCK_SHAPE).windows():
             (row_start, row_stop), (col_start, col_stop) = (
                 (int(start), int(stop)) for start, stop in window.toranges()
             )
@@ -394,14 +355,15 @@ class ReprojectedPopulation:
         self,
         window: Window,
         source: MaskedPopulationSource,
-        converter: GeometryTransformer,
+        converter: GeometryTransformer | None,
     ) -> np.ndarray:
-        """Convert footprint cell edges and extract weighted source counts.
+        """Extract weighted source counts under each footprint cell.
 
         Args:
             window: The block of footprint cells.
             source: The population reader that passes along masked cells.
-            converter: The converter from footprint to population coordinates.
+            converter: The converter from footprint to population coordinates, or
+                None if the grids already share coordinates.
 
         Returns:
             Population totals in the footprint block's shape, with ``NaN``
@@ -412,7 +374,7 @@ class ReprojectedPopulation:
             CrsMismatchError: If a converted polygon is invalid.
 
         Examples:
-            >>> reprojected.read(
+            >>> cellwise.read(
             ...     Window(0, 0, 3, 2), source, converter
             ... ).shape  # doctest: +SKIP
             (2, 3)
@@ -432,22 +394,25 @@ class ReprojectedPopulation:
         east = transform.c + (columns.ravel() + 1) * transform.a
         north = transform.f + rows.ravel() * transform.e
         south = transform.f + (rows.ravel() + 1) * transform.e
-        rings = np.stack(
-            (
-                np.column_stack((west, north)),
-                np.column_stack((east, north)),
-                np.column_stack((east, south)),
-                np.column_stack((west, south)),
-                np.column_stack((west, north)),
-            ),
-            axis=1,
-        )
-        cells = converter.transform_rectangles(rings)
-        if not shapely.is_valid(cells).all():
-            raise CrsMismatchError(
-                "The converted footprint contains an invalid cell. Convert "
-                "the footprint to the population CRS before assigning population."
+        if converter is None:
+            cells = shapely.box(west, south, east, north)
+        else:
+            rings = np.stack(
+                (
+                    np.column_stack((west, north)),
+                    np.column_stack((east, north)),
+                    np.column_stack((east, south)),
+                    np.column_stack((west, south)),
+                    np.column_stack((west, north)),
+                ),
+                axis=1,
             )
+            cells = converter.transform_rectangles(rings)
+            if not shapely.is_valid(cells).all():
+                raise CrsMismatchError(
+                    "The converted footprint contains an invalid cell. Convert "
+                    "the footprint to the population CRS before assigning population."
+                )
         features = gpd.GeoDataFrame(
             {_CELL_ID: np.arange(rows.size)},
             geometry=cells,

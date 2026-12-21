@@ -659,3 +659,84 @@ def test_conservation_failure_is_reported(
 
     with pytest.raises(ValueError, match="Population was not conserved"):
         assign_population(footprint, population)
+
+
+def test_same_grid_keeps_counts_equal_to_nodata_under_explicit_mask(
+    tmp_path: Path,
+) -> None:
+    """A mask marking both cells valid overrides the band's no-data tag."""
+    transform = from_origin(-0.5, 0.5, 1, 1)
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
+        np.ones((1, 2)),
+        crs="EPSG:4326",
+        transform=transform,
+    )
+    population = write_raster(
+        tmp_path / "population.tif",
+        np.array([[100, 1]], dtype="uint16"),
+        crs="EPSG:4326",
+        transform=transform,
+        nodata=100,
+    )
+    with rasterio.open(population, "r+") as dataset:
+        dataset.write_mask(np.full((1, 2), 255, dtype="uint8"))
+
+    result = assign_population(footprint, population)
+
+    np.testing.assert_array_equal(result["population"], [[100, 1]])
+    report = result.attrs["population_assignment"]
+    assert report["method"] == "raster_source_cell_overlap"
+    assert report["reprojected"] is False
+    assert report["population_data_fraction"] == 1.0
+    assert (
+        report["source_total"]
+        == report["covered_total"]
+        == report["aligned_total"]
+        == 101.0
+    )
+
+
+@pytest.mark.parametrize("nodata", [None, 8])
+def test_same_crs_resampling_honors_masks_across_batches(
+    tmp_path: Path, nodata: int | None
+) -> None:
+    """Area-weighted sums preserve valid zeros and exclude masked zeros and counts."""
+    source = np.tile(np.array([[0, 16, 8, 0]], dtype="uint16"), (1, 24))
+    mask = np.tile(np.array([[255, 0, 255, 0]], dtype="uint8"), (1, 24))
+    population = write_raster(
+        tmp_path / "population.tif",
+        source,
+        transform=from_origin(0, 1, 1, 1),
+        nodata=nodata,
+    )
+    with rasterio.open(population, "r+") as dataset:
+        dataset.write_mask(mask)
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
+        np.ones((1, 128)),
+        transform=from_origin(0, 1, 0.75, 1),
+    )
+    # A target cell is three quarters of a source cell wide. Repeat the
+    # 12-source-cell pattern across multiple 32-column extraction batches.
+    expected = []
+    for column in range(128):
+        left, right = column * 0.75, (column + 1) * 0.75
+        inputs = [
+            value * (min(right, i + 1) - max(left, i))
+            for i, value in enumerate(source[0])
+            if mask[0, i] and left < i + 1 and i < right
+        ]
+        expected.append(sum(inputs) if inputs else np.nan)
+
+    result = assign_population(footprint, population)
+
+    np.testing.assert_allclose(result["population"], [expected])
+    report = result.attrs["population_assignment"]
+    assert report["population_data_fraction"] == 0.5
+    assert (
+        report["source_total"]
+        == report["covered_total"]
+        == report["aligned_total"]
+        == 192.0
+    )

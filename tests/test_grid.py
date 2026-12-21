@@ -1052,3 +1052,35 @@ def test_a_pixel_hanging_a_hair_past_180_keeps_its_people(tmp_path: Path) -> Non
     )
     frame = sum_population_to_grid(path, cell_size=2.0)
     assert frame.population.sum() == pytest.approx(1000)
+
+
+@pytest.mark.parametrize("masked_value", [0, 17])
+def test_grid_sums_honor_an_explicit_population_mask(
+    tmp_path: Path, masked_value: int
+) -> None:
+    """Exclude masked values and include valid zero and a valid no-data tag."""
+    path = tmp_path / "masked.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=1,
+        width=4,
+        count=1,
+        dtype="uint16",
+        crs="EPSG:4326",
+        transform=from_origin(0, 0.5, 1, 1),
+        nodata=1,
+    ) as dataset:
+        dataset.write(np.array([[masked_value, 1, 0, masked_value]], dtype="uint16"), 1)
+        dataset.write_mask(np.array([[0, 255, 255, 0]], dtype="uint8"))
+
+    frame = sum_population_to_grid(path, cell_size=1)
+
+    assert np.isnan(cell(frame, 0, 0).population)
+    assert cell(frame, 0, 0).population_data_fraction == 0
+    assert cell(frame, 1, 0).population == 0.5
+    assert cell(frame, 1, 0).population_data_fraction == 0.5
+    assert cell(frame, 3, 0).population == 0
+    assert cell(frame, 3, 0).population_data_fraction == 0.5
+    assert frame.population.sum() == 1

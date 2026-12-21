@@ -262,6 +262,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Honor explicit population raster masks in vector, raster and global grid
+  assignment. Count mask-valid cells even when their value equals the
+  band's no-data value, and preserve missing cells as missing.
 - Neighboring vector shapes that only share an edge are no longer refused as
   overlapping after `allow_reprojection=True` converts them. Before, two
   neighbors that drew their shared edge with different points, such as the
