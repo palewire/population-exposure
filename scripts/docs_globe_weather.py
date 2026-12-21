@@ -162,31 +162,40 @@ def main() -> None:
     parser.add_argument("--end", default="2024-07-25", help="Last day")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    era5 = xr.open_zarr(ERA5, chunks=None, storage_options={"token": "anon"})
+    era5 = None
+    notebook_day = pd.Timestamp("2024-07-22")
     # Do July 22 first, so a mismatch with the notebook stops the run early.
-    days = sorted(
-        pd.date_range(args.start, args.end),
-        key=lambda d: d != pd.Timestamp("2024-07-22"),
-    )
+    days = sorted(pd.date_range(args.start, args.end), key=lambda d: d != notebook_day)
     for day in days:
         path = args.output / f"utci-{day:%Y-%m-%d}.npz"
-        if path.exists():
+        cached = path.exists()
+        if cached and day != notebook_day:
             print(f"{day:%Y-%m-%d}: already saved")
             continue
-        peak = daily_peak(era5, day)
-        if day == pd.Timestamp("2024-07-22"):
-            worst = check_against_notebook(
-                peak, era5.latitude.values, era5.longitude.values
-            )
+        if cached:
+            with np.load(path) as grid:
+                peak, latitude, longitude = (
+                    grid["utci"],
+                    grid["latitude"],
+                    grid["longitude"],
+                )
+        else:
+            if era5 is None:
+                era5 = xr.open_zarr(
+                    ERA5, chunks=None, storage_options={"token": "anon"}
+                )
+            peak = daily_peak(era5, day).astype("float32")
+            latitude, longitude = era5.latitude.values, era5.longitude.values
+
+        if day == notebook_day:
+            worst = check_against_notebook(peak, latitude, longitude)
             print(f"{day:%Y-%m-%d}: largest difference from notebook {worst:.5f} C")
             if worst > 1e-3:
                 raise ValueError("July 22 does not match the notebook's saved grid.")
-        np.savez_compressed(
-            path,
-            utci=peak.astype("float32"),
-            latitude=era5.latitude.values,
-            longitude=era5.longitude.values,
-        )
+        if cached:
+            print(f"{day:%Y-%m-%d}: already saved")
+            continue
+        np.savez_compressed(path, utci=peak, latitude=latitude, longitude=longitude)
         print(f"{day:%Y-%m-%d}: saved, hottest cell {np.nanmax(peak):.1f} C")
 
 
