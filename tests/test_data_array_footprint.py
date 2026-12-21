@@ -343,12 +343,18 @@ def test_unusable_cf_packing_coefficients_are_refused(
 @pytest.mark.parametrize(
     ("name", "value"), [("missing_value", -9999), ("_Unsigned", "true")]
 )
+@pytest.mark.parametrize("packed", [True, False], ids=["packed", "raw"])
 def test_other_cf_packing_metadata_requires_xarray_decoding(
-    population: Path, name: str, value: int | str
+    population: Path, name: str, value: int | str, packed: bool
 ) -> None:
-    """Direct the caller to xarray for packing metadata we cannot decode."""
+    """Direct the caller to xarray for metadata we cannot decode.
+
+    Without scale or offset, a raw missing_value such as 32767 would
+    otherwise be read as a real hazard value.
+    """
     array = footprint_array(np.full((2, 2), 300, dtype="int16"))
-    array.attrs.update(scale_factor=0.1)
+    if packed:
+        array.attrs.update(scale_factor=0.1)
     array.attrs[name] = value
 
     with pytest.raises(ValueError, match=rf"{name}.*xarray\.decode_cf"):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -11,8 +12,6 @@ from rasterio.errors import RasterioIOError
 from population_exposure._raster_checks import RasterChecks
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from rasterio.io import DatasetReader
 
     from population_exposure.populations._sources import SourceSpec
@@ -51,6 +50,7 @@ def validate_catalog_raster(
     """
     try:
         with rasterio.open(path) as dataset:
+            _require_self_contained(dataset, path)
             total = RasterChecks(dataset).validate_population()
             _validate_source_structure(dataset, source, year)
             if require_year_marker:
@@ -67,6 +67,59 @@ def validate_catalog_raster(
         raise ValueError(
             f"The population file is not a GeoTIFF that can be read: {path}."
         ) from error
+
+
+def require_self_contained_file(path: Path) -> None:
+    """Refuse a cached raster that GDAL reads together with other files.
+
+    Args:
+        path: Path to the cached GeoTIFF.
+
+    Raises:
+        ValueError: If GDAL opens the raster together with other files, or the
+            file cannot be read.
+
+    Examples:
+        >>> require_self_contained_file(Path("pop.tif"))  # doctest: +SKIP
+    """
+    try:
+        with rasterio.open(path) as dataset:
+            _require_self_contained(dataset, path)
+    except RasterioIOError as error:
+        raise ValueError(
+            f"The population file is not a GeoTIFF that can be read: {path}."
+        ) from error
+
+
+def _require_self_contained(dataset: DatasetReader, path: Path) -> None:
+    """Refuse a raster that GDAL reads together with other files.
+
+    The catalog checks one file by its SHA-256 fingerprint. A mask or other
+    companion file beside it could change the population without changing that
+    fingerprint.
+
+    Args:
+        dataset: The open raster.
+        path: Path to the raster, used in the message.
+
+    Raises:
+        ValueError: If GDAL opened the raster together with other files.
+
+    Examples:
+        >>> _require_self_contained(dataset, Path("pop.tif"))  # doctest: +SKIP
+    """
+    main_file = path.resolve()
+    extras = sorted(
+        name
+        for name in {str(Path(filename).absolute()) for filename in dataset.files}
+        if Path(name).resolve() != main_file
+    )
+    if extras:
+        raise ValueError(
+            "The catalog only accepts the publisher's single GeoTIFF, but GDAL "
+            f"also reads these files with {path}: {', '.join(extras)}. Delete "
+            "them, or merge them into the GeoTIFF, and try again."
+        )
 
 
 def observed_raster_facts(

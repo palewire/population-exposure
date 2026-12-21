@@ -267,6 +267,9 @@ class RasterChecks:
     def _validate_count_metadata(self) -> None:
         """Reject a raster whose labels say it holds density instead of counts.
 
+        Labels on the band and on the whole file are both read, so a
+        single-band file labeled at the file level is checked too.
+
         Raises:
             ValueError: If the labels on the raster say it holds density
                 (people per area) instead of counts of people.
@@ -276,20 +279,23 @@ class RasterChecks:
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
             ...     RasterChecks(raster)._validate_count_metadata()
         """
-        tags = {
-            str(key).lower(): str(value).lower()
-            for key, value in self.dataset.tags(1).items()
-        }
-        semantics = tags.get("population_semantics")
-        if semantics is not None and semantics != "count":
-            raise ValueError(
-                "The population raster metadata must say population_semantics=count."
-            )
+        levels = [
+            {str(key).lower(): str(value).lower() for key, value in tags.items()}
+            for tags in (self.dataset.tags(1), self.dataset.tags())
+        ]
+        for tags in levels:
+            semantics = tags.get("population_semantics")
+            if semantics is not None and semantics != "count":
+                raise ValueError(
+                    "The population raster metadata must say "
+                    "population_semantics=count."
+                )
         labels = (
-            tags.get("description"),
-            tags.get("long_name"),
-            tags.get("unit"),
-            tags.get("units"),
+            *(
+                tags.get(name)
+                for tags in levels
+                for name in ("description", "long_name", "unit", "units")
+            ),
             *self.dataset.descriptions,
             *self.dataset.units,
         )

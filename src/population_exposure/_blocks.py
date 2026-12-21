@@ -44,6 +44,8 @@ _CELLWISE_BLOCK_SHAPE = (32, 32)
 # of a source cell side when approximating curved boundaries.
 _REPROJECT_CELL_FRACTION = 1e-6
 _CELL_ID = "cell_id"
+# Allowed error, as a share of a population cell, when judging grid alignment.
+_ALIGNMENT_TOLERANCE = 1e-6
 _WGS84 = PYPROJ_CRS.from_epsg(4326)
 _WEB_MERCATOR = PYPROJ_CRS.from_epsg(3857)
 
@@ -130,6 +132,195 @@ class BlockGrid:
                     (row, min(row + block_height, height)),
                     (column, min(column + block_width, width)),
                 )
+
+
+def grids_are_aligned(population: Affine, footprint: Affine) -> bool:
+    """Tell whether footprint cells are whole blocks of population cells.
+
+    GDAL's sum resampling is exact only when each footprint cell covers a whole
+    number of population cells and starts on a population cell edge. On any
+    other grid, including shifted grids and much finer footprint cells, it can
+    give wrong counts for individual cells even when the total is right.
+
+    Args:
+        population: The transform of the population raster.
+        footprint: The transform of the footprint raster, in the same coordinate
+            system.
+
+    Returns:
+        True if, on both axes, the footprint cell size is a whole multiple of
+        the population cell size and the footprint origin sits on a population
+        cell edge, within a tiny rounding tolerance.
+
+    Examples:
+        >>> from affine import Affine
+        >>> population = Affine(1.0, 0, 0, 0, -1.0, 10)
+        >>> grids_are_aligned(population, Affine(2.0, 0, 4, 0, -2.0, 8))
+        True
+        >>> grids_are_aligned(population, Affine(2.0, 0, 4.5, 0, -2.0, 8))
+        False
+        >>> grids_are_aligned(population, Affine(0.5, 0, 4, 0, -0.5, 8))
+        False
+    """
+    for size, origin, pop_size, pop_origin in (
+        (footprint.a, footprint.c, population.a, population.c),
+        (footprint.e, footprint.f, population.e, population.f),
+    ):
+        ratio = size / pop_size
+        offset = (origin - pop_origin) / pop_size
+        if ratio < 1 - _ALIGNMENT_TOLERANCE:
+            return False
+        if abs(ratio - round(ratio)) > _ALIGNMENT_TOLERANCE:
+            return False
+        if abs(offset - round(offset)) > _ALIGNMENT_TOLERANCE:
+            return False
+    return True
+
+
+# The most population cells, along each side, that one block of a shifted
+# footprint grid reads at a time.
+_SHIFTED_SOURCE_SIDE = 2048
+
+
+@dataclass(frozen=True, slots=True)
+class ShiftedPopulation:
+    """Exact counts for a footprint grid that does not line up with the population.
+
+    Both grids share a coordinate system and are north-up, so the share of a
+    population cell inside a footprint cell is its share of the cell's width
+    times its share of the cell's height. Each block of footprint cells is then
+    two small matrix products over the population cells under it. The result is
+    the same as measuring every footprint cell with exactextract, far faster.
+
+    Attributes:
+        population: The open population raster, with no explicit mask.
+        transform: The transform of the north-up footprint grid.
+    """
+
+    population: DatasetReader
+    transform: Affine
+
+    def read_grid(self, shape: tuple[int, int]) -> np.ndarray:
+        """Assign counts to every footprint cell, one block at a time.
+
+        Args:
+            shape: The footprint grid shape as rows and columns.
+
+        Returns:
+            A float64 array of counts on the footprint grid. Cells that touch no
+            population cell with data hold ``NaN``.
+
+        Raises:
+            ValueError: If a computed count is negative or is not a finite number.
+
+        Examples:
+            >>> ShiftedPopulation(raster, transform).read_grid((4, 4))  # doctest: +SKIP
+        """
+        values = np.full(shape, np.nan, dtype="float64")
+        population = self.population.transform
+        rows_per_cell = abs(self.transform.e / population.e)
+        columns_per_cell = abs(self.transform.a / population.a)
+        block = (
+            max(1, min(256, int(_SHIFTED_SOURCE_SIDE / max(rows_per_cell, 1e-9)))),
+            max(1, min(256, int(_SHIFTED_SOURCE_SIDE / max(columns_per_cell, 1e-9)))),
+        )
+        for window in BlockGrid(shape, block).windows():
+            (row_start, row_stop), (col_start, col_stop) = (
+                (int(start), int(stop)) for start, stop in window.toranges()
+            )
+            values[row_start:row_stop, col_start:col_stop] = self.read(
+                (row_start, row_stop), (col_start, col_stop)
+            )
+        supported = values[np.isfinite(values)]
+        if (supported < 0).any() or np.isinf(values).any():
+            raise ValueError(
+                "Population on the footprint grid has negative or non-finite values."
+            )
+        return values
+
+    def read(self, rows: tuple[int, int], columns: tuple[int, int]) -> np.ndarray:
+        """Count the people in one block of footprint cells.
+
+        Args:
+            rows: The first and one-past-last footprint rows of the block.
+            columns: The first and one-past-last footprint columns of the block.
+
+        Returns:
+            The block's counts, with ``NaN`` where no population cell with data
+            overlaps a footprint cell.
+
+        Examples:
+            >>> ShiftedPopulation(raster, transform).read(
+            ...     (0, 2), (0, 3)
+            ... ).shape  # doctest: +SKIP
+            (2, 3)
+        """
+        population = self.population.transform
+        # Footprint edges come from absolute indices, so blocks share edges.
+        x_edges = (
+            self.transform.c + np.arange(columns[0], columns[1] + 1) * self.transform.a
+        )
+        y_edges = self.transform.f + np.arange(rows[0], rows[1] + 1) * self.transform.e
+        x_weights, x_first = self.shares(
+            x_edges, population.c, population.a, self.population.width
+        )
+        y_weights, y_first = self.shares(
+            y_edges, population.f, population.e, self.population.height
+        )
+        shape = (rows[1] - rows[0], columns[1] - columns[0])
+        if x_weights.shape[1] == 0 or y_weights.shape[1] == 0:
+            return np.full(shape, np.nan)
+        window = Window.from_slices(
+            (y_first, y_first + y_weights.shape[1]),
+            (x_first, x_first + x_weights.shape[1]),
+        )
+        band = self.population.read(1, window=window, masked=True).astype("float64")
+        valid = ~np.ma.getmaskarray(band) & np.isfinite(band.filled(np.nan))
+        counts = np.where(valid, band.filled(0.0), 0.0)
+        total = y_weights @ counts @ x_weights.T
+        support = y_weights @ valid.astype("float64") @ x_weights.T
+        return np.where(support > 0, total, np.nan).reshape(shape)
+
+    @staticmethod
+    def shares(
+        edges: np.ndarray, origin: float, step: float, size: int
+    ) -> tuple[np.ndarray, int]:
+        """Return each footprint cell's share of the population cells along one axis.
+
+        Args:
+            edges: The footprint cell edges along the axis, in map units, in
+                grid order.
+            origin: The population grid's first edge along the axis.
+            step: The population cell size along the axis, negative going south.
+            size: The number of population cells along the axis.
+
+        Returns:
+            tuple[np.ndarray, int]: A matrix with one row per footprint cell and
+            one column per population cell it may reach, holding the share of
+            each population cell's width inside the footprint cell, and the
+            index of the first population cell.
+
+        Examples:
+            >>> weights, first = ShiftedPopulation.shares(
+            ...     np.array([0.5, 1.5]), 0.0, 1.0, 3
+            ... )
+            >>> first, weights.tolist()
+            (0, [[0.5, 0.5]])
+        """
+        position = (edges - origin) / step
+        low, high = (
+            np.minimum(position[:-1], position[1:]),
+            np.maximum(position[:-1], position[1:]),
+        )
+        first = max(0, int(np.floor(low.min())))
+        last = min(size, int(np.ceil(high.max())))
+        if last <= first:
+            return np.zeros((len(low), 0)), first
+        cells = np.arange(first, last, dtype="float64")
+        overlap = np.minimum(high[:, None], cells[None, :] + 1) - np.maximum(
+            low[:, None], cells[None, :]
+        )
+        return np.clip(overlap, 0.0, None), first
 
 
 @dataclass(frozen=True, slots=True)
