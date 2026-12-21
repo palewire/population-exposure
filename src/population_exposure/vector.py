@@ -142,7 +142,7 @@ def assign_vector_population(
         ...     allow_missing_population_data=False,
         ... )
     """
-    with _PreparedVectorJob.open(
+    with _PreparedFootprints.open(
         footprint,
         population,
         population_column=population_column,
@@ -150,12 +150,12 @@ def assign_vector_population(
         allow_overlaps=allow_overlaps,
         allow_reprojection=allow_reprojection,
         allow_partial_coverage=allow_partial_coverage,
-    ) as job:
+    ) as prepared:
         summary = cast(
             "pd.DataFrame",
             exact_extract(
-                MaskedPopulationSource(job.reader),
-                job.working_frame(),
+                MaskedPopulationSource(prepared.reader),
+                prepared.working_frame(),
                 ["sum", "count"],
                 include_cols=_ROW_ID,
                 output="pandas",
@@ -165,38 +165,40 @@ def assign_vector_population(
         )
         totals, valid_cells = FeatureAudit.ordered_totals(
             summary,
-            expected_rows=len(job.geometries),
-            spatial_coverage=job.coverage,
+            expected_rows=len(prepared.geometries),
+            spatial_coverage=prepared.coverage,
         )
-        data = job.audit.data_fractions(valid_cells)
-        job.audit.require_population_data(
+        data = prepared.audit.data_fractions(valid_cells)
+        prepared.audit.require_population_data(
             data,
             allow_missing_population_data=allow_missing_population_data,
-            outside=job.outside,
+            outside=prepared.outside,
         )
-        surface_coverage = job.surface_coverage() if allow_partial_coverage else None
-        details = job.assignment_details(
+        surface_coverage = (
+            prepared.surface_coverage() if allow_partial_coverage else None
+        )
+        details = prepared.assignment_details(
             allow_missing_population_data=allow_missing_population_data
         )
 
-    result = job.source
+    result = prepared.source
     result[population_column] = totals
     result[DATA_FRACTION_COLUMN] = data
     result[DATA_COMPLETE_COLUMN] = data == 1.0
     if allow_partial_coverage:
         assert surface_coverage is not None
         result[COVERAGE_FRACTION_COLUMN] = surface_coverage
-        result[COVERAGE_COMPLETE_COLUMN] = job.covered
+        result[COVERAGE_COMPLETE_COLUMN] = prepared.covered
     result.attrs = {
-        **job.source.attrs,
+        **prepared.source.attrs,
         "population_assignment": details,
-        "population_source": job.population_metadata,
+        "population_source": prepared.population_metadata,
     }
     return result
 
 
 @dataclass(frozen=True, slots=True)
-class _PreparedVectorJob:
+class _PreparedFootprints:
     """The checked footprint shapes, ready to be measured against the population.
 
     Every function that adds population to map shapes needs the same work
@@ -262,7 +264,7 @@ class _PreparedVectorJob:
                 population raster.
 
         Yields:
-            _PreparedVectorJob: The prepared shapes and the open raster.
+            _PreparedFootprints: The prepared shapes and the open raster.
 
         Raises:
             ValueError: If the shapes or column names cannot be used, or two
@@ -274,7 +276,7 @@ class _PreparedVectorJob:
             >>> footprint = gpd.GeoDataFrame(
             ...     geometry=[box(0, 0, 1, 1)], crs="EPSG:4326"
             ... )
-            >>> with _PreparedVectorJob.open(  # doctest: +SKIP
+            >>> with _PreparedFootprints.open(  # doctest: +SKIP
             ...     footprint,
             ...     "population.tif",
             ...     population_column="population",
@@ -282,8 +284,8 @@ class _PreparedVectorJob:
             ...     allow_overlaps=False,
             ...     allow_reprojection=False,
             ...     allow_partial_coverage=False,
-            ... ) as job:
-            ...     job.coverage
+            ... ) as prepared:
+            ...     prepared.coverage
             array([1.])
         """
         source = cast("gpd.GeoDataFrame", footprint.copy(deep=True))
@@ -366,9 +368,9 @@ class _PreparedVectorJob:
             numpy.ndarray: True for each shape whose coverage is exactly 1.
 
         Examples:
-            >>> job = _PreparedVectorJob.__new__(_PreparedVectorJob)
-            >>> object.__setattr__(job, "coverage", np.array([1.0, 0.5]))
-            >>> job.covered
+            >>> prepared = _PreparedFootprints.__new__(_PreparedFootprints)
+            >>> object.__setattr__(prepared, "coverage", np.array([1.0, 0.5]))
+            >>> prepared.covered
             array([ True, False])
         """
         return self.coverage == 1.0
@@ -381,9 +383,9 @@ class _PreparedVectorJob:
             numpy.ndarray: True for each shape whose coverage is 0.
 
         Examples:
-            >>> job = _PreparedVectorJob.__new__(_PreparedVectorJob)
-            >>> object.__setattr__(job, "coverage", np.array([0.0, 0.5]))
-            >>> job.outside
+            >>> prepared = _PreparedFootprints.__new__(_PreparedFootprints)
+            >>> object.__setattr__(prepared, "coverage", np.array([0.0, 0.5]))
+            >>> prepared.outside
             array([ True, False])
         """
         return self.coverage <= 0.0
@@ -396,8 +398,8 @@ class _PreparedVectorJob:
             hidden column, in the population raster's coordinate system.
 
         Examples:
-            >>> job = _PreparedVectorJob.__new__(_PreparedVectorJob)
-            >>> job.working_frame()  # doctest: +SKIP
+            >>> prepared = _PreparedFootprints.__new__(_PreparedFootprints)
+            >>> prepared.working_frame()  # doctest: +SKIP
         """
         return gpd.GeoDataFrame(
             {_ROW_ID: np.arange(len(self.geometries), dtype=np.int64)},
@@ -412,8 +414,8 @@ class _PreparedVectorJob:
             numpy.ndarray: One share from 0 to 1 per shape.
 
         Examples:
-            >>> job = _PreparedVectorJob.__new__(_PreparedVectorJob)
-            >>> job.surface_coverage()  # doctest: +SKIP
+            >>> prepared = _PreparedFootprints.__new__(_PreparedFootprints)
+            >>> prepared.surface_coverage()  # doctest: +SKIP
             array([1.])
         """
         return SurfaceCoverage.fractions(
@@ -437,8 +439,8 @@ class _PreparedVectorJob:
             the caller's choices.
 
         Examples:
-            >>> job = _PreparedVectorJob.__new__(_PreparedVectorJob)
-            >>> job.assignment_details(  # doctest: +SKIP
+            >>> prepared = _PreparedFootprints.__new__(_PreparedFootprints)
+            >>> prepared.assignment_details(  # doctest: +SKIP
             ...     allow_missing_population_data=False
             ... )["method"]
             'exactextract_sum'
