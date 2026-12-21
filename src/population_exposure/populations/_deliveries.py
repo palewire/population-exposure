@@ -42,10 +42,7 @@ _LONGEST_WAIT_SECONDS = 60.0
 # A server that asks for a longer wait than this is treated as unavailable.
 _LONGEST_RETRY_AFTER_SECONDS = 300.0
 _sleep = time.sleep
-RETRY_ADVICE = (
-    "- Run the same command again later. Anything already downloaded was kept, "
-    "so the download picks up where it stopped. Pass retries= to try more times."
-)
+RETRY_ADVICE = "- Run the same command again later. Pass retries= to try more times."
 _T = TypeVar("_T")
 _logger = logging.getLogger("population_exposure.populations")
 
