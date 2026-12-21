@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.0rc3] - 2026-12-20
+
 ### Changed
 
 - When a raster footprint reaches past the date line of a population raster
@@ -490,6 +492,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Correct the catalogued grid bounds and nodata values for the official
   WorldPop 1 km mosaics by selected year.
 
-[Unreleased]: https://github.com/palewire/population-exposure/compare/v0.1.0rc2...HEAD
+[Unreleased]: https://github.com/palewire/population-exposure/compare/v0.1.0rc3...HEAD
+[0.1.0rc3]: https://github.com/palewire/population-exposure/compare/v0.1.0rc2...v0.1.0rc3
 [0.1.0rc2]: https://github.com/palewire/population-exposure/compare/v0.1.0rc1...v0.1.0rc2
 [0.1.0rc1]: https://github.com/palewire/population-exposure/tree/v0.1.0rc1
