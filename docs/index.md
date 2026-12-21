@@ -305,6 +305,10 @@ import geopandas as gpd
 import pandas as pd
 
 countries = gpd.read_file("ne_50m_admin_0_countries.zip")
+# WorldPop has no Antarctica, and "Seven seas (open ocean)" holds scattered
+# islands such as the Maldives, so leave both out.
+left_out = ["Antarctica", "Seven seas (open ocean)"]
+countries = countries[~countries["CONTINENT"].isin(left_out)]
 continents = countries.dissolve(by="CONTINENT").reset_index()
 
 # One row per continent and quarter-degree cell, with the people in that cell.
@@ -319,12 +323,12 @@ by_cell = pe.assign_population_by_cell(
 
 # Add the continent's name and the UTCI for each cell, then add up the people.
 by_cell = by_cell.join(continents["CONTINENT"])
-heat = by_cell.merge(utci, on=["longitude", "latitude"], validate="many_to_one")
+heat = by_cell.merge(footprints, on=["longitude", "latitude"], validate="many_to_one")
 bands = pd.cut(heat["utci_max_c"], [-100, 26, 32, 38, 46, 100], right=False)
 heat.groupby(["CONTINENT", bands], observed=True)["population"].sum().unstack()
 ```
 
-Here `utci` is the table of UTCI cells read earlier, and the settings match it:
+Here `footprints` is the table of UTCI cells read earlier, and the settings match it:
 `grid=0.25` with `STARTS_AT_ZERO` gives the same cell centers.
 `antimeridian="split"` is needed because Russia and Fiji cross the 180° line in
 the outlines. `allow_partial_coverage=True` lets through a few outlines that

@@ -259,7 +259,7 @@ else:
         )
         .properties(width=640, height=320)
     )
-    chart
+    chart.display()
 
 # %% [markdown]
 # ## What to write down after running it
