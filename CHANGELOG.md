@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Restart interrupted population downloads when a publisher checksum is
+  unavailable, so a retry cannot join bytes from different file revisions.
+
 - Compare the cached July 22 UTCI grid with the notebook when rebuilding the
   documentation globe.
 

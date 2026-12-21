@@ -337,9 +337,10 @@ def download(
             as ``LandScanPrimaryUse.ANALYST``, or its value as text, such as
             ``"Analyst"``.
         retries: How many more times to try when a download fails because of
-            the network or a busy server, from 0 to 10. Each try picks up where
-            the last one stopped, and the waits between tries grow from 2
-            seconds to at most a minute. A server's request to wait longer
+            the network or a busy server, from 0 to 10. A retry can resume
+            a partial file when a publisher checksum is available and the
+            server supports byte ranges. The waits between tries grow from
+            2 seconds to at most a minute. A server's request to wait longer
             (a ``Retry-After`` answer) is followed. Wrong files and refused
             logins are never retried.
         landscan_sector: For LandScan only. The "sector" answer sent to
