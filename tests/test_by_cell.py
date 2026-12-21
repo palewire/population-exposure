@@ -126,6 +126,14 @@ def issue_raster(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
+def coarse_world_raster(tmp_path: Path) -> Path:
+    """A whole-world raster of five-degree pixels, quick to grid."""
+    rng = np.random.default_rng(258)
+    values = rng.integers(0, 1000, size=(36, 72)).astype("float64")
+    return write_raster(tmp_path / "coarse.tif", values, west=-180, north=90, size=5)
+
+
+@pytest.fixture
 def world_raster(tmp_path: Path) -> Path:
     """A whole-world raster of one-degree pixels with varied values."""
     rng = np.random.default_rng(258)
@@ -211,21 +219,24 @@ def test_population_column_cannot_be_a_label(issue_raster: Path, name: str) -> N
     "longitude_range",
     list(pe.LongitudeRange),
 )
-@pytest.mark.parametrize("cell_size", [0.5, 1.0, 7.0])
+# Cells smaller than the five-degree pixels, as big, bigger, and not lined up
+# with them. The raster is coarse because sum_population_to_grid takes about
+# as long as there are cells in the whole world.
+@pytest.mark.parametrize("cell_size", [2.5, 5.0, 10.0, 7.0])
 def test_labels_and_cells_match_the_grid(
-    world_raster: Path, longitude_range: pe.LongitudeRange, cell_size: float
+    coarse_world_raster: Path, longitude_range: pe.LongitudeRange, cell_size: float
 ) -> None:
     # Three boxes cover the whole world, so every cell of the grid is covered,
     # including the date-line column and the clipped polar rows.
     world = frame([box(west, -90, west + 120, 90) for west in (-180, -60, 60)])
     result = pe.assign_population_by_cell(
         world,
-        world_raster,
+        coarse_world_raster,
         cell_size=cell_size,
         longitude_range=longitude_range,
     )
     grid = pe.sum_population_to_grid(
-        world_raster, cell_size=cell_size, longitude_range=longitude_range
+        coarse_world_raster, cell_size=cell_size, longitude_range=longitude_range
     )
     added = (
         result.groupby(["latitude", "longitude"], sort=False)["population"]
@@ -236,8 +247,10 @@ def test_labels_and_cells_match_the_grid(
     assert len(added) == len(grid)
     assert added["longitude"].tolist() == grid["longitude"].tolist()
     assert added["latitude"].tolist() == grid["latitude"].tolist()
+    # Seven-degree cells cut through five-degree pixels, and the grid table
+    # stores each cell's share of a pixel with about seven significant digits.
     np.testing.assert_allclose(
-        added["population"].to_numpy(), grid["population"].to_numpy(), rtol=1e-9
+        added["population"].to_numpy(), grid["population"].to_numpy(), rtol=1e-6
     )
     # Each box's own rows run north to south, then west to east.
     for _, rows in result.groupby(level=0):
@@ -251,16 +264,16 @@ def test_merges_exactly_with_the_grid(
 ) -> None:
     cell_size = 0.25
     # A band all the way around the globe, so the date line is included, but
-    # only ten degrees tall, so the grid table is quick to build.
+    # only two degrees tall, so the grid table is quick to build.
     rng = np.random.default_rng(3)
-    values = rng.integers(0, 1000, size=(10, 360)).astype("float64")
+    values = rng.integers(0, 1000, size=(2, 360)).astype("float64")
     band = write_raster(tmp_path / "band.tif", values, west=-180, north=-10, size=1)
     regions = frame(
         [
-            box(-10.3, -19.9, 3.7, -11.1),
-            box(100.05, -19.4, 140.3, -10.2),
-            box(177.3, -19.2, 180.0, -15.1),
-            box(-180.0, -19.2, -178.6, -15.1),
+            box(-10.3, -11.9, 3.7, -10.1),
+            box(100.05, -11.4, 140.3, -10.2),
+            box(177.3, -11.2, 180.0, -10.1),
+            box(-180.0, -11.2, -178.6, -10.1),
         ],
         allow=[1, 2, 3, 4],
     )
@@ -322,6 +335,55 @@ def test_date_line_column_is_one_column(world_raster: Path) -> None:
     )
     assert 180.0 in set(ends["longitude"])
     assert -180.0 not in set(ends["longitude"])
+
+
+def test_full_turn_raster_offset_from_the_date_line(tmp_path: Path) -> None:
+    # The raster runs a whole turn from just east of -179.5, so its last
+    # sliver of pixels, east of 180.5, belongs to the column that wraps
+    # around to the west edge. It must keep its people.
+    values = np.ones((4, 360))
+    path = write_raster(tmp_path / "turn.tif", values, west=-179.499, north=2, size=1)
+    sliver = frame([box(180.5, 0, 180.501, 1)])
+    result = pe.assign_population_by_cell(sliver, path, cell_size=1.0)
+    direct = pe.assign_population(sliver, path)
+    assert direct["population"].iloc[0] > 0
+    assert_conserved(result, direct)
+
+
+def test_parts_sharing_a_pixel_match_assign_population(tmp_path: Path) -> None:
+    # Two parts cover 0.1 and 0.2 of one 100-person pixel. Measured whole,
+    # the pixel's covered share is stored once, as assign_population stores
+    # it, so the totals agree exactly.
+    path = write_raster(
+        tmp_path / "one.tif", np.full((4, 4), 100.0), west=0, north=4, size=1
+    )
+    two_parts = shapely.MultiPolygon([box(1, 1, 1.1, 2), box(1.5, 1, 1.7, 2)])
+    regions = frame([two_parts])
+    result = pe.assign_population_by_cell(regions, path, cell_size=1.0)
+    direct = pe.assign_population(regions, path)
+    assert_conserved(result, direct)
+    assert row_sums(result).iloc[0] == direct["population"].iloc[0]
+
+
+def test_big_footprints_are_cut_without_splitting_pixels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rng = np.random.default_rng(11)
+    values = rng.random((60, 120)) * 100
+    path = write_raster(tmp_path / "wide.tif", values, west=0, north=6, size=0.1)
+    # Two parts that share pixels, and a third far to the east.
+    islands = shapely.MultiPolygon(
+        [
+            shapely.Point(1.0, 3.0).buffer(0.83),
+            shapely.Point(2.04, 3.0).buffer(0.2),
+            shapely.Point(10.5, 2.0).buffer(0.97),
+        ]
+    )
+    regions = frame([islands])
+    monkeypatch.setattr(_CellBreakdown, "pixels_per_piece", 300)
+    result = pe.assign_population_by_cell(regions, path, cell_size=0.25)
+    direct = pe.assign_population(regions, path)
+    assert_conserved(result, direct)
 
 
 def test_raster_stopping_short_of_the_pole(tmp_path: Path) -> None:
@@ -491,6 +553,7 @@ def test_bands_give_the_same_answer(
     # much. Each footprint's total still matches exactly.
     pd.testing.assert_frame_equal(whole, banded, rtol=1e-6, atol=1e-6)
     pd.testing.assert_series_equal(row_sums(whole), row_sums(banded), rtol=1e-9)
+    assert_conserved(banded, pe.assign_population(regions, path, allow_overlaps=True))
 
 
 def test_rows_that_do_not_add_up_raise(

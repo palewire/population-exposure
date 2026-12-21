@@ -344,7 +344,7 @@ class CellGrid:
         low = edges[:, 0].astype("float64")
         high = edges[:, 1].astype("float64")
         span = np.minimum(high - low, 360.0)
-        turns = np.floor((low - west) / 360.0 + _SAME_EDGE)
+        turns = np.floor((low - west) / 360.0)
         low = low - 360.0 * turns
         high = low + span
         column = np.arange(len(edges), dtype=np.int64)
@@ -492,11 +492,19 @@ class _Shares:
 class _CellBreakdown:
     """Measure each footprint's share of every pixel and sort it into cells.
 
-    Each footprint is cut into its polygon parts, so a shape split at the date
-    line is not measured across the whole width of the globe. A part whose
-    bounding box holds more than ``pixels_per_piece`` pixels is also cut into
-    bands along pixel row edges, so memory stays in check. Pixels are never
-    split between bands, and the bands' rows are added back together.
+    Each footprint is measured whole, as ``assign_population`` measures it,
+    so every pixel gets exactly the same covered share. Exactextract stores
+    that share with about seven digits of precision, so measuring the parts of
+    a footprint one at a time and adding them up could differ slightly when
+    two parts share a pixel.
+
+    Only a footprint whose bounding box holds more than ``pixels_per_piece``
+    pixels is cut up, so memory stays in check. Its parts are first gathered
+    into groups that share no pixel with each other, so a shape split at the
+    date line is not measured across the whole width of the globe. A group
+    that is still too big is cut into bands along pixel row edges. No pixel is
+    ever split between two pieces, and the pieces' rows are added back
+    together.
 
     Attributes:
         pixels_per_piece: The most pixels a piece's bounding box may hold
@@ -583,7 +591,7 @@ class _CellBreakdown:
         return frame, counted
 
     def _pieces(self) -> _Pieces:
-        """Cut the footprints into polygon parts, and big parts into bands.
+        """Keep each footprint whole, and cut only the big ones into pieces.
 
         Returns:
             _Pieces: The pieces, in footprint order.
@@ -591,23 +599,83 @@ class _CellBreakdown:
         Examples:
             >>> breakdown._pieces()  # doctest: +SKIP
         """
-        shapes = np.asarray(self.geometries, dtype=object)
-        parts, owner = shapely.get_parts(shapes, return_index=True)
-        has_area = shapely.area(parts) > 0
-        parts, owner = parts[has_area], owner[has_area].astype(np.int64)
-        pixels = self._box_pixels(parts)
+        shapes = np.empty(len(self.geometries), dtype=object)
+        shapes[:] = self.geometries
+        owner = np.arange(len(shapes), dtype=np.int64)
+        has_area = shapely.area(shapes) > 0
+        shapes, owner = shapes[has_area], owner[has_area]
+        pixels = self._box_pixels(shapes)
         if not (pixels > self.pixels_per_piece).any():
-            return _Pieces(owner, parts, pixels)
+            return _Pieces(owner, shapes, pixels)
         kept_owner: list[int] = []
         kept: list[BaseGeometry] = []
-        for part, who, size in zip(parts, owner, pixels, strict=True):
-            bands = [part] if size <= self.pixels_per_piece else self._bands(part)
-            kept.extend(bands)
-            kept_owner.extend([int(who)] * len(bands))
-        cut = np.asarray(kept, dtype=object)
+        for shape, who, size in zip(shapes, owner, pixels, strict=True):
+            if size <= self.pixels_per_piece:
+                cut = [shape]
+            else:
+                cut = []
+                for group in self._groups(shape):
+                    small = self._box_pixels(np.array([group]))[0]
+                    cut.extend(
+                        [group]
+                        if small <= self.pixels_per_piece
+                        else self._bands(group)
+                    )
+            kept.extend(cut)
+            kept_owner.extend([int(who)] * len(cut))
+        pieces = np.empty(len(kept), dtype=object)
+        pieces[:] = kept
         return _Pieces(
-            np.asarray(kept_owner, dtype=np.int64), cut, self._box_pixels(cut)
+            np.asarray(kept_owner, dtype=np.int64), pieces, self._box_pixels(pieces)
         )
+
+    def _groups(self, shape: BaseGeometry) -> list[BaseGeometry]:
+        """Gather a footprint's polygon parts into groups that share no pixel.
+
+        Each part's bounding box is widened to whole pixels. Parts whose boxes
+        overlap may share a pixel, so they stay together and are measured as
+        one shape. Parts in different groups never touch the same pixel, so
+        measuring the groups one at a time gives every pixel the same covered
+        share as measuring the whole footprint.
+
+        Args:
+            shape: A footprint, on the population grid.
+
+        Returns:
+            list[BaseGeometry]: The groups, each a polygon or a multipolygon,
+            in the order of their first part.
+
+        Examples:
+            >>> breakdown._groups(  # doctest: +SKIP
+            ...     shapely.MultiPolygon([box(0, 0, 1, 1), box(50, 0, 51, 1)])
+            ... )
+        """
+        parts = shapely.get_parts(shape)
+        parts = parts[shapely.area(parts) > 0]
+        if len(parts) < 2:
+            return list(parts)
+        transform = self.raster.transform
+        bounds = shapely.bounds(parts)
+        left = np.floor((bounds[:, 0] - transform.c) / self.pixel_width)
+        right = np.ceil((bounds[:, 2] - transform.c) / self.pixel_width)
+        top = np.floor((transform.f - bounds[:, 3]) / self.pixel_height)
+        bottom = np.ceil((transform.f - bounds[:, 1]) / self.pixel_height)
+        # Boxes in pixel numbers, pulled in a little so that boxes that only
+        # meet along a pixel edge, and so share no pixel, do not overlap.
+        boxes = shapely.box(left + 0.25, top + 0.25, right - 0.25, bottom - 0.25)
+        joined = shapely.get_parts(shapely.union_all(boxes))
+        part_number, group_number = shapely.STRtree(joined).query(
+            boxes, predicate="intersects"
+        )
+        groups: list[BaseGeometry] = []
+        for number in pd.unique(group_number[np.argsort(part_number, kind="stable")]):
+            members = np.sort(part_number[group_number == number])
+            groups.append(
+                parts[members[0]]
+                if len(members) == 1
+                else shapely.MultiPolygon(list(parts[members]))
+            )
+        return groups
 
     def _box_pixels(self, shapes: np.ndarray) -> np.ndarray:
         """Count roughly how many pixels each shape's bounding box holds.
