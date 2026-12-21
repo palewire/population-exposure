@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from numbers import Real
 from os import PathLike
 from typing import TYPE_CHECKING, ClassVar, Literal, cast
 
@@ -29,8 +30,17 @@ from population_exposure._coverage import (
     DATA_COMPLETE_TOLERANCE,
     MAX_CELLS_IN_MEMORY,
     MaskedPopulationSource,
+    RasterCoverage,
 )
 from population_exposure._crs import AntimeridianSplitter
+from population_exposure._data_array import (
+    _axis,
+    _even_step,
+    _grid_dimensions,
+    _read_crs,
+)
+from population_exposure._errors import PartialCoverageError
+from population_exposure._geodesic import GeodesicMeasurer, SurfaceCoverage
 from population_exposure._vector_checks import (
     COVERAGE_COMPLETE_COLUMN,
     COVERAGE_FRACTION_COLUMN,
@@ -45,7 +55,8 @@ from population_exposure.grid_sum import (
 from population_exposure.vector import _PreparedVectorJob
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Hashable, Mapping
+    from types import TracebackType
 
     from shapely.geometry.base import BaseGeometry
 
@@ -230,6 +241,59 @@ class _AxisShares:
         return index
 
 
+class _GridMessages:
+    """Reword the DataArray checks' messages to talk about the grid.
+
+    ``assign_population`` checks a DataArray footprint with the same rules a
+    ``grid=`` DataArray must follow. Their messages say "footprint", so this
+    says "grid" instead.
+
+    Examples:
+        >>> with _GridMessages():
+        ...     raise ValueError("The footprint DataArray has no cells.")
+        Traceback (most recent call last):
+        ...
+        ValueError: The grid DataArray has no cells.
+    """
+
+    def __enter__(self) -> None:
+        """Start rewording.
+
+        Examples:
+            >>> _GridMessages().__enter__()
+        """
+
+    def __exit__(
+        self,
+        kind: type[BaseException] | None,
+        error: BaseException | None,
+        trace: TracebackType | None,
+    ) -> None:
+        """Raise a reworded copy of any ``ValueError``.
+
+        Args:
+            kind: The type of error raised in the block, if any.
+            error: The error raised in the block, if any.
+            trace: Where the error was raised.
+
+        Raises:
+            ValueError: A copy of the block's ``ValueError`` that says "grid"
+                instead of "footprint".
+
+        Examples:
+            >>> _GridMessages().__exit__(None, None, None)
+        """
+        if isinstance(error, ValueError):
+            message = (
+                str(error)
+                .replace("footprint DataArray", "grid DataArray")
+                .replace("A raster footprint", "A grid")
+                .replace("footprint.", "grid.")
+                .replace("footprint = footprint", "grid = grid")
+            )
+            raise ValueError(message) from error
+
+
 @dataclass(frozen=True, slots=True)
 class CellGrid:
     """The grid cells that footprints are broken down into.
@@ -247,8 +311,8 @@ class CellGrid:
         details: What goes in the result's ``population_grid`` attribute.
     """
 
-    x_name: str
-    y_name: str
+    x_name: Hashable
+    y_name: Hashable
     x_labels: np.ndarray
     y_labels: np.ndarray
     x_low: np.ndarray
@@ -306,6 +370,129 @@ class CellGrid:
                 "longitude_range": options.longitude_range.value,
             },
         )
+
+    @classmethod
+    def from_data_array(cls, raster: DatasetReader, array: xr.DataArray) -> CellGrid:
+        """Lay out the grid of an xarray ``DataArray``, such as a day of weather.
+
+        Only the array's layout is used, never its values. Each cell's edges
+        sit halfway between its center and its neighbors' centers, and its
+        labels are the array's own coordinate values, so the result merges
+        with the array's table without rounding.
+
+        Args:
+            raster: The open population raster, in longitude and latitude.
+            array: A two-dimensional DataArray with a ``spatial_ref``
+                coordinate and evenly spaced centers, ``x`` growing and ``y``
+                shrinking, as ``assign_population`` requires of a DataArray
+                footprint.
+
+        Returns:
+            CellGrid: The grid, with each column moved onto the raster's range
+            of longitudes.
+
+        Raises:
+            ValueError: If the array breaks one of the rules above, is not in
+                the population raster's coordinate system, or spans more than
+                one full turn of longitude.
+
+        Examples:
+            >>> import rasterio
+            >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+            ...     CellGrid.from_data_array(raster, era5.isel(time=0))
+        """
+        # The same rules as sum_population_to_grid: longitude and latitude in
+        # degrees, Greenwich as the prime meridian, and north at the top.
+        _CellLayout.for_raster(raster, GridOptions(cell_size=360.0))
+        with _GridMessages():
+            y_name, x_name = _grid_dimensions(array)
+            crs = _read_crs(array)
+            x_axis = _axis(array, x_name)
+            y_axis = _axis(array, y_name)
+            x_step = _even_step(x_axis)
+            y_step = _even_step(y_axis)
+        if crs != raster.crs:
+            raise ValueError(
+                "The grid DataArray must use the population raster's coordinate "
+                f"system, {raster.crs.to_string()}, but it uses "
+                f"{crs.to_string()}."
+            )
+        if x_step <= 0 or y_step >= 0:
+            raise ValueError(
+                f"The grid DataArray's {x_name!r} values must grow from west to "
+                f"east and its {y_name!r} values must shrink from north to south. "
+                "Sort it first, for example with grid.sortby("
+                f"{str(x_name)!r}).sortby({str(y_name)!r}, ascending=False)."
+            )
+        x_edges = cls._edges(x_axis.centers)
+        if x_edges[-1] - x_edges[0] > 360.0 + 1e-6:
+            raise ValueError(
+                "The grid DataArray spans more than 360 degrees of longitude, so "
+                "some of its cells would cover the same ground."
+            )
+        y_edges = cls._edges(y_axis.centers[::-1])[::-1]
+        west, _, east, _ = raster.bounds
+        lows, highs, cells = cls._wrap(
+            np.column_stack([x_edges[:-1], x_edges[1:]]), west=west, east=east
+        )
+        return cls(
+            x_name=x_name,
+            y_name=y_name,
+            x_labels=array.coords[x_name].to_numpy(),
+            y_labels=array.coords[y_name].to_numpy(),
+            x_low=lows,
+            x_high=highs,
+            x_cell=cells,
+            y_low=y_edges[1:],
+            y_high=y_edges[:-1],
+            details={
+                "x_dimension": x_name,
+                "y_dimension": y_name,
+                "cell_width": float(x_step),
+                "cell_height": float(-y_step),
+            },
+        )
+
+    @staticmethod
+    def _edges(centers: np.ndarray) -> np.ndarray:
+        """Put an edge halfway between each pair of neighboring centers.
+
+        Args:
+            centers: Evenly spaced, growing cell centers.
+
+        Returns:
+            numpy.ndarray: One more edge than there are centers. The outer
+            edges sit half a step beyond the first and last centers.
+
+        Examples:
+            >>> CellGrid._edges(np.array([0.25, 0.75, 1.25])).tolist()
+            [0.0, 0.5, 1.0, 1.5]
+        """
+        step = float((centers[-1] - centers[0]) / (len(centers) - 1))
+        middle = (centers[:-1] + centers[1:]) / 2
+        return np.concatenate(
+            [[centers[0] - step / 2], middle, [centers[-1] + step / 2]]
+        )
+
+    def outline(self) -> BaseGeometry:
+        """Return the area the grid covers, in the population raster's units.
+
+        Returns:
+            BaseGeometry: A rectangle, or two when the grid wraps around the
+            end of the raster's range of longitudes.
+
+        Examples:
+            >>> grid.outline().bounds  # doctest: +SKIP
+            (-180.0, -90.0, 180.0, 90.0)
+        """
+        south = float(self.y_low.min())
+        north = float(self.y_high.max())
+        stretches = [
+            shapely.box(float(low), south, float(high), north)
+            for low, high in zip(self.x_low, self.x_high, strict=True)
+        ]
+        merged: BaseGeometry = shapely.union_all(stretches)
+        return merged
 
     @staticmethod
     def _wrap(
@@ -1137,6 +1324,144 @@ class _CellBreakdown:
             )
 
 
+@dataclass(frozen=True, slots=True)
+class _GridCoverage:
+    """How each footprint sits on a grid that may cover only part of the globe.
+
+    Footprint area outside the grid gets no rows. It is reported like area
+    outside the population raster: an error by default, or the coverage
+    columns with ``allow_partial_coverage=True``.
+
+    Attributes:
+        covered: True for each footprint wholly inside the grid.
+        outside: True for each footprint with no area inside the grid.
+        kept: Each footprint's shape cut to the grid. A shape wholly inside is
+            kept as it is.
+    """
+
+    covered: np.ndarray
+    outside: np.ndarray
+    kept: list[BaseGeometry]
+
+    @classmethod
+    def measure(
+        cls, geometries: list[BaseGeometry], outline: BaseGeometry, gap: float
+    ) -> _GridCoverage:
+        """Find which footprints sit inside the grid, and cut the rest to it.
+
+        Args:
+            geometries: One shape per footprint, on the population grid.
+            outline: The area the grid covers.
+            gap: How far a shape may reach past the grid's edge and still count
+                as inside, the same allowance the population raster gets.
+
+        Returns:
+            _GridCoverage: The answers for every footprint.
+
+        Examples:
+            >>> from shapely.geometry import box
+            >>> found = _GridCoverage.measure(
+            ...     [box(0, 0, 1, 1), box(1, 0, 3, 1)], box(0, 0, 2, 2), 1e-9
+            ... )
+            >>> found.covered.tolist(), found.kept[1].bounds
+            ([True, False], (1.0, 0.0, 2.0, 1.0))
+        """
+        shapes = np.asarray(geometries, dtype=object)
+        allowed = shapely.buffer(outline, gap, join_style="mitre")
+        covered = np.asarray(shapely.covers(allowed, shapes), dtype=bool)
+        kept = list(geometries)
+        for position in np.flatnonzero(~covered):
+            parts = AntimeridianSplitter._polygonal_parts(
+                shapely.intersection(shapes[position], outline)
+            )
+            kept[position] = shapely.MultiPolygon(parts)
+        outside = shapely.area(np.asarray(kept, dtype=object)) <= 0.0
+        return cls(covered & ~outside, outside, kept)
+
+    def require(self, index: pd.Index, *, allow_partial_coverage: bool) -> None:
+        """Refuse footprints that reach outside the grid, unless allowed.
+
+        Args:
+            index: The footprint's row labels, for the message.
+            allow_partial_coverage: The caller's choice.
+
+        Raises:
+            PartialCoverageError: If a footprint reaches outside the grid and
+                partial coverage was not allowed.
+
+        Examples:
+            >>> _GridCoverage(np.array([True]), np.array([False]), []).require(
+            ...     pd.Index([0]), allow_partial_coverage=False
+            ... )
+        """
+        partial = ~self.covered
+        if allow_partial_coverage or not partial.any():
+            return
+        labels = ", ".join(repr(label) for label in index[partial][:5])
+        count = int(partial.sum())
+        more = f", and {count - 5} more" if count > 5 else ""
+        noun = "feature reaches" if count == 1 else "features reach"
+        raise PartialCoverageError(
+            f"{count} footprint {noun} outside the grid: {labels}{more}. The "
+            "people there would have no cell to go in, so by default the grid "
+            "must cover every footprint. Use a grid that covers the footprint, "
+            "clip the shapes to the grid, or allow partial coverage with "
+            "allow_partial_coverage=True. That leaves out the area outside the "
+            f"grid and adds the {COVERAGE_FRACTION_COLUMN!r} and "
+            f"{COVERAGE_COMPLETE_COLUMN!r} columns."
+        )
+
+    def surface_fractions(
+        self, job: _PreparedVectorJob, outline: BaseGeometry
+    ) -> np.ndarray:
+        """Return the share of each footprint's real surface area that was counted.
+
+        The share counts only area inside both the population raster and the
+        grid, measured on the WGS84 ellipsoid, as ``assign_population``
+        measures its coverage share.
+
+        Args:
+            job: The prepared footprint.
+            outline: The area the grid covers.
+
+        Returns:
+            numpy.ndarray: One share from 0 to 1 per footprint. It is exactly 1
+            only for footprints wholly inside both.
+
+        Examples:
+            >>> grid_coverage.surface_fractions(job, outline)  # doctest: +SKIP
+        """
+        fractions = job.surface_coverage()
+        measured = np.flatnonzero(~self.covered & ~self.outside & ~job.outside)
+        fractions[self.outside] = 0.0
+        if not len(measured):
+            return fractions
+        raster = RasterCoverage(job.reader).outline()
+        whole = [job.geometries[position] for position in measured]
+        counted = [
+            GeodesicMeasurer.polygonal_geometry(
+                shapely.intersection(shapely.intersection(shape, raster), outline)
+            )
+            for shape in whole
+        ]
+        measurer = GeodesicMeasurer()
+        crs = job.reader.crs
+        whole_areas = np.array(
+            [
+                measurer.area(shape)
+                for shape in SurfaceCoverage.geographic_geometries(whole, crs)
+            ]
+        )
+        counted_areas = np.array(
+            [
+                measurer.area(shape)
+                for shape in SurfaceCoverage.geographic_geometries(counted, crs)
+            ]
+        )
+        fractions[measured] = np.clip(counted_areas / whole_areas, 0.0, _JUST_BELOW_ONE)
+        return fractions
+
+
 def _require_footprint_shapes(footprint: object) -> gpd.GeoDataFrame:
     """Make sure the footprint is a GeoDataFrame, and say what to do if not.
 
@@ -1182,11 +1507,14 @@ class _ResultTable:
         job: The prepared footprint.
         grid: The grid cells.
         population_column: The name of the population column.
+        covered: True for each footprint wholly inside both the population
+            raster and the grid.
     """
 
     job: _PreparedVectorJob
     grid: CellGrid
     population_column: str
+    covered: np.ndarray
 
     def build(
         self,
@@ -1224,7 +1552,7 @@ class _ResultTable:
             1.0,
             np.minimum(np.clip(data_area / area, 0.0, 1.0), _JUST_BELOW_ONE),
         )
-        columns: dict[str, np.ndarray] = {
+        columns: dict[Hashable, np.ndarray] = {
             self.grid.x_name: self.grid.x_labels[rows["column"].to_numpy()],
             self.grid.y_name: self.grid.y_labels[rows["row"].to_numpy()],
             self.population_column: np.where(data_area > 0, people, np.nan),
@@ -1233,7 +1561,7 @@ class _ResultTable:
         }
         if surface is not None:
             columns[COVERAGE_FRACTION_COLUMN] = surface[owner]
-            columns[COVERAGE_COMPLETE_COLUMN] = self.job.covered[owner]
+            columns[COVERAGE_COMPLETE_COLUMN] = self.covered[owner]
         result = pd.DataFrame(columns, index=self.job.source.index[owner])
         result.attrs = {
             "population_assignment": dict(details),
@@ -1247,8 +1575,8 @@ def assign_population_by_cell(
     footprint: gpd.GeoDataFrame,
     population: PopulationSource,
     *,
-    cell_size: float = 0.25,
-    longitude_range: LongitudeRange | str = LongitudeRange.STARTS_AT_MINUS_180,
+    grid: float | xr.DataArray,
+    longitude_range: LongitudeRange | str | None = None,
     population_column: str = "population",
     antimeridian: Literal["error", "split"] = "error",
     allow_overlaps: bool = False,
@@ -1275,11 +1603,26 @@ def assign_population_by_cell(
     * for footprints that cover an area without overlapping, the rows for one
       cell add up to that cell in ``sum_population_to_grid``.
 
-    The ``longitude`` and ``latitude`` labels are exactly those of
-    ``sum_population_to_grid`` with the same ``cell_size`` and
-    ``longitude_range``, so the result merges with a grid table, such as a day
-    of weather data, without rounding. Shares are measured on the flat grid of
-    longitude and latitude degrees, not on the ground.
+    You always say which grid to use, in one of two ways:
+
+    * ``grid=0.25``, a cell size in degrees. The cells and their
+      ``longitude`` and ``latitude`` labels are exactly those of
+      ``sum_population_to_grid`` with that ``cell_size`` and
+      ``longitude_range``, so the result merges with a grid table, such as a
+      day of weather data, without rounding.
+    * ``grid=data``, one layer of the gridded data itself, such as one day of
+      a weather field in an xarray ``DataArray``. Grids don't all number their
+      cells the same way. ERA5 and ``sum_population_to_grid`` put cell centers
+      on whole multiples of the cell size, but GPWv4's coarse grids put cell
+      edges there, and many climate model grids center their half-degree cells
+      on .25 and .75. Passing the data matches any of them: the cells come from
+      its coordinates, and the labels are its own coordinate values under its
+      own dimension names. A grid that covers only part of the globe is
+      allowed. Footprint area outside it is treated like area outside the
+      population raster.
+
+    Shares are measured on the flat grid of longitude and latitude degrees,
+    not on the ground.
 
     The options work as in ``assign_population`` for map shapes, and have the
     same defaults. The population raster must also use longitude and latitude
@@ -1291,10 +1634,18 @@ def assign_population_by_cell(
             tables are refused, because they are grids already.
         population: A path to a population-count GeoTIFF, a ``PopulationGrid``,
             or a catalog choice such as ``"worldpop-global-1km:2020"``.
-        cell_size: Width and height of each grid cell, in degrees.
-        longitude_range: Which range of numbers the longitudes run through, as
-            a ``LongitudeRange`` choice or its text value. See
-            ``sum_population_to_grid``.
+        grid: Required. Either a positive number, the width and height of
+            each grid cell in degrees, or a two-dimensional xarray
+            ``DataArray`` whose cells to use. A DataArray follows the rules
+            ``assign_population`` sets for a DataArray footprint: two
+            dimensions named ``x`` and ``y``, ``longitude`` and ``latitude``,
+            or ``lon`` and ``lat``; a ``spatial_ref`` coordinate; and evenly
+            spaced centers, with ``x`` growing and ``y`` shrinking. It must use
+            the population raster's coordinate system. Its values are ignored.
+        longitude_range: Only for a number ``grid``. Which range of numbers
+            the longitudes run through, as a ``LongitudeRange`` choice or its
+            text value. See ``sum_population_to_grid``. Leave it out for
+            ``STARTS_AT_MINUS_180``.
         population_column: Name of the population column.
         antimeridian: ``"error"`` to refuse shapes that cross the date line
             without being split, or ``"split"`` to fix them for the
@@ -1317,7 +1668,8 @@ def assign_population_by_cell(
         * the index: the footprint's own index label, repeated for each of its
           cells. ``result.join(footprint.drop(columns="geometry"))`` brings
           back its other columns.
-        * ``longitude`` and ``latitude``: the cell's labels.
+        * ``longitude`` and ``latitude``: the cell's labels. With a DataArray
+          ``grid``, its own dimension names and coordinate values.
         * ``population`` (or ``population_column``): the people in the part of
           the footprint inside that cell. ``NaN`` when that part has no
           population data at all, because missing is never zero.
@@ -1330,21 +1682,25 @@ def assign_population_by_cell(
           its rows.
 
         The table's ``attrs`` hold ``population_source``, ``population_grid``
-        (the ``cell_size`` and ``longitude_range`` used) and
-        ``population_assignment``.
+        (the ``cell_size`` and ``longitude_range`` used, or for a DataArray
+        ``grid`` its dimension names and cell sizes) and ``population_assignment``.
 
     Raises:
         TypeError: If the population is a table. A footprint that is not a
-            GeoDataFrame also raises ``TypeError``.
+            GeoDataFrame, or a ``grid`` that is neither a number nor a
+            DataArray, also raises ``TypeError``.
         ValueError: If ``population_column`` clashes with a label column. An
-            option or a population raster that cannot be used also raises
-            ``ValueError``.
+            option, a ``grid`` or a population raster that cannot be used also
+            raises ``ValueError``, and so does a DataArray ``grid`` together
+            with ``longitude_range``.
 
     Note:
         The same checks as ``assign_population`` can raise
         ``population_exposure.CrsMismatchError``,
         ``population_exposure.PartialCoverageError`` and
-        ``population_exposure.MissingPopulationDataError``.
+        ``population_exposure.MissingPopulationDataError``. A footprint that
+        reaches outside a DataArray ``grid`` also raises ``PartialCoverageError`` unless
+        partial coverage is allowed.
 
     Examples:
         >>> import geopandas as gpd
@@ -1354,10 +1710,14 @@ def assign_population_by_cell(
         ...     {"name": ["a"]}, geometry=[box(0, 0, 1, 1)], crs="EPSG:4326"
         ... )
         >>> by_cell = pe.assign_population_by_cell(  # doctest: +SKIP
-        ...     regions, "landscan-global:2024"
+        ...     regions, "landscan-global:2024", grid=0.25
         ... )
         >>> by_cell.join(regions[["name"]]).head()  # doctest: +SKIP
-        >>> pe.assign_population_by_cell(regions[["name"]], "world.tif")
+        >>> weather = xr.open_dataarray("t2m.nc").isel(time=0)  # doctest: +SKIP
+        >>> pe.assign_population_by_cell(  # doctest: +SKIP
+        ...     regions, "landscan-global:2024", grid=weather
+        ... )
+        >>> pe.assign_population_by_cell(regions[["name"]], "world.tif", grid=0.25)
         Traceback (most recent call last):
         ...
         TypeError: assign_population_by_cell does not accept a plain table. To add population to a table of grid cells, merge it with the output of sum_population_to_grid(). See the documentation for an example.
@@ -1373,12 +1733,34 @@ def assign_population_by_cell(
         allow_partial_coverage=allow_partial_coverage,
         allow_missing_population_data=allow_missing_population_data,
     )
-    grid_options = GridOptions(cell_size=cell_size, longitude_range=longitude_range)
-    if population_column in {"longitude", "latitude"}:
+    grid_options = _read_grid_choice(grid, longitude_range)
+    label_names = (
+        {"longitude", "latitude"}
+        if grid_options is not None
+        else {str(name) for name in cast("xr.DataArray", grid).dims}
+    )
+    if population_column in label_names:
         raise ValueError(
             f"population_column cannot be {population_column!r}, because that "
             "column holds the grid cell labels."
         )
+
+    def lay_out(raster: DatasetReader) -> CellGrid:
+        """Lay out the grid cells over the population raster.
+
+        Args:
+            raster: The open population raster.
+
+        Returns:
+            CellGrid: The cells of a cell size, or of a DataArray.
+
+        Examples:
+            >>> lay_out(raster)  # doctest: +SKIP
+        """
+        if grid_options is not None:
+            return CellGrid.from_cell_size(raster, grid_options)
+        return CellGrid.from_data_array(raster, cast("xr.DataArray", grid))
+
     with _PreparedVectorJob.open(
         shapes,
         population,
@@ -1387,23 +1769,112 @@ def assign_population_by_cell(
         allow_overlaps=options.allow_overlaps,
         allow_reprojection=options.allow_reprojection,
         allow_partial_coverage=options.allow_partial_coverage,
-        raster_check=lambda raster: CellGrid.from_cell_size(raster, grid_options),
+        raster_check=lay_out,
     ) as job:
-        grid = CellGrid.from_cell_size(job.reader, grid_options)
-        rows, counted = _CellBreakdown(job.geometries, job.reader, grid).measure()
+        cells = lay_out(job.reader)
+        if grid_options is not None:
+            on_grid = _GridCoverage(
+                np.ones(len(job.geometries), dtype=bool),
+                np.zeros(len(job.geometries), dtype=bool),
+                job.geometries,
+            )
+        else:
+            on_grid = _GridCoverage.measure(
+                job.geometries,
+                cells.outline(),
+                RasterCoverage(job.reader).gap_distance(),
+            )
+            on_grid.require(
+                job.source.index,
+                allow_partial_coverage=options.allow_partial_coverage,
+            )
+        rows, counted = _CellBreakdown(on_grid.kept, job.reader, cells).measure()
         data = job.audit.data_fractions(counted)
         job.audit.require_population_data(
             data,
             allow_missing_population_data=options.allow_missing_population_data,
-            outside=job.outside,
+            outside=job.outside | on_grid.outside,
         )
-        surface = job.surface_coverage() if options.allow_partial_coverage else None
+        surface = None
+        if options.allow_partial_coverage:
+            surface = (
+                job.surface_coverage()
+                if on_grid.covered.all()
+                else on_grid.surface_fractions(job, cells.outline())
+            )
         details = {
             **job.assignment_details(
                 allow_missing_population_data=options.allow_missing_population_data
             ),
             "method": "exactextract_coverage_by_cell",
         }
-    return _ResultTable(job, grid, options.population_column).build(
+    covered = job.covered & on_grid.covered
+    return _ResultTable(job, cells, options.population_column, covered).build(
         rows, surface, details
+    )
+
+
+def _read_grid_choice(
+    grid: object, longitude_range: LongitudeRange | str | None
+) -> GridOptions | None:
+    """Check the ``grid`` and ``longitude_range`` arguments.
+
+    Args:
+        grid: The value passed as ``grid``.
+        longitude_range: The value passed as ``longitude_range``.
+
+    Returns:
+        GridOptions | None: The checked cell size and longitude range for a
+        number ``grid``, or None for a DataArray ``grid``.
+
+    Raises:
+        TypeError: If ``grid`` is neither a number nor an xarray DataArray.
+        ValueError: If a number ``grid`` is not a usable cell size, or a
+            DataArray ``grid`` comes with a ``longitude_range``.
+
+    Examples:
+        >>> _read_grid_choice(0.25, None).longitude_range.value
+        'starts_at_minus_180'
+        >>> _read_grid_choice(xr.DataArray([[1.0]]), None) is None
+        True
+        >>> _read_grid_choice(xr.DataArray([[1.0]]), "ends_at_180")
+        Traceback (most recent call last):
+        ...
+        ValueError: longitude_range only applies when grid is a cell size. A DataArray grid uses its own longitudes, so leave longitude_range out.
+        >>> _read_grid_choice("0.25", None)
+        Traceback (most recent call last):
+        ...
+        TypeError: grid must be a cell size in degrees, such as grid=0.25, or an xarray DataArray whose cells to use, such as one day of a weather field. Got str.
+    """
+    if isinstance(grid, xr.DataArray):
+        if longitude_range is not None:
+            raise ValueError(
+                "longitude_range only applies when grid is a cell size. A "
+                "DataArray grid uses its own longitudes, so leave "
+                "longitude_range out."
+            )
+        return None
+    if isinstance(grid, Real) and not isinstance(grid, bool | np.bool_):
+        if not math.isfinite(float(grid)) or float(grid) <= 0:
+            raise ValueError(
+                "grid must be a positive cell size in degrees, such as "
+                f"grid=0.25. Got {grid!r}."
+            )
+        return GridOptions(
+            cell_size=float(grid),
+            longitude_range=(
+                LongitudeRange.STARTS_AT_MINUS_180
+                if longitude_range is None
+                else longitude_range
+            ),
+        )
+    hint = (
+        " Pass one of its layers, for example grid=data['t2m']."
+        if isinstance(grid, xr.Dataset)
+        else ""
+    )
+    raise TypeError(
+        "grid must be a cell size in degrees, such as grid=0.25, or an xarray "
+        "DataArray whose cells to use, such as one day of a weather field. "
+        f"Got {type(grid).__name__}.{hint}"
     )

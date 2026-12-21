@@ -150,7 +150,7 @@ def test_issue_example_needs_no_cleaning(issue_raster: Path) -> None:
         name=["a", "b"],
     )
     result = pe.assign_population_by_cell(
-        regions, issue_raster, cell_size=1.0, allow_overlaps=True
+        regions, issue_raster, grid=1.0, allow_overlaps=True
     )
     totals = row_sums(result)
     assert totals.loc[0] == pytest.approx(340.0)
@@ -169,7 +169,7 @@ def test_issue_example_needs_no_cleaning(issue_raster: Path) -> None:
 def test_result_shape_and_attributes(issue_raster: Path) -> None:
     regions = frame([box(0.5, 0.5, 2.5, 3.5)], name=["b"])
     regions.index = pd.Index(["first"], name="region")
-    result = pe.assign_population_by_cell(regions, issue_raster, cell_size=1.0)
+    result = pe.assign_population_by_cell(regions, issue_raster, grid=1.0)
     assert result.columns.tolist() == [
         "longitude",
         "latitude",
@@ -201,7 +201,7 @@ def test_result_shape_and_attributes(issue_raster: Path) -> None:
 def test_population_column_is_renamed(issue_raster: Path) -> None:
     regions = frame([box(1, 1, 3, 3)])
     result = pe.assign_population_by_cell(
-        regions, issue_raster, cell_size=1.0, population_column="people"
+        regions, issue_raster, grid=1.0, population_column="people"
     )
     assert "people" in result.columns
     assert result["people"].sum() == pytest.approx(340.0)
@@ -211,7 +211,7 @@ def test_population_column_is_renamed(issue_raster: Path) -> None:
 def test_population_column_cannot_be_a_label(issue_raster: Path, name: str) -> None:
     with pytest.raises(ValueError, match="holds the grid cell labels"):
         pe.assign_population_by_cell(
-            frame([box(1, 1, 3, 3)]), issue_raster, population_column=name
+            frame([box(1, 1, 3, 3)]), issue_raster, population_column=name, grid=0.25
         )
 
 
@@ -232,7 +232,7 @@ def test_labels_and_cells_match_the_grid(
     result = pe.assign_population_by_cell(
         world,
         coarse_world_raster,
-        cell_size=cell_size,
+        grid=cell_size,
         longitude_range=longitude_range,
     )
     grid = pe.sum_population_to_grid(
@@ -278,7 +278,7 @@ def test_merges_exactly_with_the_grid(
         allow=[1, 2, 3, 4],
     )
     result = pe.assign_population_by_cell(
-        regions, band, cell_size=cell_size, longitude_range=longitude_range
+        regions, band, grid=cell_size, longitude_range=longitude_range
     )
     grid = pe.sum_population_to_grid(
         band, cell_size=cell_size, longitude_range=longitude_range
@@ -292,7 +292,7 @@ def test_merges_exactly_with_the_grid(
 def test_cells_smaller_than_pixels_are_shared_by_area(issue_raster: Path) -> None:
     # Cells of 0.25 degrees inside a 1 degree pixel each get a sixteenth.
     result = pe.assign_population_by_cell(
-        frame([box(0, 3, 1, 4)]), issue_raster, cell_size=0.25
+        frame([box(0, 3, 1, 4)]), issue_raster, grid=0.25
     )
     assert len(result) == 25
     inside = result[
@@ -310,7 +310,7 @@ def test_border_pixel_is_shared_by_true_area(tmp_path: Path) -> None:
         tmp_path / "one.tif", np.array([[100.0]]), west=0, north=1, size=1
     )
     triangle = Polygon([(0.5, 0.0), (1.0, 0.0), (1.0, 1.0)])
-    result = pe.assign_population_by_cell(frame([triangle]), path, cell_size=1.0)
+    result = pe.assign_population_by_cell(frame([triangle]), path, grid=1.0)
     assert result["longitude"].tolist() == [1.0, 1.0]
     assert result["population"].sum() == pytest.approx(25.0)
 
@@ -319,7 +319,7 @@ def test_date_line_column_is_one_column(world_raster: Path) -> None:
     crossing = Polygon([(179.6, -10), (-179.6, -10), (-179.6, 10), (179.6, 10)])
     regions = frame([crossing])
     result = pe.assign_population_by_cell(
-        regions, world_raster, cell_size=0.25, antimeridian="split"
+        regions, world_raster, grid=0.25, antimeridian="split"
     )
     direct = pe.assign_population(regions, world_raster, antimeridian="split")
     assert_conserved(result, direct)
@@ -329,7 +329,7 @@ def test_date_line_column_is_one_column(world_raster: Path) -> None:
     ends = pe.assign_population_by_cell(
         regions,
         world_raster,
-        cell_size=0.25,
+        grid=0.25,
         antimeridian="split",
         longitude_range="ends_at_180",
     )
@@ -344,7 +344,7 @@ def test_full_turn_raster_offset_from_the_date_line(tmp_path: Path) -> None:
     values = np.ones((4, 360))
     path = write_raster(tmp_path / "turn.tif", values, west=-179.499, north=2, size=1)
     sliver = frame([box(180.5, 0, 180.501, 1)])
-    result = pe.assign_population_by_cell(sliver, path, cell_size=1.0)
+    result = pe.assign_population_by_cell(sliver, path, grid=1.0)
     direct = pe.assign_population(sliver, path)
     assert direct["population"].iloc[0] > 0
     assert_conserved(result, direct)
@@ -359,7 +359,7 @@ def test_parts_sharing_a_pixel_match_assign_population(tmp_path: Path) -> None:
     )
     two_parts = shapely.MultiPolygon([box(1, 1, 1.1, 2), box(1.5, 1, 1.7, 2)])
     regions = frame([two_parts])
-    result = pe.assign_population_by_cell(regions, path, cell_size=1.0)
+    result = pe.assign_population_by_cell(regions, path, grid=1.0)
     direct = pe.assign_population(regions, path)
     assert_conserved(result, direct)
     assert row_sums(result).iloc[0] == direct["population"].iloc[0]
@@ -381,7 +381,7 @@ def test_big_footprints_are_cut_without_splitting_pixels(
     )
     regions = frame([islands])
     monkeypatch.setattr(_CellBreakdown, "pixels_per_piece", 300)
-    result = pe.assign_population_by_cell(regions, path, cell_size=0.25)
+    result = pe.assign_population_by_cell(regions, path, grid=0.25)
     direct = pe.assign_population(regions, path)
     assert_conserved(result, direct)
 
@@ -392,9 +392,9 @@ def test_raster_stopping_short_of_the_pole(tmp_path: Path) -> None:
     path = write_raster(tmp_path / "short.tif", values, west=-180, north=86, size=1)
     arctic = frame([box(10, 80, 20, 90)])
     with pytest.raises(pe.PartialCoverageError):
-        pe.assign_population_by_cell(arctic, path, cell_size=7.0)
+        pe.assign_population_by_cell(arctic, path, grid=7.0)
     result = pe.assign_population_by_cell(
-        arctic, path, cell_size=7.0, allow_partial_coverage=True
+        arctic, path, grid=7.0, allow_partial_coverage=True
     )
     assert result["latitude"].max() <= 84.0 + 1e-9
     assert result["population_coverage_fraction"].iloc[0] < 1.0
@@ -411,7 +411,7 @@ def test_missing_is_not_zero(tmp_path: Path) -> None:
         tmp_path / "mixed.tif", values, west=0, north=2, size=1, mask=mask
     )
     regions = frame([box(0, 0, 2, 2)])
-    result = pe.assign_population_by_cell(regions, path, cell_size=1.0)
+    result = pe.assign_population_by_cell(regions, path, grid=1.0)
     by_place = result.set_index(["longitude", "latitude"])
     # The cell labeled (1, 1) holds a quarter of each pixel.
     middle = by_place.loc[(1.0, 1.0)]
@@ -433,9 +433,9 @@ def test_no_data_anywhere_is_refused_by_default(tmp_path: Path) -> None:
     path = write_raster(tmp_path / "empty.tif", values, west=0, north=2, size=1)
     regions = frame([box(0, 0, 2, 2)])
     with pytest.raises(pe.MissingPopulationDataError):
-        pe.assign_population_by_cell(regions, path, cell_size=1.0)
+        pe.assign_population_by_cell(regions, path, grid=1.0)
     result = pe.assign_population_by_cell(
-        regions, path, cell_size=1.0, allow_missing_population_data=True
+        regions, path, grid=1.0, allow_missing_population_data=True
     )
     assert result["population"].isna().all()
 
@@ -443,9 +443,9 @@ def test_no_data_anywhere_is_refused_by_default(tmp_path: Path) -> None:
 def test_reprojected_footprint(issue_raster: Path) -> None:
     regions = frame([box(0.5, 0.5, 2.5, 3.5)]).to_crs("EPSG:3857")
     with pytest.raises(pe.CrsMismatchError):
-        pe.assign_population_by_cell(regions, issue_raster, cell_size=1.0)
+        pe.assign_population_by_cell(regions, issue_raster, grid=1.0)
     result = pe.assign_population_by_cell(
-        regions, issue_raster, cell_size=1.0, allow_reprojection=True
+        regions, issue_raster, grid=1.0, allow_reprojection=True
     )
     direct = pe.assign_population(regions, issue_raster, allow_reprojection=True)
     assert_conserved(result, direct)
@@ -455,9 +455,9 @@ def test_reprojected_footprint(issue_raster: Path) -> None:
 def test_overlaps_follow_assign_population(issue_raster: Path) -> None:
     regions = frame([box(0, 0, 2, 2), box(1, 1, 3, 3)])
     with pytest.raises(ValueError, match="overlapping"):
-        pe.assign_population_by_cell(regions, issue_raster, cell_size=1.0)
+        pe.assign_population_by_cell(regions, issue_raster, grid=1.0)
     result = pe.assign_population_by_cell(
-        regions, issue_raster, cell_size=1.0, allow_overlaps=True
+        regions, issue_raster, grid=1.0, allow_overlaps=True
     )
     direct = pe.assign_population(regions, issue_raster, allow_overlaps=True)
     assert_conserved(result, direct)
@@ -473,7 +473,7 @@ def test_mollweide_population_is_refused(tmp_path: Path) -> None:
         crs="ESRI:54009",
     )
     with pytest.raises(ValueError, match="must use longitude and latitude"):
-        pe.assign_population_by_cell(frame([box(0, 0, 1, 1)]), path)
+        pe.assign_population_by_cell(frame([box(0, 0, 1, 1)]), path, grid=0.25)
 
 
 @pytest.mark.parametrize(
@@ -487,7 +487,7 @@ def test_mollweide_population_is_refused(tmp_path: Path) -> None:
 )
 def test_grid_footprints_are_refused(footprint: object, issue_raster: Path) -> None:
     with pytest.raises(TypeError, match="already a grid"):
-        assign_anything(footprint, issue_raster)
+        assign_anything(footprint, issue_raster, grid=0.25)
 
 
 def test_open_reader_footprint_is_refused(issue_raster: Path) -> None:
@@ -495,32 +495,57 @@ def test_open_reader_footprint_is_refused(issue_raster: Path) -> None:
         rasterio.open(issue_raster) as reader,
         pytest.raises(TypeError, match="already a grid"),
     ):
-        assign_anything(reader, issue_raster)
+        assign_anything(reader, issue_raster, grid=0.25)
 
 
 def test_tables_are_refused(issue_raster: Path) -> None:
     with pytest.raises(TypeError, match="does not accept a plain table"):
-        assign_anything(pd.DataFrame({"a": [1]}), issue_raster)
+        assign_anything(pd.DataFrame({"a": [1]}), issue_raster, grid=0.25)
     with pytest.raises(TypeError, match="not a table"):
-        assign_anything(frame([box(1, 1, 2, 2)]), pd.DataFrame())
+        assign_anything(frame([box(1, 1, 2, 2)]), pd.DataFrame(), grid=0.25)
     with pytest.raises(TypeError, match="GeoDataFrame of polygons"):
-        assign_anything(42, issue_raster)
+        assign_anything(42, issue_raster, grid=0.25)
 
 
 def test_bad_options_are_refused(issue_raster: Path) -> None:
     regions = frame([box(1, 1, 2, 2)])
-    with pytest.raises(ValueError, match="cell_size"):
-        pe.assign_population_by_cell(regions, issue_raster, cell_size=0)
+    for size in (0, -0.25, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="grid must be a positive cell size"):
+            pe.assign_population_by_cell(regions, issue_raster, grid=size)
     with pytest.raises(TypeError, match="allow_overlaps must be a boolean"):
-        assign_anything(regions, issue_raster, allow_overlaps=1)
+        assign_anything(regions, issue_raster, allow_overlaps=1, grid=0.25)
     with pytest.raises(ValueError, match="antimeridian"):
-        assign_anything(regions, issue_raster, antimeridian="wrap")
+        assign_anything(regions, issue_raster, antimeridian="wrap", grid=0.25)
+
+
+def test_grid_is_required(issue_raster: Path) -> None:
+    with pytest.raises(TypeError, match="grid"):
+        assign_anything(frame([box(1, 1, 2, 2)]), issue_raster)
+
+
+@pytest.mark.parametrize("grid", ["0.25", True, None, [0.25]])
+def test_grid_must_be_a_number_or_data_array(issue_raster: Path, grid: object) -> None:
+    with pytest.raises(TypeError, match=r"cell size in degrees.*DataArray"):
+        assign_anything(frame([box(1, 1, 2, 2)]), issue_raster, grid=grid)
+
+
+def test_whole_numbers_and_numpy_numbers_are_cell_sizes(issue_raster: Path) -> None:
+    regions = frame([box(1, 1, 3, 3)])
+    expected = pe.assign_population_by_cell(regions, issue_raster, grid=1.0)
+    for size in (1, np.float32(1.0), np.int64(1)):
+        result = assign_anything(regions, issue_raster, grid=size)
+        pd.testing.assert_frame_equal(result, expected)
+
+
+def test_cell_size_is_not_an_option(issue_raster: Path) -> None:
+    with pytest.raises(TypeError, match="cell_size"):
+        assign_anything(frame([box(1, 1, 2, 2)]), issue_raster, cell_size=0.25)
 
 
 def test_lines_and_points_are_still_refused(issue_raster: Path) -> None:
     regions = frame([shapely.LineString([(0, 0), (1, 1)])])
     with pytest.raises(ValueError, match="only Polygon or MultiPolygon"):
-        pe.assign_population_by_cell(regions, issue_raster)
+        pe.assign_population_by_cell(regions, issue_raster, grid=0.25)
 
 
 def test_bands_give_the_same_answer(
@@ -541,13 +566,9 @@ def test_bands_give_the_same_answer(
         .difference(shapely.Point(10.45, 10.35).buffer(0.1))
     )
     regions = frame([shape, box(10.05, 10.05, 10.2, 10.75)], allow=[0, 1])
-    whole = pe.assign_population_by_cell(
-        regions, path, cell_size=0.1, allow_overlaps=True
-    )
+    whole = pe.assign_population_by_cell(regions, path, grid=0.1, allow_overlaps=True)
     monkeypatch.setattr(_CellBreakdown, "pixels_per_piece", 500)
-    banded = pe.assign_population_by_cell(
-        regions, path, cell_size=0.1, allow_overlaps=True
-    )
+    banded = pe.assign_population_by_cell(regions, path, grid=0.1, allow_overlaps=True)
     # exactextract stores each pixel's covered share with about seven
     # significant digits, so a pixel cut by a band edge can differ by that
     # much. Each footprint's total still matches exactly.
@@ -567,7 +588,7 @@ def test_rows_that_do_not_add_up_raise(
 
     monkeypatch.setattr(_CellBreakdown, "_measure_batch", lose_people)
     with pytest.raises(RuntimeError, match="do not add up"):
-        pe.assign_population_by_cell(frame([box(1, 1, 3, 3)]), issue_raster)
+        pe.assign_population_by_cell(frame([box(1, 1, 3, 3)]), issue_raster, grid=0.25)
 
 
 def test_axis_shares_splits_pixels_across_cells() -> None:
@@ -645,9 +666,7 @@ def test_rows_add_up_to_assign_population(
         )
         regions = frame(shapes)
         options = {"allow_overlaps": True, "allow_missing_population_data": True}
-        result = pe.assign_population_by_cell(
-            regions, path, cell_size=cell_size, **options
-        )
+        result = pe.assign_population_by_cell(regions, path, grid=cell_size, **options)
         direct = pe.assign_population(regions, path, **options)
     assert_conserved(result, direct)
     assert (result["population_data_fraction"].between(0.0, 1.0)).all()
@@ -688,7 +707,7 @@ def test_tiles_add_up_to_the_grid(
             Path(folder) / "pop.tif", values, west=west, north=north, size=PIXEL
         )
         result = pe.assign_population_by_cell(
-            frame(tiles), path, cell_size=cell_size, allow_overlaps=True
+            frame(tiles), path, grid=cell_size, allow_overlaps=True
         )
         grid = pe.sum_population_to_grid(path, cell_size=cell_size)
     added = result.groupby(["longitude", "latitude"])["population"].sum()

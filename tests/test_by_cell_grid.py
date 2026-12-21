@@ -1,0 +1,284 @@
+"""Tests for taking the grid cells from an xarray DataArray with ``grid=``."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, cast
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import pytest
+import rasterio
+import xarray as xr
+from rasterio.crs import CRS
+from rasterio.transform import from_origin
+from shapely.geometry import box
+
+import population_exposure as pe
+
+NODATA = -1.0
+ICELAND = Path(__file__).parent / "data" / "gpwv4_r11_iceland_tabular"
+# The function without its type hints, to check what happens with wrong types.
+assign_anything = cast("Any", pe.assign_population_by_cell)
+
+
+def write_raster(
+    path: Path, values: np.ndarray, *, west: float, north: float, size: float
+) -> Path:
+    """Write a one-band population GeoTIFF in longitude and latitude.
+
+    Args:
+        path: Where to write it.
+        values: The pixel values, row by row from the north.
+        west: The west edge.
+        north: The north edge.
+        size: The width and height of one pixel.
+
+    Returns:
+        The path.
+    """
+    height, width = values.shape
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=height,
+        width=width,
+        count=1,
+        dtype="float64",
+        crs="EPSG:4326",
+        transform=from_origin(west, north, size, size),
+        nodata=NODATA,
+    ) as dataset:
+        dataset.write(values.astype("float64"), 1)
+    return path
+
+
+def grid_array(
+    x: np.ndarray,
+    y: np.ndarray,
+    *,
+    names: tuple[str, str] = ("latitude", "longitude"),
+    crs: str | None = "EPSG:4326",
+) -> xr.DataArray:
+    """Build a DataArray with the given cell centers, like a day of weather data.
+
+    Args:
+        x: The column centers, growing.
+        y: The row centers, shrinking.
+        names: The row and column dimension names.
+        crs: The coordinate system to record, or None for none.
+
+    Returns:
+        The DataArray, filled with zeros.
+    """
+    coords: dict[str, Any] = {names[0]: y, names[1]: x}
+    if crs is not None:
+        coords["spatial_ref"] = xr.DataArray(
+            0, attrs={"crs_wkt": CRS.from_string(crs).to_wkt()}
+        )
+    return xr.DataArray(np.zeros((len(y), len(x))), dims=names, coords=coords)
+
+
+def frame(shapes: list) -> gpd.GeoDataFrame:
+    """Build a footprint table in longitude and latitude.
+
+    Args:
+        shapes: The polygons.
+
+    Returns:
+        The table.
+    """
+    return gpd.GeoDataFrame(geometry=shapes, crs="EPSG:4326")
+
+
+@pytest.fixture
+def issue_raster(tmp_path: Path) -> Path:
+    """The 4 by 4 raster from issue 258."""
+    values = np.arange(1, 17, dtype="float64").reshape(4, 4) * 10
+    return write_raster(tmp_path / "pop.tif", values, west=0, north=4, size=1)
+
+
+@pytest.fixture
+def world_raster(tmp_path: Path) -> Path:
+    """A whole-world raster of one-degree pixels with varied values."""
+    rng = np.random.default_rng(258)
+    values = rng.integers(0, 1000, size=(180, 360)).astype("float64")
+    return write_raster(tmp_path / "world.tif", values, west=-180, north=90, size=1)
+
+
+def test_labels_are_the_arrays_own_values(issue_raster: Path) -> None:
+    # Half-degree cells centered on .25 and .75, as in many climate model
+    # grids, stored as float32 the way netCDF files often store them.
+    x = np.arange(0.25, 4, 0.5, dtype="float32")
+    y = np.arange(3.75, 0, -0.5, dtype="float32")
+    grid = grid_array(x, y, names=("lat", "lon"))
+    result = pe.assign_population_by_cell(
+        frame([box(1, 1, 3, 3)]), issue_raster, grid=grid
+    )
+    assert result.columns[:2].tolist() == ["lon", "lat"]
+    assert result["lon"].dtype == np.dtype("float32")
+    assert set(result["lon"]) <= set(x.tolist())
+    # Each one-degree pixel splits into four equal cells.
+    assert len(result) == 16
+    assert result["population"].sum() == pytest.approx(340.0)
+    by_place = result.set_index(["lon", "lat"])["population"]
+    assert by_place.loc[(np.float32(1.25), np.float32(2.75))] == pytest.approx(60 / 4)
+    table = grid.to_dataframe(name="value").reset_index()
+    merged = result.merge(table, on=["lon", "lat"], how="left", validate="many_to_one")
+    assert merged["value"].notna().all()
+    assert result.attrs["population_grid"] == {
+        "x_dimension": "lon",
+        "y_dimension": "lat",
+        "cell_width": 0.5,
+        "cell_height": 0.5,
+    }
+
+
+def test_an_era5_style_grid_matches_cell_size(world_raster: Path) -> None:
+    # ERA5 puts centers on multiples of 0.25 and includes both poles.
+    x = np.arange(-180, 180, 0.25)
+    y = np.linspace(90, -90, 721)
+    regions = frame([box(-10.3, 40.1, 3.7, 51.9), box(178.2, -20.2, 180.0, -15.1)])
+    from_grid = pe.assign_population_by_cell(
+        regions, world_raster, grid=grid_array(x, y)
+    )
+    from_size = pe.assign_population_by_cell(regions, world_raster, grid=0.25)
+    pd.testing.assert_frame_equal(
+        from_grid.reset_index(drop=True),
+        from_size.reset_index(drop=True),
+        check_exact=False,
+        rtol=1e-9,
+    )
+
+
+def test_a_grid_numbered_from_zero(world_raster: Path) -> None:
+    # The grid runs from 0 to 360 while the raster runs from -180 to 180.
+    x = np.arange(0, 360, 0.5)
+    y = np.arange(89.75, -90, -0.5)
+    regions = frame([box(-10.3, 40.1, 3.7, 51.9)])
+    result = pe.assign_population_by_cell(regions, world_raster, grid=grid_array(x, y))
+    assert result["longitude"].between(0, 360).all()
+    assert 359.5 in set(result["longitude"])
+    direct = pe.assign_population(regions, world_raster)
+    assert result["population"].sum() == pytest.approx(direct["population"].iloc[0])
+
+
+def test_gpw_edges_reproduce_the_published_one_degree_grid() -> None:
+    """GPW's coarse cells have edges on whole degrees, and its 1 degree file adds them up."""
+    metadata = json.loads((ICELAND / "metadata.json").read_text(encoding="utf-8"))
+    with rasterio.open(ICELAND / "population_1_deg.tif") as coarse:
+        published = coarse.read(1)
+        transform = coarse.transform
+        x = transform.c + (np.arange(coarse.width) + 0.5) * transform.a
+        y = transform.f + (np.arange(coarse.height) + 0.5) * transform.e
+        bounds = coarse.bounds
+    grid = grid_array(x, y)
+    footprint = frame([box(*bounds)])
+    result = pe.assign_population_by_cell(
+        footprint, ICELAND / "population_30_sec.tif", grid=grid
+    )
+    assert len(result) == 4
+    by_place = result.set_index(["longitude", "latitude"])["population"]
+    window_column, window_row = metadata["fixture_grid"]["coarse_window"][:2]
+    for oracle in metadata["published_oracle"]["cells"]:
+        _, row, _, column = oracle["parent_1_degree_cell"].split("-")
+        row, column = int(row) - window_row, int(column) - window_column
+        assert float(published[row, column]) == oracle["published_population"]
+        assert by_place.loc[(x[column], y[row])] == pytest.approx(
+            oracle["published_population"], rel=0, abs=oracle["absolute_tolerance"]
+        )
+
+
+def test_regional_grid_reports_area_outside_it(issue_raster: Path) -> None:
+    # The grid covers only the western half of the raster.
+    grid = grid_array(np.array([0.5, 1.5]), np.array([3.5, 2.5, 1.5, 0.5]))
+    inside = pe.assign_population_by_cell(
+        frame([box(0, 0, 2, 4)]), issue_raster, grid=grid
+    )
+    assert inside["population"].sum() == pytest.approx(
+        10 + 20 + 50 + 60 + 90 + 100 + 130 + 140
+    )
+    reaching = frame([box(1, 1, 3, 3)])
+    with pytest.raises(pe.PartialCoverageError, match="outside the grid"):
+        pe.assign_population_by_cell(reaching, issue_raster, grid=grid)
+    result = pe.assign_population_by_cell(
+        reaching, issue_raster, grid=grid, allow_partial_coverage=True
+    )
+    assert set(result["longitude"]) == {1.5}
+    assert result["population"].sum() == pytest.approx(60 + 100)
+    assert not result["population_coverage_complete"].any()
+    assert result["population_coverage_fraction"].iloc[0] == pytest.approx(
+        0.5, abs=1e-3
+    )
+
+
+def test_footprint_wholly_outside_a_regional_grid(issue_raster: Path) -> None:
+    grid = grid_array(np.array([0.5, 1.5]), np.array([3.5, 2.5, 1.5, 0.5]))
+    regions = frame([box(0, 0, 1, 1), box(3, 3, 4, 4)])
+    result = pe.assign_population_by_cell(
+        regions, issue_raster, grid=grid, allow_partial_coverage=True
+    )
+    assert set(result.index) == {0}
+    assert result["population_coverage_complete"].all()
+
+
+@pytest.mark.parametrize(
+    ("grid", "message"),
+    [
+        (
+            grid_array(np.array([0.5, 1.5, 3.5]), np.array([3.5, 2.5])),
+            "grid DataArray's 'longitude' values are not evenly spaced",
+        ),
+        (
+            grid_array(np.array([0.5, 1.5]), np.array([3.5, 2.5]), crs=None),
+            "grid DataArray has no 'spatial_ref' coordinate",
+        ),
+        (
+            grid_array(np.array([0.5, 1.5]), np.array([3.5, 2.5]), crs="EPSG:3857"),
+            "population raster's coordinate system",
+        ),
+        (
+            grid_array(np.array([0.5, 1.5]), np.array([2.5, 3.5])),
+            "must shrink from north to south",
+        ),
+        (
+            grid_array(
+                np.array([0.5, 1.5]), np.array([3.5, 2.5]), names=("row", "col")
+            ),
+            "grid DataArray's dimensions must be named",
+        ),
+    ],
+)
+def test_grids_that_cannot_be_used(
+    issue_raster: Path, grid: xr.DataArray, message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        pe.assign_population_by_cell(frame([box(1, 1, 2, 2)]), issue_raster, grid=grid)
+
+
+def test_data_array_grid_cannot_take_a_longitude_range(issue_raster: Path) -> None:
+    grid = grid_array(np.array([0.5, 1.5]), np.array([3.5, 2.5]))
+    with pytest.raises(ValueError, match="longitude_range only applies"):
+        pe.assign_population_by_cell(
+            frame([box(1, 1, 2, 2)]),
+            issue_raster,
+            grid=grid,
+            longitude_range="starts_at_zero",
+        )
+
+
+def test_dataset_grid_is_refused_with_a_hint(issue_raster: Path) -> None:
+    grid = grid_array(np.array([0.5, 1.5]), np.array([3.5, 2.5])).to_dataset(name="t2m")
+    with pytest.raises(TypeError, match="Pass one of its layers"):
+        assign_anything(frame([box(1, 1, 2, 2)]), issue_raster, grid=grid)
+
+
+def test_population_column_cannot_be_a_grid_label(issue_raster: Path) -> None:
+    grid = grid_array(np.array([0.5, 1.5]), np.array([3.5, 2.5]), names=("lat", "lon"))
+    with pytest.raises(ValueError, match="holds the grid cell labels"):
+        pe.assign_population_by_cell(
+            frame([box(1, 3, 2, 4)]), issue_raster, grid=grid, population_column="lat"
+        )
