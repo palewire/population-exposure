@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21
+
+### Added
+
+- Publish the guide for AI coding agents that write code using the package
+  as a documentation page, and point to it from the README.
+
+### Changed
+
+- Describe the package on PyPI as estimating how many people are in any
+  given area, mark it as production-ready, and list its keywords, audience,
+  subject, typing and changelog link.
+
 ## [0.1.0] - 2026-12-21
 
 ### Fixed
@@ -511,7 +524,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Correct the catalogued grid bounds and nodata values for the official
   WorldPop 1 km mosaics by selected year.
 
-[Unreleased]: https://github.com/palewire/population-exposure/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/palewire/population-exposure/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/palewire/population-exposure/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/palewire/population-exposure/compare/v0.1.0rc3...v0.1.0
 [0.1.0rc3]: https://github.com/palewire/population-exposure/compare/v0.1.0rc2...v0.1.0rc3
 [0.1.0rc2]: https://github.com/palewire/population-exposure/compare/v0.1.0rc1...v0.1.0rc2
