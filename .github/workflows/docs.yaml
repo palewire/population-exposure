@@ -26,8 +26,8 @@ on:
         type: string
 
 concurrency:
-  group: documentation-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.release_run_id }}
-  cancel-in-progress: ${{ !inputs.release_run_id }}
+  group: documentation-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.release_run_id }}-${{ inputs.deploy_main }}
+  cancel-in-progress: ${{ !inputs.release_run_id && !inputs.deploy_main }}
 
 jobs:
   build:
