@@ -15,15 +15,17 @@ The rules are strict on purpose:
 * The cell centers must be evenly spaced, with ``x`` growing from left to right
   and ``y`` shrinking from top to bottom (north at the top).
 * ``NaN`` means no data.
+* CF-packed values are decoded using the scale and offset in the attributes.
 """
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
+import xarray as xr
 from affine import Affine
 from rasterio import CRS
 from rasterio.errors import CRSError
@@ -32,7 +34,6 @@ from rasterio.io import MemoryFile
 if TYPE_CHECKING:
     from collections.abc import Generator, Hashable
 
-    import xarray as xr
     from rasterio.io import DatasetReader
 
 _SPATIAL_REF = "spatial_ref"
@@ -201,12 +202,13 @@ class DataArrayFootprint:
 
         Returns:
             The footprint values, with ``NaN`` in place of any ``_FillValue``,
-            and the coordinate system and grid transform. The helpers this
-            calls raise a ``TypeError`` if the
-            values are not numbers, and a ``ValueError`` if the array does not
+            decoded where packed, along with the coordinate system and grid transform.
+            The helpers this calls raise a ``TypeError`` if the values are
+            not numbers, and a ``ValueError`` if the array does not
             have two dimensions with known names, has no usable ``spatial_ref``
             coordinate, has a ``_FillValue`` its values cannot hold, or its
-            cell centers are not evenly spaced with north at the top.
+            cell centers are not evenly spaced with north at the top. Invalid
+            or unsupported CF packing also raises a ``ValueError``.
 
         Examples:
             >>> import xarray as xr
@@ -223,6 +225,7 @@ class DataArrayFootprint:
         y_axis = _axis(array, y_name)
         x_axis = _axis(array, x_name)
         transform = _transform(x_axis, y_axis, _stored_transform(array))
+        packing = _packing(array)
         # Read the values once. For a Dask-backed array, each read runs the
         # whole computation again, remote reads included.
         source = array.to_numpy()
@@ -230,7 +233,22 @@ class DataArrayFootprint:
         # Look for the fill value in the values as they were stored, so a
         # float16 fill value is rounded the same way as the cells that hold it.
         stored = source if source.dtype.kind in "iuf" else values
-        values = _without_fill(values, _fill_value(array, stored.dtype), stored)
+        fill = _fill_value(array, stored.dtype)
+        missing = None if fill is None else stored == stored.dtype.type(fill)
+        if missing is not None and not missing.any():
+            missing = None
+        if packing or missing is not None:
+            _check_exact_integers(stored, missing)
+        if packing:
+            # xarray keeps the stored dtype when NaN is the declared fill.
+            # NaN cells need no comparison against a finite sentinel.
+            if isinstance(fill, float) and np.isnan(fill):
+                packing["_FillValue"] = fill
+            values = _decode_packed(stored, packing, missing)
+        elif missing is not None:
+            # A copy keeps the caller's DataArray unchanged.
+            values = values.astype(np.result_type(values.dtype, np.float32))
+            values[missing] = np.nan
         return cls(values, crs, transform)
 
     @contextmanager
@@ -668,6 +686,61 @@ def _numeric_values(values: np.ndarray) -> np.ndarray:
     raise TypeError(f"The footprint DataArray must hold numbers, not {values.dtype}.")
 
 
+def _packing(array: xr.DataArray) -> dict[str, float | np.number]:
+    """Read CF scale and offset for values still stored in their packed form.
+
+    xarray moves the coefficients to ``encoding`` after decoding. Only
+    coefficients in ``attrs`` are used for assignment.
+
+    Args:
+        array: The footprint DataArray.
+
+    Returns:
+        The coefficients found in the attributes, with floating types
+        preserved so xarray can choose the decoding precision.
+
+    Raises:
+        ValueError: If a coefficient is not a finite real scalar or the
+            packed values use ``missing_value`` or ``_Unsigned`` metadata.
+
+    Examples:
+        >>> import xarray as xr
+        >>> _packing(xr.DataArray([30], attrs={"scale_factor": 0.1})) == {
+        ...     "scale_factor": 0.1
+        ... }
+        True
+    """
+    attrs = array.attrs
+    if "scale_factor" not in attrs and "add_offset" not in attrs:
+        return {}
+    for name in ("missing_value", "_Unsigned"):
+        if name in attrs:
+            raise ValueError(
+                f"The packed footprint DataArray uses {name}. Decode it "
+                "with xarray.decode_cf before assigning population."
+            )
+    coefficients = {}
+    for name in ("scale_factor", "add_offset"):
+        if name not in attrs:
+            continue
+        raw = attrs[name]
+        number = np.asarray(raw)
+        if (
+            number.shape != ()
+            or number.dtype.kind not in "iuf"
+            or not np.isfinite(float(number.item()))
+        ):
+            raise ValueError(
+                f"The footprint DataArray's {name} must be one finite real "
+                f"number, not {raw!r}. Fix or remove the {name} attribute."
+            )
+        # Keep Python scalars as such so NumPy uses their normal promotion.
+        coefficients[name] = cast(
+            "float | np.number", raw if np.isscalar(raw) else number[()]
+        )
+    return coefficients
+
+
 def _fill_value(array: xr.DataArray, dtype: np.dtype) -> int | float | None:
     """Read the value that marks no data from the ``_FillValue`` attribute.
 
@@ -727,58 +800,70 @@ def _fill_value(array: xr.DataArray, dtype: np.dtype) -> int | float | None:
     )
 
 
-def _without_fill(
-    values: np.ndarray, fill: int | float | None, stored: np.ndarray | None = None
+def _decode_packed(
+    stored: np.ndarray,
+    packing: dict[str, float | np.number],
+    missing: np.ndarray | None,
 ) -> np.ndarray:
-    """Put ``NaN`` in the cells that hold the fill value.
+    """Decode stored values with xarray and put NaN in the stored fill cells.
 
-    The cells are found by comparing the values as they were stored with the
-    exact fill value in the same type, before any whole numbers are turned
-    into decimals and before float16 values are widened. Whole numbers then become float32
-    when they are small and float64 when they are large, the same as when a
-    GeoTIFF footprint is read, so no other value changes. A 64-bit value too
-    large for float64 to hold exactly is refused instead of being rounded.
+    Only valid cells reach the decoder. If rounding yields the same number as
+    the fill value, the stored mask still keeps that cell valid.
 
     Args:
-        values: The footprint values.
-        fill: The value that marks no data, or None.
-        stored: The values as they were stored, with the same shape, to
-            compare with ``fill``. None means ``values``.
+        stored: The footprint values before decoding.
+        packing: The CF scale, offset, and any NaN fill declaration.
+        missing: A mask of cells holding the stored fill value, or None.
 
     Returns:
-        The values unchanged, without a copy, when ``fill`` is None or no cell
-        holds it. Otherwise a decimal copy with ``NaN`` where the fill value
-        was, so the caller's array is not changed.
-
-    Raises:
-        ValueError: If a whole number other than the fill value is too large to
-            keep exactly.
+        The decoded values in the original shape, with fill cells set to NaN.
 
     Examples:
-        >>> _without_fill(np.array([[3, -32768]], dtype="int16"), -32768).tolist()
-        [[3.0, nan]]
+        >>> stored = np.array([[30, -9999]], dtype="int16")
+        >>> _decode_packed(stored, {"scale_factor": 0.5}, stored == -9999).tolist()
+        [[15.0, nan]]
     """
-    if fill is None:
-        return values
-    if stored is None:
-        stored = values
-    missing = stored == np.array(fill, dtype=stored.dtype)
-    if not missing.any():
-        # Nothing to mark, so keep the values without a copy. Whole numbers
-        # are turned into decimals, and checked, when the GeoTIFF is read.
-        return values
-    if values.dtype.kind in "iu" and values.dtype.itemsize == 8:
-        kept = np.ma.masked_array(values, mask=missing)
-        largest = max(abs(int(kept.min())), abs(int(kept.max()))) if kept.count() else 0
-        if largest > _LARGEST_EXACT_FLOAT64:
-            raise ValueError(
-                f"The footprint DataArray holds the whole number {largest:,}, "
-                "which is too large to keep exactly in the result. The result "
-                "stores footprint values as decimal numbers, which hold whole "
-                f"numbers exactly only up to {_LARGEST_EXACT_FLOAT64:,}. Use "
-                "smaller values, for example codes that point to a lookup table."
-            )
-    # A copy, so the caller's own DataArray is never changed.
-    result = values.astype(np.result_type(values.dtype, np.float32))
-    result[missing] = np.nan
-    return result
+    valid_cells = None if missing is None else ~missing
+    valid = stored if valid_cells is None else stored[valid_cells]
+    scale = packing.get("scale_factor")
+    # A lone integer scale makes xarray decode into integers unless a
+    # declared NaN fill keeps the stored floating dtype.
+    if isinstance(scale, (int, np.integer)) and len(packing) == 1:
+        packing = {"scale_factor": float(scale)}
+    # Pass only cell values and packing attributes to the decoder.
+    dataset = xr.DataArray(valid, attrs=packing).to_dataset(name="footprint")
+    decoded = _numeric_values(xr.decode_cf(dataset)["footprint"].to_numpy())
+    if valid_cells is None:
+        return decoded
+    values = np.full(stored.shape, np.nan, dtype=decoded.dtype)
+    values[valid_cells] = decoded
+    return values
+
+
+def _check_exact_integers(stored: np.ndarray, missing: np.ndarray | None) -> None:
+    """Refuse 64-bit integers outside the range float64 holds exactly.
+
+    Args:
+        stored: The footprint values before conversion to floating point.
+        missing: A mask of cells holding the stored fill value, or None.
+
+    Raises:
+        ValueError: If a non-fill integer is outside the supported range.
+
+    Examples:
+        >>> _check_exact_integers(np.array([[2**53]], dtype="int64"), None)
+    """
+    if stored.dtype.kind not in "iu" or stored.dtype.itemsize != 8:
+        return
+    kept = np.ma.masked_array(stored, mask=np.ma.nomask if missing is None else missing)
+    if not kept.count():
+        return
+    largest = max(abs(int(kept.min())), abs(int(kept.max())))
+    if largest > _LARGEST_EXACT_FLOAT64:
+        raise ValueError(
+            f"The footprint DataArray holds the whole number {largest:,}, "
+            "which is too large to keep exactly in the result. The result "
+            "stores footprint values as decimal numbers, which hold whole "
+            f"numbers exactly only up to {_LARGEST_EXACT_FLOAT64:,}. Use "
+            "smaller values, for example codes that point to a lookup table."
+        )
