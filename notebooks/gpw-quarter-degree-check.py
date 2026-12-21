@@ -215,7 +215,7 @@ worst[["published", "ours", "gap"]].style.format("{:,.4f}")
 # ## Inside check: the pieces add up to `assign_population`
 #
 # Each piece's rows should add up to what `assign_population` counts for the
-# same piece, to within about one part in a billion.
+# same piece, to within about one part in a million.
 
 # %%
 direct = pe.assign_population(

@@ -20,9 +20,9 @@ instructions, see `AGENTS.md`. For examples and details, see the
   for the same cell size and `longitude_range`; an xarray `DataArray`, such as
   one day of the weather data, uses its own cells and labels. It returns one
   row per region and cell, indexed by the region's own label. Each region's
-  rows add up to its `assign_population` total. The docs' "People by continent
-  and heat band" section has a worked example, with Natural Earth continents
-  and a day of UTCI heat data.
+  rows add up to its `assign_population` total, to within about one
+  millionth. The docs' "People by continent and heat band" section has a
+  worked example, with Natural Earth continents and a day of UTCI heat data.
 - Use `populations.list()` to see sources and available years, and
   `populations.info("source-id:YYYY")` to check a particular choice. Record
   the source and year, and distinguish residential estimates from ambient
