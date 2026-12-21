@@ -315,8 +315,8 @@ class SurfaceCoverage:
         The strict coverage rule works on the flat map of the population grid. This
         separate calculation reports the share of real surface area on the Earth,
         which does not depend on the map system. It does not change the strict rule.
-        A feature that the rule counts as fully covered is reported as exactly 1, so
-        the share and the "complete" flag agree.
+        Only partly covered features need a surface area calculation. Fully covered
+        features report exactly 1, and features outside the raster report 0.
 
         Helper functions measure the area, so this function can raise
         ``RuntimeError`` if the part of a feature that overlaps the population
@@ -356,16 +356,20 @@ class SurfaceCoverage:
             ...     )
             array([1.])
         """
+        fractions = covered.astype(float)
+        measured = np.flatnonzero(~covered & ~outside)
+        if not measured.size:
+            return fractions
+
         measurer = GeodesicMeasurer()
         footprint = RasterCoverage(population).outline()
-        measured = np.flatnonzero(~outside)
-        reached = [geometries[position] for position in measured]
+        partial = [geometries[position] for position in measured]
         covered_geometries = [
             GeodesicMeasurer.polygonal_geometry(geometry.intersection(footprint))
-            for geometry in reached
+            for geometry in partial
         ]
         geographic_geometries = SurfaceCoverage.geographic_geometries(
-            reached, population_crs
+            partial, population_crs
         )
         geographic_covered = SurfaceCoverage.geographic_geometries(
             covered_geometries, population_crs
@@ -378,13 +382,10 @@ class SurfaceCoverage:
             [measurer.area(geometry) for geometry in geographic_covered],
             dtype=float,
         )
-        fractions = np.zeros(len(geometries), dtype=float)
-        fractions[measured] = np.clip(covered_areas / full_areas, 0.0, 1.0)
-        # The measurement on the Earth's surface is approximate, so a feature that is
-        # barely incomplete can measure as fully covered. Keep it just below 1, so a
-        # share of exactly 1 always means the strict rule counted the feature as
-        # covered.
-        return np.where(covered, 1.0, np.minimum(fractions, _JUST_BELOW_ONE))
+        # The surface measurement can round up to 1, which is reserved for features
+        # the strict rule counted as covered.
+        fractions[measured] = np.clip(covered_areas / full_areas, 0.0, _JUST_BELOW_ONE)
+        return fractions
 
     @staticmethod
     def geographic_geometries(

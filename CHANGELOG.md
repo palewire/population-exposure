@@ -20,6 +20,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Bound source reads when one shifted raster footprint cell spans many
   population cells.
 
+- Report full coverage for projected vector footprints near the date line
+  when partial coverage is allowed.
+
 ## [0.1.0rc3] - 2026-12-20
 
 ### Changed
