@@ -262,6 +262,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Reject explicit density labels with a leading year or product name, and
+  density units such as people per 100 square meters.
 - Honor explicit population raster masks in vector, raster and global grid
   assignment. Count mask-valid cells even when their value equals the
   band's no-data value, and preserve missing cells as missing.

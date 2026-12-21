@@ -245,6 +245,13 @@ def assignment_footprint(
     ("field", "label"),
     [
         ("description", "Population density per square kilometer"),
+        ("description", "2020 population density"),
+        ("long_name", "WorldPop population density (people/km²)"),
+        ("long_name", "LandScan 2020 estimated population density"),
+        ("long_name", "2020 GHS-POP population density"),
+        ("band_unit", "people per 100 m²"),
+        ("units", "persons/100m^2"),
+        ("unit", "inhabitants per 0.25 square kilometer"),
         ("description", "Population density [persons/km²]"),
         ("description", "Population density (persons/km²), 2020"),
         ("description", "Population density, 2020."),
@@ -305,6 +312,10 @@ def test_assignment_rejects_density_band_metadata(
         "Estimated residential population density - converted to counts",
         "Density-derived population counts",
         "Population count derived from population_density (persons/km²)",
+        "Population count derived from a population density layer",
+        "Population count derived from WorldPop population density (people/km²)",
+        "WorldPop 2020 population density (people/km²) converted to counts",
+        "2020 population count (people per 100 m by 100 m cell)",
     ],
 )
 def test_assignment_accepts_count_description_that_mentions_density(
