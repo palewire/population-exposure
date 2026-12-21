@@ -282,3 +282,100 @@ def test_population_column_cannot_be_a_grid_label(issue_raster: Path) -> None:
         pe.assign_population_by_cell(
             frame([box(1, 3, 2, 4)]), issue_raster, grid=grid, population_column="lat"
         )
+
+
+@pytest.mark.parametrize(
+    ("rows", "columns"),
+    [
+        (slice(1, 2), slice(None)),
+        (slice(None), slice(2, 3)),
+        (slice(0, 1), slice(1, 2)),
+    ],
+    ids=["one row", "one column", "one cell"],
+)
+def test_a_sliced_grid_keeps_its_stored_cell_size(
+    issue_raster: Path, rows: slice, columns: slice
+) -> None:
+    whole = grid_array(np.array([0.5, 1.5, 2.5, 3.5]), np.array([3.5, 2.5, 1.5, 0.5]))
+    whole.coords["spatial_ref"].attrs["GeoTransform"] = "0 1 0 4 0 -1"
+    part = whole.isel(latitude=rows, longitude=columns)
+    regions = frame([box(0, 0, 4, 4)])
+    result = pe.assign_population_by_cell(
+        regions, issue_raster, grid=part, allow_partial_coverage=True
+    )
+    expected = pe.assign_population_by_cell(regions, issue_raster, grid=whole)
+    keep = expected["longitude"].isin(part["longitude"].to_numpy()) & expected[
+        "latitude"
+    ].isin(part["latitude"].to_numpy())
+    assert len(result) == int(keep.sum()) > 0
+    np.testing.assert_allclose(
+        result["population"].to_numpy(),
+        expected.loc[keep.to_numpy(), "population"].to_numpy(),
+        rtol=1e-9,
+    )
+
+
+def test_a_single_cell_grid_without_a_stored_size_is_refused(
+    issue_raster: Path,
+) -> None:
+    grid = grid_array(np.array([0.5]), np.array([3.5, 2.5]))
+    with pytest.raises(ValueError, match="only one cell along 'longitude'"):
+        pe.assign_population_by_cell(frame([box(0, 2, 1, 4)]), issue_raster, grid=grid)
+
+
+def test_a_grid_edge_through_a_pixel_keeps_the_measured_share(tmp_path: Path) -> None:
+    # The grid's cells run from 0 to 0.4, so its east edge cuts the
+    # 100-person pixel. The footprint lies wholly inside the grid.
+    path = write_raster(
+        tmp_path / "one.tif", np.full((1, 1), 100.0), west=0, north=1, size=1
+    )
+    grid = grid_array(np.array([0.1, 0.3]), np.array([0.75, 0.25]))
+    regions = frame([box(0.1, 0, 0.3, 1)])
+    result = pe.assign_population_by_cell(regions, path, grid=grid)
+    direct = pe.assign_population(regions, path)
+    assert result["population"].sum() == pytest.approx(
+        direct["population"].iloc[0], rel=1e-12
+    )
+
+
+def test_a_footprint_over_the_grid_but_off_the_raster_is_outside(
+    tmp_path: Path,
+) -> None:
+    # The raster covers x from 0 to 1 and the grid x from 2 to 3. The
+    # footprint touches both, but nothing lies in both at once.
+    path = write_raster(
+        tmp_path / "one.tif", np.full((1, 1), 100.0), west=0, north=1, size=1
+    )
+    grid = grid_array(np.array([2.5]), np.array([0.5]))
+    grid.coords["spatial_ref"].attrs["GeoTransform"] = "2 1 0 1 0 -1"
+    regions = frame([box(0, 0, 3, 1)])
+    result = pe.assign_population_by_cell(
+        regions, path, grid=grid, allow_partial_coverage=True
+    )
+    assert result.empty
+
+
+def test_a_pixel_reaching_the_grid_by_a_sliver_keeps_its_people(
+    tmp_path: Path,
+) -> None:
+    # The pixel edges sit 2e-6 of a pixel east of the grid's west edge, as
+    # LandScan's drift away from quarter-degree edges does, so the first
+    # pixel reaches the grid only by a sliver.
+    shift = 2e-6
+    path = write_raster(
+        tmp_path / "drift.tif",
+        np.full((2, 3), 1000.0),
+        west=-1 + shift,
+        north=2,
+        size=1,
+    )
+    grid = grid_array(np.array([0.5, 1.5]), np.array([1.5, 0.5]))
+    regions = frame([box(-0.5, 0, 1.5, 2)])
+    result = pe.assign_population_by_cell(
+        regions, path, grid=grid, allow_partial_coverage=True
+    )
+    clipped = frame([box(0, 0, 1.5, 2)])
+    direct = pe.assign_population(clipped, path)
+    assert result["population"].sum() == pytest.approx(
+        direct["population"].iloc[0], rel=1e-9
+    )

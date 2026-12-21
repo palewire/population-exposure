@@ -35,9 +35,10 @@ from population_exposure._coverage import (
 from population_exposure._crs import AntimeridianSplitter
 from population_exposure._data_array import (
     _axis,
-    _even_step,
     _grid_dimensions,
     _read_crs,
+    _stored_transform,
+    _transform,
 )
 from population_exposure._errors import PartialCoverageError
 from population_exposure._geodesic import GeodesicMeasurer, SurfaceCoverage
@@ -173,9 +174,8 @@ class _AxisShares:
         left = edges[:-1]
         right = edges[1:]
         width = right - left
-        slack = _SAME_EDGE * width
-        first = np.searchsorted(highs, left + slack, side="right")
-        last = np.searchsorted(lows, right - slack, side="left") - 1
+        first = np.searchsorted(highs, left, side="right")
+        last = np.searchsorted(lows, right, side="left") - 1
         count = np.clip(last - first + 1, 0, None)
         pixel = np.repeat(np.arange(len(width)), count)
         step = np.arange(len(pixel)) - np.repeat(np.cumsum(count) - count, count)
@@ -183,7 +183,13 @@ class _AxisShares:
         low = np.maximum(lows[stretch], left[pixel])
         high = np.minimum(highs[stretch], right[pixel])
         share = (high - low) / width[pixel]
-        keep = share > _SAME_EDGE
+        # A sliver of a cell thinner than _SAME_EDGE of a pixel is left out,
+        # and the pixel goes to its other cells. A pixel that reaches the grid
+        # only by such a sliver keeps it, so a footprint cut to the grid's
+        # edge never loses the people in that pixel.
+        big = share > _SAME_EDGE
+        has_big = np.bincount(pixel, weights=big, minlength=len(width)) > 0
+        keep = (share > 0) & (big | ~has_big[pixel])
         pixel, stretch, low, high, share = (
             pixel[keep],
             stretch[keep],
@@ -409,28 +415,33 @@ class CellGrid:
             crs = _read_crs(array)
             x_axis = _axis(array, x_name)
             y_axis = _axis(array, y_name)
-            x_step = _even_step(x_axis)
-            y_step = _even_step(y_axis)
+            for axis, grows in ((x_axis, True), (y_axis, False)):
+                step = axis.step()
+                if step is not None and step != 0 and (step < 0) == grows:
+                    raise ValueError(
+                        f"The grid DataArray's {x_name!r} values must grow from "
+                        f"west to east and its {y_name!r} values must shrink from "
+                        "north to south. Sort it first, for example with "
+                        f"grid.sortby({str(x_name)!r}).sortby({str(y_name)!r}, "
+                        "ascending=False)."
+                    )
+            # A grid with one row or one column gets its cell size from the
+            # GeoTransform stored with it, as a DataArray footprint does.
+            transform = _transform(x_axis, y_axis, _stored_transform(array))
+        x_step, y_step = float(transform.a), float(transform.e)
         if crs != raster.crs:
             raise ValueError(
                 "The grid DataArray must use the population raster's coordinate "
                 f"system, {raster.crs.to_string()}, but it uses "
                 f"{crs.to_string()}."
             )
-        if x_step <= 0 or y_step >= 0:
-            raise ValueError(
-                f"The grid DataArray's {x_name!r} values must grow from west to "
-                f"east and its {y_name!r} values must shrink from north to south. "
-                "Sort it first, for example with grid.sortby("
-                f"{str(x_name)!r}).sortby({str(y_name)!r}, ascending=False)."
-            )
-        x_edges = cls._edges(x_axis.centers)
+        x_edges = cls._edges(x_axis.centers, x_step)
         if x_edges[-1] - x_edges[0] > 360.0 + 1e-6:
             raise ValueError(
                 "The grid DataArray spans more than 360 degrees of longitude, so "
                 "some of its cells would cover the same ground."
             )
-        y_edges = cls._edges(y_axis.centers[::-1])[::-1]
+        y_edges = cls._edges(y_axis.centers[::-1], -y_step)[::-1]
         west, _, east, _ = raster.bounds
         lows, highs, cells = cls._wrap(
             np.column_stack([x_edges[:-1], x_edges[1:]]), west=west, east=east
@@ -454,21 +465,23 @@ class CellGrid:
         )
 
     @staticmethod
-    def _edges(centers: np.ndarray) -> np.ndarray:
+    def _edges(centers: np.ndarray, step: float) -> np.ndarray:
         """Put an edge halfway between each pair of neighboring centers.
 
         Args:
             centers: Evenly spaced, growing cell centers.
+            step: The width of one cell.
 
         Returns:
             numpy.ndarray: One more edge than there are centers. The outer
             edges sit half a step beyond the first and last centers.
 
         Examples:
-            >>> CellGrid._edges(np.array([0.25, 0.75, 1.25])).tolist()
+            >>> CellGrid._edges(np.array([0.25, 0.75, 1.25]), 0.5).tolist()
             [0.0, 0.5, 1.0, 1.5]
+            >>> CellGrid._edges(np.array([0.25]), 0.5).tolist()
+            [0.0, 0.5]
         """
-        step = float((centers[-1] - centers[0]) / (len(centers) - 1))
         middle = (centers[:-1] + centers[1:]) / 2
         return np.concatenate(
             [[centers[0] - step / 2], middle, [centers[-1] + step / 2]]
@@ -1172,7 +1185,12 @@ class _CellBreakdown:
         step = np.arange(len(which)) - np.repeat(np.cumsum(parts) - parts, parts)
         column_entry = columns.start[x[which]] + step % across[which]
         row_entry = rows.start[y[which]] + step // across[which]
+        # Each pixel's parts on the grid share the whole pixel, so no person is
+        # lost where a pixel hangs past the grid's edge. The footprint shapes
+        # were already cut to the grid, so its covered share lies on the grid.
         share = columns.share[column_entry] * rows.share[row_entry]
+        spread = np.bincount(which, weights=share, minlength=len(crossing))
+        share = share / spread[which]
         weights = share * coverage[which]
         border = coverage[which] < 1.0
         if border.any():
@@ -1205,9 +1223,11 @@ class _CellBreakdown:
         """Measure the true area of the footprint in each part of a border pixel.
 
         Each part of a pixel is a rectangle, so the footprint is cut with it and
-        the area measured. The areas of a pixel that sits wholly on the grid
-        are then scaled to add up to exactly the share exactextract measured,
-        so no person is lost or added.
+        the area measured. The areas are then scaled to add up to exactly the
+        share exactextract measured, so no person is lost or added. The
+        footprint shapes were already cut to the grid, so this holds for a
+        pixel that hangs past the grid's edge too, and a sliver of footprint
+        within the allowed gap past the edge goes to the cells beside it.
 
         Args:
             shapes: The piece each part belongs to.
@@ -1218,7 +1238,8 @@ class _CellBreakdown:
             row_entry: Each part's entry in the row shares.
             coverage: The share of each pixel being shared out that its piece
                 covers.
-            share: Each part's share of its pixel by width and height alone.
+            share: Each part's share of its pixel by width and height alone,
+                adding up to 1 for each pixel.
 
         Returns:
             numpy.ndarray: The covered share of a pixel in each part.
@@ -1232,17 +1253,16 @@ class _CellBreakdown:
         target = coverage[pixels]
         areas = self._cut_areas(shapes, piece, column_entry, row_entry)
         measured = np.bincount(owners, weights=areas, minlength=len(pixels))
-        # A pixel wholly on the grid keeps exactly the share exactextract
-        # measured, which is stored with less precision than the cut areas.
-        # A pixel partly off the grid keeps only the parts measured on it.
-        full = np.abs(np.bincount(owners, weights=share) - 1.0) <= _SAME_EDGE
+        # Each pixel keeps exactly the share exactextract measured, which is
+        # stored with less precision than the cut areas. A pixel whose
+        # footprint lies only in a sliver too thin to measure is shared by
+        # width and height instead.
         scale = np.divide(
             target, measured, out=np.zeros_like(measured), where=measured > 0
         )
-        scaled = np.where(
+        return np.where(
             measured[owners] > 0, areas * scale[owners], share * target[owners]
         )
-        return np.where(full[owners], scaled, areas)
 
     def _cut_areas(
         self,
@@ -1336,7 +1356,9 @@ class _GridCoverage:
         covered: True for each footprint wholly inside the grid.
         outside: True for each footprint with no area inside the grid.
         kept: Each footprint's shape cut to the grid. A shape wholly inside is
-            kept as it is.
+            kept as it is. A shape that reaches only a hair past the edge, within
+            the allowed gap, still counts as inside, but is cut too, so no pixel
+            off the grid gets any of its people.
     """
 
     covered: np.ndarray
@@ -1366,17 +1388,49 @@ class _GridCoverage:
             >>> found.covered.tolist(), found.kept[1].bounds
             ([True, False], (1.0, 0.0, 2.0, 1.0))
         """
-        shapes = np.asarray(geometries, dtype=object)
+        shapes = np.empty(len(geometries), dtype=object)
+        shapes[:] = geometries
         allowed = shapely.buffer(outline, gap, join_style="mitre")
         covered = np.asarray(shapely.covers(allowed, shapes), dtype=bool)
+        inside = np.asarray(shapely.covers(outline, shapes), dtype=bool)
         kept = list(geometries)
-        for position in np.flatnonzero(~covered):
+        for position in np.flatnonzero(~inside):
             parts = AntimeridianSplitter._polygonal_parts(
                 shapely.intersection(shapes[position], outline)
             )
             kept[position] = shapely.MultiPolygon(parts)
         outside = shapely.area(np.asarray(kept, dtype=object)) <= 0.0
         return cls(covered & ~outside, outside, kept)
+
+    def off_raster(self, raster_outline: BaseGeometry) -> _GridCoverage:
+        """Mark footprints whose part on the grid misses the population raster.
+
+        A footprint can touch the raster in one place and the grid in another
+        without any area inside both. It then has nothing to count, like a
+        footprint wholly outside the raster.
+
+        Args:
+            raster_outline: The area the population raster covers.
+
+        Returns:
+            _GridCoverage: The same answers, with those footprints marked as
+            outside.
+
+        Examples:
+            >>> from shapely.geometry import box
+            >>> found = _GridCoverage.measure([box(0, 0, 3, 1)], box(2, 0, 3, 1), 1e-9)
+            >>> found.off_raster(box(0, 0, 1, 1)).outside.tolist()
+            [True]
+        """
+        check = np.flatnonzero(~self.covered & ~self.outside)
+        if not len(check):
+            return self
+        shapes = np.empty(len(check), dtype=object)
+        shapes[:] = [self.kept[position] for position in check]
+        missed = shapely.area(shapely.intersection(shapes, raster_outline)) <= 0.0
+        outside = self.outside.copy()
+        outside[check[missed]] = True
+        return _GridCoverage(self.covered & ~outside, outside, self.kept)
 
     def require(self, index: pd.Index, *, allow_partial_coverage: bool) -> None:
         """Refuse footprints that reach outside the grid, unless allowed.
@@ -1788,6 +1842,7 @@ def assign_population_by_cell(
                 job.source.index,
                 allow_partial_coverage=options.allow_partial_coverage,
             )
+            on_grid = on_grid.off_raster(RasterCoverage(job.reader).outline())
         rows, counted = _CellBreakdown(on_grid.kept, job.reader, cells).measure()
         data = job.audit.data_fractions(counted)
         job.audit.require_population_data(
