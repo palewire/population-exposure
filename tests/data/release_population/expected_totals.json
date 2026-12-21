@@ -13,7 +13,7 @@
     "file_total": 4069437258.7354875,
     "world": 4069437258.7354875,
     "world_method": "raster footprint",
-    "united_states": 207711544.11114442
+    "united_states": 207710873.95412883
   },
   "ghsl-r2023a-mollweide-1km:1980": {
     "selection": "ghsl-r2023a-mollweide-1km:1980",
@@ -21,7 +21,7 @@
     "file_total": 4444007748.409911,
     "world": 4444007748.409911,
     "world_method": "raster footprint",
-    "united_states": 219478738.3045852
+    "united_states": 219477873.49949533
   },
   "ghsl-r2023a-mollweide-1km:1985": {
     "selection": "ghsl-r2023a-mollweide-1km:1985",
@@ -29,7 +29,7 @@
     "file_total": 4861730651.5403805,
     "world": 4861730651.5403805,
     "world_method": "raster footprint",
-    "united_states": 231265726.03413174
+    "united_states": 231264647.26615822
   },
   "ghsl-r2023a-mollweide-1km:1990": {
     "selection": "ghsl-r2023a-mollweide-1km:1990",
@@ -37,7 +37,7 @@
     "file_total": 5316175909.488426,
     "world": 5316175909.488426,
     "world_method": "raster footprint",
-    "united_states": 243975909.2143162
+    "united_states": 243974567.9776845
   },
   "ghsl-r2023a-mollweide-1km:1995": {
     "selection": "ghsl-r2023a-mollweide-1km:1995",

@@ -10,6 +10,14 @@
   records the file's SHA-256 fingerprint, so a number always belongs to one
   exact file.
 
+`make release-check` counts the seven files in `RELEASE_SET` in
+`tests/release_population.py`. `make release-check-all` counts every recorded
+file.
+
+The GHS-POP United States totals were recounted in December 2026 after the
+package began cutting converted boundary sides into pieces no longer than one
+population cell (#200). The files and world totals did not change.
+
 WorldPop 2020 is covered using the publisher's global 1 km aggregated TIFF
 (`ppp_2020_1km_Aggregated.tif`). The release check counts a one-degree world
 grid and the United States outline. WorldPop years 2000 through 2019 are

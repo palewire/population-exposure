@@ -25,6 +25,23 @@ DATA = Path(__file__).with_name("data") / "release_population"
 US_OUTLINE = DATA / "united_states_50m.geojson"
 EXPECTED = DATA / "expected_totals.json"
 CACHE_ENV = "POPULATION_EXPOSURE_RELEASE_CACHE"
+# Set to 1 to count every recorded file instead of the release set.
+ALL_ENV = "POPULATION_EXPOSURE_RELEASE_ALL"
+# The files counted before each release. Every year of a source goes through
+# the same code, so one file per source is enough, plus the grids most unlike
+# the rest: the oldest and newest LandScan, whose 2024 file also has ORNL's
+# stated world total, and the oldest GHS-POP, which is converted from Mollweide
+# like its 2020 file. The other recorded years still feed the quick checks on
+# the recorded totals.
+RELEASE_SET = (
+    "ghsl-r2023a-mollweide-1km:1975",
+    "ghsl-r2023a-mollweide-1km:2020",
+    "gpwv4-r11-count:2020",
+    "landscan-global:2000",
+    "landscan-global:2024",
+    "landscan-global:2026",
+    "worldpop-global-1km:2020",
+)
 # How many source cells wide each cell of the coarse world footprint is. A raster
 # result holds the whole grid in memory, so a coarse footprint keeps the world
 # count small: a 1 km world file becomes a grid of about 3,600 by 1,800 cells,
@@ -71,6 +88,25 @@ def cache_folder() -> Path | None:
     """
     value = os.environ.get(CACHE_ENV)
     return Path(value).expanduser() if value else None
+
+
+def release_selections(recorded: dict[str, dict[str, object]]) -> list[str]:
+    """Return the files to count in a release check.
+
+    Args:
+        recorded: The recorded totals, keyed by selection.
+
+    Returns:
+        The release set, or every recorded selection when
+        ``POPULATION_EXPOSURE_RELEASE_ALL`` is ``1``.
+
+    Examples:
+        >>> release_selections({}) == list(RELEASE_SET)  # doctest: +SKIP
+        True
+    """
+    if os.environ.get(ALL_ENV) == "1":
+        return sorted(recorded)
+    return list(RELEASE_SET)
 
 
 def cached_selections(cache: Path) -> list[str]:
