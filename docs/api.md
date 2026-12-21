@@ -35,5 +35,6 @@ ERA5 is from the Copernicus Climate Change Service and ECMWF. ERA5, WorldPop
 and LandScan Global 2024 are available under the [Creative Commons Attribution 4.0 license](https://creativecommons.org/licenses/by/4.0/).
 The population estimates were summed into quarter-degree cells for the heat map
 and the globe's bars, and into half-degree cells for the globe's columns.
-The state maps use the same WorldPop estimates and
+The state maps use [LandScan Global 2020 ambient population estimates](https://landscan.ornl.gov/)
+from Oak Ridge National Laboratory, available under the same license, and
 [2023 U.S. Census Bureau state boundaries](https://www2.census.gov/geo/tiger/GENZ2023/shp/cb_2023_us_state_20m.zip).

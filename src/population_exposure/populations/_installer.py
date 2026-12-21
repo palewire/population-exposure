@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 
     from population_exposure.populations._models import SelectionInfo
 
+_COMPANION_SUFFIXES = (".msk", ".aux.xml", ".ovr", ".ovr.aux.xml")
+
 
 @dataclass(slots=True)
 class Installer:
@@ -77,6 +79,7 @@ class Installer:
         self._set_aside.clear()
         for path in (self.final_path, self.receipt_path):
             remove_if_file(self._backup_of(path))
+        self._remove_stale_companions()
         try:
             for path in (self.final_path, self.receipt_path):
                 self._move_to_backup(path)
@@ -94,6 +97,18 @@ class Installer:
         for _, backup in self._set_aside:
             remove_if_file(backup)
         return receipt
+
+    def _remove_stale_companions(self) -> None:
+        """Delete mask and metadata files left beside the raster by an earlier file.
+
+        GDAL reads these next to the GeoTIFF, so a leftover one could change the
+        population without changing the raster's fingerprint.
+
+        Examples:
+            >>> installer._remove_stale_companions()  # doctest: +SKIP
+        """
+        for suffix in _COMPANION_SUFFIXES:
+            remove_if_file(self.final_path.with_name(f"{self.final_path.name}{suffix}"))
 
     @staticmethod
     def _backup_of(path: Path) -> Path:

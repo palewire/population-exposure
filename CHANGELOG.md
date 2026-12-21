@@ -267,6 +267,26 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   integer overflow and truncation.
 - Reject explicit density labels with a leading year or product name, and
   density units such as people per 100 square meters.
+- Check density labels on the whole GeoTIFF as well as on its band. A
+  single-band file labeled "people per km²" at the file level used to pass as
+  counts of people.
+- Give a raster footprint whose grid is shifted from the population grid, or
+  finer than it, exact per-cell counts. Each population cell is now split by
+  the share of its width and height inside each footprint cell, instead of
+  using GDAL's sum resampling, which could refuse a correct footprint or,
+  rarely, put a few percent too many people in some cells. It is as fast as
+  before. Grids that line up with the population grid, such as a quarter-degree
+  climate grid over 30-arc-second population, are unchanged.
+- Refuse an xarray footprint that still carries `missing_value` or `_Unsigned`
+  in its attributes, with or without scale and offset. Those values were read
+  as real hazard values, so a missing-data marker such as 32767 could count as
+  extreme heat. Decode the array with `xarray.decode_cf` first.
+- Population rasters in the catalog must now be single GeoTIFFs. Registering a
+  file with a mask or other companion file beside it is refused, stale
+  companion files are removed when a file is installed, and a cached file that
+  GDAL reads together with other files is refused. Before, such a file could
+  change the population without changing the checksum.
+- Credit LandScan Global 2020, not WorldPop, for the state maps in the docs.
 - Honor explicit population raster masks in vector, raster and global grid
   assignment. Count mask-valid cells even when their value equals the
   band's no-data value, and preserve missing cells as missing.

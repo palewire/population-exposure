@@ -522,6 +522,26 @@ def test_density_band_unit_is_rejected(tmp_path: Path) -> None:
         assign_population(footprint, population)
 
 
+@pytest.mark.parametrize(
+    ("tags", "message"),
+    [
+        ({"units": "people per km²"}, "describes density"),
+        ({"population_semantics": "density"}, "population_semantics=count"),
+    ],
+)
+def test_density_labels_on_the_whole_file_are_rejected(
+    tmp_path: Path, tags: dict[str, str], message: str
+) -> None:
+    """A label on the file, not the band, is checked too."""
+    footprint, _ = base_rasters(tmp_path)
+    population = write_raster(tmp_path / "file-label.tif", np.ones((2, 2)))
+    with rasterio.open(population, "r+") as dataset:
+        dataset.update_tags(**tags)
+
+    with pytest.raises(ValueError, match=message):
+        assign_population(footprint, population)
+
+
 def test_a_footprint_reader_remains_open(tmp_path: Path) -> None:
     footprint_path, population_path = base_rasters(tmp_path)
 

@@ -700,8 +700,9 @@ def _packing(array: xr.DataArray) -> dict[str, float | np.number]:
         preserved so xarray can choose the decoding precision.
 
     Raises:
-        ValueError: If a coefficient is not a finite real scalar or the
-            packed values use ``missing_value`` or ``_Unsigned`` metadata.
+        ValueError: If a coefficient is not a finite real scalar, or the
+            values carry ``missing_value`` or ``_Unsigned`` metadata, packed
+            or not.
 
     Examples:
         >>> import xarray as xr
@@ -711,14 +712,17 @@ def _packing(array: xr.DataArray) -> dict[str, float | np.number]:
         True
     """
     attrs = array.attrs
-    if "scale_factor" not in attrs and "add_offset" not in attrs:
-        return {}
+    # xarray moves these into ``encoding`` when it decodes, so finding them in
+    # ``attrs`` means the values are still raw, packed or not.
     for name in ("missing_value", "_Unsigned"):
         if name in attrs:
             raise ValueError(
-                f"The packed footprint DataArray uses {name}. Decode it "
-                "with xarray.decode_cf before assigning population."
+                f"The footprint DataArray uses {name}, so its values are not "
+                "decoded yet. Decode it with xarray.decode_cf before "
+                "assigning population."
             )
+    if "scale_factor" not in attrs and "add_offset" not in attrs:
+        return {}
     coefficients = {}
     for name in ("scale_factor", "add_offset"):
         if name not in attrs:
