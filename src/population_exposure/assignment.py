@@ -197,8 +197,9 @@ def assign_population(
     scale and offset, so thresholds apply to decoded values. Population
     GeoTIFFs must store counts directly, with a band scale of 1 and offset of 0.
 
-    An xarray ``DataArray`` is treated as a raster with one band, and gives the
-    same result as the same grid saved as a GeoTIFF. The rules are strict:
+    An xarray ``DataArray`` is treated as a one-band raster. It uses the same
+    grid layout and population weighting as an equivalent GeoTIFF. The rules
+    are strict:
 
     * It must have exactly two dimensions, named ``y`` and ``x``,
       ``latitude`` and ``longitude``, or ``lat`` and ``lon``. Choose one step
