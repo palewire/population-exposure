@@ -240,6 +240,10 @@ class DataArrayFootprint:
         if packing or missing is not None:
             _check_exact_integers(stored, missing)
         if packing:
+            # xarray keeps the stored dtype when NaN is the declared fill.
+            # NaN cells need no comparison against a finite sentinel.
+            if isinstance(fill, float) and np.isnan(fill):
+                packing["_FillValue"] = fill
             values = _decode_packed(stored, packing, missing)
         elif missing is not None:
             # A copy keeps the caller's DataArray unchanged.
@@ -730,15 +734,17 @@ def _packing(array: xr.DataArray) -> dict[str, float | np.number]:
                 f"The footprint DataArray's {name} must be one finite real "
                 f"number, not {raw!r}. Fix or remove the {name} attribute."
             )
+        # Keep Python scalars as such so NumPy uses their normal promotion.
+        coefficient = cast("float | np.number", raw if np.isscalar(raw) else number[()])
         # A lone integer scale makes xarray decode into integers, which
         # cannot hold NaN fill values. Use floating point for that case.
-        coefficients[name] = (
-            float(number.item())
-            if name == "scale_factor"
+        if (
+            name == "scale_factor"
             and "add_offset" not in attrs
             and number.dtype.kind in "iu"
-            else cast("np.number", number[()])
-        )
+        ):
+            coefficient = float(number.item())
+        coefficients[name] = coefficient
     return coefficients
 
 
@@ -813,7 +819,7 @@ def _decode_packed(
 
     Args:
         stored: The footprint values before decoding.
-        packing: The CF scale and offset attributes present on the input.
+        packing: The CF scale, offset, and any NaN fill declaration.
         missing: A mask of cells holding the stored fill value, or None.
 
     Returns:

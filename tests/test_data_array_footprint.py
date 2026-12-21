@@ -190,6 +190,26 @@ def test_float32_cf_packing_matches_the_decoded_threshold(tmp_path: Path) -> Non
 
 
 @pytest.mark.component
+@pytest.mark.parametrize("dtype", ["float16", "float32"])
+def test_cf_packing_with_nan_fill_matches_the_decoded_threshold(
+    tmp_path: Path, dtype: str
+) -> None:
+    """A declared NaN fill retains xarray's rounding at the threshold."""
+    array = footprint_array(np.array([[14, np.nan], [15, 10]], dtype=dtype))
+    array.attrs.update(scale_factor=0.1, add_offset=0.0, _FillValue=np.nan)
+    decoded = xr.decode_cf(array.to_dataset(name="hazard"))["hazard"]
+    population = write_tif(
+        tmp_path / "population.tif", np.array([[3, 7], [11, 13]], dtype="int16")
+    )
+
+    result = assign_population(array, population)
+
+    assert result["population"].where(result["footprint"] > 1.4).sum().item() == 11
+    assert result["footprint"].dtype == np.dtype("float32")
+    xr.testing.assert_identical(result, assign_population(decoded, population))
+
+
+@pytest.mark.component
 @pytest.mark.parametrize(
     ("dtype", "kept", "fill", "packing", "expected", "decoded_dtype"),
     [
