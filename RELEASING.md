@@ -60,12 +60,18 @@ make bootstrap
 make release-check CACHE=/path/to/population-cache
 ```
 
-The check counts the world and the United States for every selection with
-[recorded totals](tests/data/release_population/README.md) and takes about
-30 minutes. If you need to fill the cache, use
-`populations.download(..., cache_dir=...)` with your own LandScan email,
-primary use and sector where applicable. Record the totals for new years
-first with `uv run python scripts/update_release_totals.py <cache folder>`.
+The check counts the world and the United States in seven files with
+[recorded totals](tests/data/release_population/README.md): one per source,
+plus the grids most unlike the rest. They are GHS-POP 1975 and 2020, GPWv4
+2020, LandScan 2000, 2024 and 2026, and WorldPop 2020. It takes a few minutes.
+Every year of a source goes through the same code, and quick tests on the
+recorded totals for every year run with the ordinary tests.
+
+If you need to fill the cache, use `populations.download(..., cache_dir=...)`
+with your own LandScan email, primary use and sector where applicable. GPWv4
+needs an Earthdata token. When you add a source or year, record its totals with
+`uv run python scripts/update_release_totals.py <cache folder>`, then count
+every recorded file once with `make release-check-all CACHE=<cache folder>`.
 Record the release data check result with the same commit SHA in the release
 pull request. GitHub Actions runs the package and docs checks. The real-file
 check uses the local cache.

@@ -11,7 +11,13 @@ from __future__ import annotations
 import pytest
 
 from population_exposure.populations._sources import SOURCES
-from tests.release_population import cache_folder, count, read_expected
+from tests.release_population import (
+    RELEASE_SET,
+    cache_folder,
+    count,
+    read_expected,
+    release_selections,
+)
 
 EXPECTED = read_expected()
 # How far a world total may drift from the file's own total. The counting is
@@ -30,7 +36,7 @@ LANDSCAN_2024_TOTAL = 8_057_445_205
 
 @pytest.mark.release
 @pytest.mark.timeout(1800)
-@pytest.mark.parametrize("selection", sorted(EXPECTED))
+@pytest.mark.parametrize("selection", release_selections(EXPECTED))
 def test_counts_match_the_file_and_the_record(selection: str) -> None:
     cache = cache_folder()
     if cache is None:
@@ -58,6 +64,12 @@ def test_counts_match_the_file_and_the_record(selection: str) -> None:
         f"{selection}: {counted.united_states:,.0f} people inside the US outline, "
         f"recorded {expected['united_states']:,.0f}."
     )
+
+
+def test_the_release_set_is_recorded_and_covers_every_source() -> None:
+    assert set(RELEASE_SET) <= set(EXPECTED)
+    recorded_sources = {selection.split(":")[0] for selection in EXPECTED}
+    assert {selection.split(":")[0] for selection in RELEASE_SET} == recorded_sources
 
 
 def test_every_catalog_year_is_recorded_or_explicitly_deferred() -> None:
