@@ -48,7 +48,7 @@ from population_exposure._vector_checks import (
     DATA_FRACTION_COLUMN,
 )
 from population_exposure.grid_sum import GridOptions, LongitudeRange, _CellLayout
-from population_exposure.vector import _PreparedVectorJob
+from population_exposure.vector import _PreparedFootprints
 
 if TYPE_CHECKING:
     from collections.abc import Hashable, Mapping
@@ -1045,7 +1045,7 @@ def assign_population_by_cell(
             return CellGrid.from_cell_size(raster, grid_options)
         return CellGrid.from_data_array(raster, cast("xr.DataArray", grid))
 
-    with _PreparedVectorJob.open(
+    with _PreparedFootprints.open(
         shapes,
         population,
         population_column=options.population_column,
@@ -1054,21 +1054,21 @@ def assign_population_by_cell(
         allow_reprojection=options.allow_reprojection,
         allow_partial_coverage=options.allow_partial_coverage,
         raster_check=lay_out,
-    ) as job:
-        cells = lay_out(job.reader)
-        on_grid = np.ones(len(job.geometries), dtype=bool)
+    ) as prepared:
+        cells = lay_out(prepared.reader)
+        on_grid = np.ones(len(prepared.geometries), dtype=bool)
         off_grid = ~on_grid
-        kept = job.geometries
+        kept = prepared.geometries
         # A cell size grid covers the whole globe. A DataArray may not.
         if grid_options is None:
             on_grid, off_grid, kept = _cut_to_grid(
-                job.geometries, cells.outline(), job.reader
+                prepared.geometries, cells.outline(), prepared.reader
             )
             partial = ~on_grid
             if partial.any() and not options.allow_partial_coverage:
                 count = int(partial.sum())
                 labels = ", ".join(
-                    repr(label) for label in job.source.index[partial][:5]
+                    repr(label) for label in prepared.source.index[partial][:5]
                 )
                 more = f", and {count - 5} more" if count > 5 else ""
                 noun = "feature reaches" if count == 1 else "features reach"
@@ -1082,25 +1082,25 @@ def assign_population_by_cell(
                     f"{COVERAGE_FRACTION_COLUMN!r} and "
                     f"{COVERAGE_COMPLETE_COLUMN!r} columns."
                 )
-        rows, counted = _CellBreakdown(kept, job.reader, cells).measure()
-        job.audit.require_population_data(
-            job.audit.data_fractions(counted),
+        rows, counted = _CellBreakdown(kept, prepared.reader, cells).measure()
+        prepared.audit.require_population_data(
+            prepared.audit.data_fractions(counted),
             allow_missing_population_data=options.allow_missing_population_data,
-            outside=job.outside | off_grid,
+            outside=prepared.outside | off_grid,
         )
-        covered = job.covered & on_grid
+        covered = prepared.covered & on_grid
         surface = None
         if options.allow_partial_coverage:
             surface = SurfaceCoverage.fractions(
-                job.geometries,
-                job.reader,
-                job.reader.crs,
+                prepared.geometries,
+                prepared.reader,
+                prepared.reader.crs,
                 covered=covered,
-                outside=job.outside | off_grid,
+                outside=prepared.outside | off_grid,
                 inside=None if grid_options is not None else cells.outline(),
             )
         details = {
-            **job.assignment_details(
+            **prepared.assignment_details(
                 allow_missing_population_data=options.allow_missing_population_data
             ),
             "method": "exactextract_coverage_by_cell",
@@ -1123,10 +1123,10 @@ def assign_population_by_cell(
     if surface is not None:
         columns[COVERAGE_FRACTION_COLUMN] = surface[owner]
         columns[COVERAGE_COMPLETE_COLUMN] = covered[owner]
-    result = pd.DataFrame(columns, index=job.source.index[owner])
+    result = pd.DataFrame(columns, index=prepared.source.index[owner])
     result.attrs = {
         "population_assignment": details,
-        "population_source": dict(job.population_metadata),
+        "population_source": dict(prepared.population_metadata),
         "population_grid": dict(cells.details),
     }
     return result
