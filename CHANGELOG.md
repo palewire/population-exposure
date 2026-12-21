@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Add `assign_population_by_cell`, which breaks each map-shape footprint's
+  population down by the cells of a regular longitude and latitude grid. It
+  returns one row per footprint and cell, with labels that merge exactly with
+  `sum_population_to_grid`, and each footprint's rows add up to its
+  `assign_population` total. Callers no longer need to cut regions with grid
+  cells themselves, which left lines and points that had to be cleaned up
+  (#258).
+
 ## [0.1.1] - 2026-12-21
 
 ### Added

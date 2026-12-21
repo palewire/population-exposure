@@ -43,7 +43,7 @@ from population_exposure.raster import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping
+    from collections.abc import Callable, Generator, Mapping
 
     import pandas as pd
     from rasterio.io import DatasetReader
@@ -245,6 +245,7 @@ class _PreparedVectorJob:
         allow_overlaps: bool,
         allow_reprojection: bool,
         allow_partial_coverage: bool,
+        raster_check: Callable[[DatasetReader], object] | None = None,
     ) -> Generator[Self]:
         """Check the footprint and the population, and keep the raster open.
 
@@ -260,6 +261,10 @@ class _PreparedVectorJob:
                 raster's coordinate system.
             allow_partial_coverage: True to allow shapes that reach outside the
                 population raster.
+            raster_check: An extra check of the open population raster, run
+                right after the raster's own checks and before the shapes are
+                compared with it. It should raise an error if the raster
+                cannot be used. None for no extra check.
 
         Yields:
             _PreparedVectorJob: The prepared shapes and the open raster.
@@ -307,6 +312,8 @@ class _PreparedVectorJob:
             population_source, parameter="population"
         ) as population_reader:
             RasterChecks(population_reader).validate_grid(name="population")
+            if raster_check is not None:
+                raster_check(population_reader)
             reprojecting = require_matching_crs(
                 source.crs,
                 population_reader.crs,
