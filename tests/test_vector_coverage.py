@@ -10,7 +10,7 @@ import pandas as pd
 import pytest
 import rasterio
 from rasterio.transform import from_bounds, from_origin
-from rasterio.warp import transform_bounds
+from rasterio.warp import transform, transform_bounds
 from shapely.geometry import MultiPolygon, Polygon, box
 
 import population_exposure as pe
@@ -415,6 +415,45 @@ def test_surface_coverage_fraction_is_bounded_for_full_and_tiny_overhangs(
 
     assert complete[FRACTION].item() == pytest.approx(1.0)
     assert 0.999 < partial[FRACTION].item() < 1.0
+
+
+def test_complete_projected_feature_at_the_date_line_can_report_coverage(
+    tmp_path: Path,
+) -> None:
+    """Report complete coverage and keep partial and outside rows in input order.
+
+    Args:
+        tmp_path: Directory for the synthetic Alaska Albers population raster.
+
+    Examples:
+        A fully covered 4 km square centered on the date line receives all
+        1,600 people and has a coverage fraction of 1.
+    """
+    crs = "EPSG:3338"
+    xs, ys = transform("EPSG:4326", crs, [180.0], [52.0])
+    x, y = xs[0], ys[0]
+    population = write_population(
+        tmp_path / "population.tif",
+        values=np.full((10, 10), 100.0),
+        crs=crs,
+        transform=from_origin(x - 5_000, y + 5_000, 1_000, 1_000),
+    )
+    footprint = gpd.GeoDataFrame(
+        geometry=[
+            box(x + 4_000, y + 2_000, x + 6_000, y + 4_000),
+            box(x - 2_000, y - 2_000, x + 2_000, y + 2_000),
+            box(x + 6_000, y + 2_000, x + 8_000, y + 4_000),
+        ],
+        index=[2, 7, 1],
+        crs=crs,
+    )
+
+    result = pe.assign_population(footprint, population, allow_partial_coverage=True)
+
+    assert result.index.tolist() == [2, 7, 1]
+    np.testing.assert_allclose(result["population"], [200.0, 1_600.0, np.nan])
+    assert result[FRACTION].tolist() == pytest.approx([0.5, 1.0, 0.0])
+    assert result[COMPLETE].tolist() == [False, True, False]
 
 
 def test_longitudes_past_the_raster_edge_are_named_in_the_error(
