@@ -154,6 +154,32 @@ def test_an_era5_style_grid_matches_cell_size(world_raster: Path) -> None:
     )
 
 
+@pytest.mark.parametrize("step", [0.1, 1 / 12])
+def test_a_float32_whole_world_grid_is_one_turn(
+    world_raster: Path, step: float
+) -> None:
+    # Centers stored as float32 put the outer edges a hair more than 360
+    # degrees apart. That is rounding, not a grid that covers ground twice.
+    count = round(360 / step)
+    x = ((np.arange(count) + 0.5) * step).astype("float32")
+    y = (90 - (np.arange(round(180 / step)) + 0.5) * step).astype("float32")
+    assert float(x[-1]) - float(x[0]) + step > 360.0
+    regions = frame([box(-100, 10, -60, 50), box(179.0, -10, 180, 10)])
+    result = pe.assign_population_by_cell(regions, world_raster, grid=grid_array(x, y))
+    direct = pe.assign_population(regions, world_raster)
+    totals = result.groupby(level=0)["population"].sum()
+    np.testing.assert_allclose(totals, direct["population"], rtol=1e-6)
+
+
+def test_a_grid_wider_than_one_turn_is_refused(world_raster: Path) -> None:
+    x = np.arange(0.5, 361.5, 1.0)
+    y = np.arange(89.5, -90, -1.0)
+    with pytest.raises(ValueError, match="more than 360 degrees"):
+        pe.assign_population_by_cell(
+            frame([box(1, 1, 3, 3)]), world_raster, grid=grid_array(x, y)
+        )
+
+
 def test_a_grid_numbered_from_zero(world_raster: Path) -> None:
     # The grid runs from 0 to 360 while the raster runs from -180 to 180.
     x = np.arange(0, 360, 0.5)

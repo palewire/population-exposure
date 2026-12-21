@@ -33,6 +33,7 @@ from population_exposure._coverage import (
 )
 from population_exposure._crs import AntimeridianSplitter
 from population_exposure._data_array import (
+    _SPACING_TOLERANCE,
     _axis,
     _grid_dimensions,
     _read_crs,
@@ -333,11 +334,17 @@ class CellGrid:
             [[x_centers[0] - x_step / 2], (x_centers[:-1] + x_centers[1:]) / 2]
             + [[x_centers[-1] + x_step / 2]]
         )
-        if x_edges[-1] - x_edges[0] > 360.0 + 1e-6:
+        # Coordinates stored as float32 can make a whole-world grid look a hair
+        # wider than 360 degrees. Within the spacing check's own allowance, it
+        # is one full turn, so end it exactly one turn after it starts.
+        overshoot = x_edges[-1] - x_edges[0] - 360.0
+        if overshoot > _SPACING_TOLERANCE * abs(x_step):
             raise ValueError(
                 "The grid DataArray spans more than 360 degrees of longitude, so "
                 "some of its cells would cover the same ground."
             )
+        if overshoot > 0:
+            x_edges[-1] = x_edges[0] + 360.0
         y_centers = y_axis.centers.astype("float64")
         y_edges = np.concatenate(
             [[y_centers[0] - y_step / 2], (y_centers[:-1] + y_centers[1:]) / 2]
