@@ -332,14 +332,13 @@ def _validate_vector(
     if non_polygon.any():
         found = ", ".join(sorted(footprint.loc[non_polygon].geom_type.unique()))
         raise ValueError(
-            "The footprint vector must contain only Polygon or MultiPolygon geometry. "
-            f"Found {found}."
-            + (
-                " Split each GeometryCollection into polygons and merge them "
-                "first, for example with GeoDataFrame.explode and dissolve."
-                if "GeometryCollection" in found
-                else ""
-            )
+            "The footprint vector must contain only Polygon or MultiPolygon "
+            f"geometry. Found {found}. Lines and points have no area, so they "
+            "can be dropped. To keep only the polygon parts, explode the shapes, "
+            "keep the Polygon and MultiPolygon rows, then dissolve by your id "
+            "column: parts = footprint.explode(index_parts=False); "
+            "parts = parts[parts.geom_type.isin(['Polygon', 'MultiPolygon'])]; "
+            "parts.dissolve(by='your_id').reset_index()."
         )
 
 
