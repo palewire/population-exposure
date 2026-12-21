@@ -220,9 +220,11 @@ class ShiftedPopulation:
         population = self.population.transform
         rows_per_cell = abs(self.transform.e / population.e)
         columns_per_cell = abs(self.transform.a / population.a)
+        # Leave room for partial source pixels at the edges of an ordinary block.
+        budget = _SHIFTED_SOURCE_SIDE - 1
         block = (
-            max(1, min(256, int(_SHIFTED_SOURCE_SIDE / max(rows_per_cell, 1e-9)))),
-            max(1, min(256, int(_SHIFTED_SOURCE_SIDE / max(columns_per_cell, 1e-9)))),
+            max(1, min(256, int(budget / max(rows_per_cell, 1e-9)))),
+            max(1, min(256, int(budget / max(columns_per_cell, 1e-9)))),
         )
         for window in BlockGrid(shape, block).windows():
             (row_start, row_stop), (col_start, col_stop) = (
@@ -261,66 +263,59 @@ class ShiftedPopulation:
             self.transform.c + np.arange(columns[0], columns[1] + 1) * self.transform.a
         )
         y_edges = self.transform.f + np.arange(rows[0], rows[1] + 1) * self.transform.e
-        x_weights, x_first = self.shares(
-            x_edges, population.c, population.a, self.population.width
-        )
-        y_weights, y_first = self.shares(
-            y_edges, population.f, population.e, self.population.height
-        )
+        # Convert to population pixel coordinates. These increase with the
+        # column and row indices, including on the north-up (negative y) axis.
+        x = (x_edges - population.c) / population.a
+        y = (y_edges - population.f) / population.e
+        x_first = max(0, int(np.floor(x[0])))
+        x_last = min(self.population.width, int(np.ceil(x[-1])))
+        y_first = max(0, int(np.floor(y[0])))
+        y_last = min(self.population.height, int(np.ceil(y[-1])))
         shape = (rows[1] - rows[0], columns[1] - columns[0])
-        if x_weights.shape[1] == 0 or y_weights.shape[1] == 0:
+        if x_last <= x_first or y_last <= y_first:
             return np.full(shape, np.nan)
-        window = Window.from_slices(
-            (y_first, y_first + y_weights.shape[1]),
-            (x_first, x_first + x_weights.shape[1]),
-        )
-        band = self.population.read(1, window=window, masked=True).astype("float64")
-        valid = ~np.ma.getmaskarray(band) & np.isfinite(band.filled(np.nan))
-        counts = np.where(valid, band.filled(0.0), 0.0)
-        total = y_weights @ counts @ x_weights.T
-        support = y_weights @ valid.astype("float64") @ x_weights.T
-        return np.where(support > 0, total, np.nan).reshape(shape)
+
+        total = np.zeros(shape)
+        supported = np.zeros(shape, dtype=bool)
+        # Even a single footprint cell can cross many source tiles. Build
+        # weights and read counts only for one tile at a time.
+        for top in range(y_first, y_last, _SHIFTED_SOURCE_SIDE):
+            bottom = min(top + _SHIFTED_SOURCE_SIDE, y_last)
+            y_weights = self.shares(y, top, bottom)
+            for left in range(x_first, x_last, _SHIFTED_SOURCE_SIDE):
+                right = min(left + _SHIFTED_SOURCE_SIDE, x_last)
+                x_weights = self.shares(x, left, right)
+                window = Window.from_slices((top, bottom), (left, right))
+                band = self.population.read(1, window=window, masked=True)
+                valid = ~np.ma.getmaskarray(band) & np.isfinite(band.data)
+                counts = np.where(valid, band.data, 0)
+                total += y_weights @ counts @ x_weights.T
+                supported |= (y_weights @ valid @ x_weights.T) > 0
+        return np.where(supported, total, np.nan)
 
     @staticmethod
-    def shares(
-        edges: np.ndarray, origin: float, step: float, size: int
-    ) -> tuple[np.ndarray, int]:
+    def shares(edges: np.ndarray, first: int, last: int) -> np.ndarray:
         """Return each footprint cell's share of the population cells along one axis.
 
         Args:
-            edges: The footprint cell edges along the axis, in map units, in
-                grid order.
-            origin: The population grid's first edge along the axis.
-            step: The population cell size along the axis, negative going south.
-            size: The number of population cells along the axis.
+            edges: The footprint edges along the axis, in population pixel
+                coordinates and in increasing order.
+            first: The first index of the current population window.
+            last: The one-past-last index of the current population window.
 
         Returns:
-            tuple[np.ndarray, int]: A matrix with one row per footprint cell and
-            one column per population cell it may reach, holding the share of
-            each population cell's width inside the footprint cell, and the
-            index of the first population cell.
+            A matrix with one row per footprint cell and one column per
+            source cell in the window, holding the overlap fractions.
 
         Examples:
-            >>> weights, first = ShiftedPopulation.shares(
-            ...     np.array([0.5, 1.5]), 0.0, 1.0, 3
-            ... )
-            >>> first, weights.tolist()
-            (0, [[0.5, 0.5]])
+            >>> ShiftedPopulation.shares(np.array([0.5, 1.5]), 0, 2).tolist()
+            [[0.5, 0.5]]
         """
-        position = (edges - origin) / step
-        low, high = (
-            np.minimum(position[:-1], position[1:]),
-            np.maximum(position[:-1], position[1:]),
-        )
-        first = max(0, int(np.floor(low.min())))
-        last = min(size, int(np.ceil(high.max())))
-        if last <= first:
-            return np.zeros((len(low), 0)), first
         cells = np.arange(first, last, dtype="float64")
-        overlap = np.minimum(high[:, None], cells[None, :] + 1) - np.maximum(
-            low[:, None], cells[None, :]
+        overlap = np.minimum(edges[1:, None], cells[None, :] + 1) - np.maximum(
+            edges[:-1, None], cells[None, :]
         )
-        return np.clip(overlap, 0.0, None), first
+        return np.clip(overlap, 0.0, None)
 
 
 @dataclass(frozen=True, slots=True)

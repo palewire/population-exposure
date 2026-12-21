@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import geopandas as gpd
 import numpy as np
 import pytest
+import rasterio
 from exactextract import exact_extract
 from rasterio.transform import from_origin
 from shapely.geometry import box
 
 import population_exposure as pe
-from population_exposure._blocks import grids_are_aligned
+from population_exposure import _blocks
+from population_exposure._blocks import ShiftedPopulation, grids_are_aligned
 from tests.test_raster import write_raster
 
 if TYPE_CHECKING:
@@ -223,3 +226,94 @@ def test_shifted_grid_keeps_missing_population_missing(tmp_path: Path) -> None:
     # The third cell spans 900 to 1,300 m: 300 m of the column with people.
     np.testing.assert_allclose(counts[:, 2], 100.0 * 0.3 * 0.4)
     np.testing.assert_allclose(counts[:, 3], 100.0 * 0.4 * 0.4)
+
+
+def test_coarse_shifted_cells_read_bounded_source_tiles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Coarse cells combine several source reads and retain their data support.
+
+    Args:
+        tmp_path: Directory for the synthetic population raster.
+        monkeypatch: Forces source reads smaller than one footprint cell.
+
+    Examples:
+        Run with ``pytest tests/test_shifted_grids.py -k bounded_source_tiles``.
+    """
+    nodata = -9999
+    values = np.arange(17 * 18, dtype="int16").reshape(17, 18)
+    values[:6, :6] = nodata
+    values[1:9, 7:9] = nodata
+    values[:6, 11:] = 0
+    source = write_raster(
+        tmp_path / "population.tif",
+        values,
+        transform=from_origin(0, 17, 1, 1),
+        nodata=nodata,
+    )
+    west, north, size = 0.125, 16.75, 5.5
+    footprint = from_origin(west, north, size, size)
+    shape = (2, 3)
+    limit = 3
+    monkeypatch.setattr(_blocks, "_SHIFTED_SOURCE_SIDE", limit)
+
+    with rasterio.open(source) as reader:
+        tracked = Mock(
+            wraps=reader,
+            transform=reader.transform,
+            width=reader.width,
+            height=reader.height,
+        )
+        counts = ShiftedPopulation(tracked, footprint).read_grid(shape)
+
+    windows = [call.kwargs["window"] for call in tracked.read.call_args_list]
+    assert len(windows) > np.prod(shape)
+    assert all(0 < window.width <= limit for window in windows)
+    assert all(0 < window.height <= limit for window in windows)
+
+    expected = np.full(shape, np.nan)
+    for row, column in np.ndindex(shape):
+        target = box(
+            west + column * size,
+            north - (row + 1) * size,
+            west + (column + 1) * size,
+            north - row * size,
+        )
+        parts = []
+        for raster_row, raster_column in np.ndindex(values.shape):
+            if values[raster_row, raster_column] == nodata:
+                continue
+            pixel = box(
+                raster_column, 16 - raster_row, raster_column + 1, 17 - raster_row
+            )
+            area = target.intersection(pixel).area
+            if area > 0:
+                parts.append(area * values[raster_row, raster_column])
+        if parts:
+            expected[row, column] = sum(parts)
+
+    assert np.isnan(counts[0, 0])
+    assert counts[0, 2] == 0
+    np.testing.assert_allclose(counts, expected, rtol=1e-12)
+
+
+def test_world_scale_shifted_cell_does_not_request_its_whole_source() -> None:
+    """Inspect the first read without creating the world-size raster.
+
+    Examples:
+        Run with ``pytest tests/test_shifted_grids.py -k world_scale``.
+    """
+    source = Mock(
+        transform=from_origin(-180, 90, 1 / 120, 1 / 120),
+        width=43_200,
+        height=21_600,
+    )
+    # Stop before any source pixels are allocated.
+    source.read.side_effect = StopIteration
+    footprint = from_origin(-170.123, 70.321, 80, 80)
+
+    with pytest.raises(StopIteration):
+        ShiftedPopulation(source, footprint).read_grid((1, 1))
+
+    window = source.read.call_args.kwargs["window"]
+    assert window.width == window.height == _blocks._SHIFTED_SOURCE_SIDE
