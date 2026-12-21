@@ -735,16 +735,9 @@ def _packing(array: xr.DataArray) -> dict[str, float | np.number]:
                 f"number, not {raw!r}. Fix or remove the {name} attribute."
             )
         # Keep Python scalars as such so NumPy uses their normal promotion.
-        coefficient = cast("float | np.number", raw if np.isscalar(raw) else number[()])
-        # A lone integer scale makes xarray decode into integers, which
-        # cannot hold NaN fill values. Use floating point for that case.
-        if (
-            name == "scale_factor"
-            and "add_offset" not in attrs
-            and number.dtype.kind in "iu"
-        ):
-            coefficient = float(number.item())
-        coefficients[name] = coefficient
+        coefficients[name] = cast(
+            "float | np.number", raw if np.isscalar(raw) else number[()]
+        )
     return coefficients
 
 
@@ -832,6 +825,11 @@ def _decode_packed(
     """
     valid_cells = None if missing is None else ~missing
     valid = stored if valid_cells is None else stored[valid_cells]
+    scale = packing.get("scale_factor")
+    # A lone integer scale makes xarray decode into integers unless a
+    # declared NaN fill keeps the stored floating dtype.
+    if isinstance(scale, (int, np.integer)) and len(packing) == 1:
+        packing = {"scale_factor": float(scale)}
     # Pass only cell values and packing attributes to the decoder.
     dataset = xr.DataArray(valid, attrs=packing).to_dataset(name="footprint")
     decoded = _numeric_values(xr.decode_cf(dataset)["footprint"].to_numpy())

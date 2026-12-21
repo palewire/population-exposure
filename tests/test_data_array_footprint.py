@@ -203,10 +203,28 @@ def test_cf_packing_with_nan_fill_matches_the_decoded_threshold(
     )
 
     result = assign_population(array, population)
+    control = assign_population(decoded, population)
 
-    assert result["population"].where(result["footprint"] > 1.4).sum().item() == 11
+    selected = result["population"].where(result["footprint"] > 1.4).sum().item()
+    assert (
+        selected == control["population"].where(control["footprint"] > 1.4).sum().item()
+    )
+    if dtype == "float32":
+        assert selected == 11
     assert result["footprint"].dtype == np.dtype("float32")
-    xr.testing.assert_identical(result, assign_population(decoded, population))
+    xr.testing.assert_identical(result, control)
+
+
+@pytest.mark.component
+def test_integer_scale_preserves_promotion_with_nan_fill(population: Path) -> None:
+    """Keep xarray's arithmetic when NaN fill already ensures a floating dtype."""
+    array = footprint_array(np.array([[1.5, np.nan], [1, 0]], dtype="float32"))
+    array.attrs.update(scale_factor=np.int64(2**24 + 1), _FillValue=np.nan)
+    decoded = xr.decode_cf(array.to_dataset(name="hazard"))["hazard"]
+
+    xr.testing.assert_identical(
+        assign_population(array, population), assign_population(decoded, population)
+    )
 
 
 @pytest.mark.component
