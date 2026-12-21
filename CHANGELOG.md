@@ -262,8 +262,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Decode packed xarray footprint values using xarray's CF decoder, so hazard
-  thresholds use the same rounding as arrays decoded before assignment.
+- Decode CF scale and offset on xarray footprints before applying hazard
+  thresholds. A lone integer scale uses floating-point arithmetic to avoid
+  integer overflow and truncation.
 - Reject explicit density labels with a leading year or product name, and
   density units such as people per 100 square meters.
 - Honor explicit population raster masks in vector, raster and global grid
