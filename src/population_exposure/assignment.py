@@ -210,8 +210,8 @@ def assign_population(
       left to right and ``y`` values shrinking from top to bottom.
     * ``NaN`` means no data, and so does the value in a ``_FillValue``
       attribute, as in a GeoTIFF.
-    * CF ``scale_factor`` and ``add_offset`` attributes are applied after masking
-      fill values. Use ``xarray.decode_cf()`` first for packed arrays with
+    * xarray applies CF ``scale_factor`` and ``add_offset`` attributes after
+      masking fill values. Use ``xarray.decode_cf()`` first for packed arrays with
       ``missing_value`` or ``_Unsigned``.
 
     An xarray ``Dataset`` is refused, because it is unclear which layer is the

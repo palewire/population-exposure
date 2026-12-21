@@ -171,20 +171,46 @@ def test_cf_packing_matches_decoded_values_and_hazard_selection(
 
 
 @pytest.mark.component
+def test_float32_cf_packing_matches_the_decoded_threshold(tmp_path: Path) -> None:
+    """Keep the rounding xarray uses before a strict hazard comparison."""
+    array = footprint_array(np.array([[300, -9999], [400, 200]], dtype="int16"))
+    array.attrs.update(
+        scale_factor=np.float32(0.1), add_offset=np.float32(5), _FillValue=-9999
+    )
+    decoded = xr.decode_cf(array.to_dataset(name="hazard"))["hazard"]
+    population = write_tif(
+        tmp_path / "population.tif", np.array([[3, 7], [11, 13]], dtype="int16")
+    )
+
+    result = assign_population(array, population)
+
+    assert result["population"].where(result["footprint"] > 35).sum().item() == 11
+    assert result["footprint"].dtype == np.dtype("float32")
+    xr.testing.assert_identical(result, assign_population(decoded, population))
+
+
+@pytest.mark.component
 @pytest.mark.parametrize(
     ("name", "value", "expected"),
-    [("scale_factor", np.float32(0.5), 150.0), ("add_offset", 5, 305.0)],
+    [
+        ("scale_factor", np.float32(0.5), 150.0),
+        ("scale_factor", 2, 600.0),
+        ("add_offset", 5, 305.0),
+    ],
 )
 def test_cf_packing_accepts_one_coefficient(
     population: Path, name: str, value: float, expected: float
 ) -> None:
     """Use the default scale or offset when that coefficient is absent."""
-    array = footprint_array(np.full((2, 2), 300, dtype="int16"))
+    array = footprint_array(np.array([[300, -9999], [300, 300]], dtype="int16"))
     array.attrs[name] = value
+    array.attrs["_FillValue"] = -9999
 
     result = assign_population(array, population)
 
-    np.testing.assert_array_equal(result["footprint"], np.full((2, 2), expected))
+    np.testing.assert_array_equal(
+        result["footprint"], [[expected, np.nan], [expected, expected]]
+    )
 
 
 @pytest.mark.component

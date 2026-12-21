@@ -22,9 +22,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
+import xarray as xr
 from affine import Affine
 from rasterio import CRS
 from rasterio.errors import CRSError
@@ -33,7 +34,6 @@ from rasterio.io import MemoryFile
 if TYPE_CHECKING:
     from collections.abc import Generator, Hashable
 
-    import xarray as xr
     from rasterio.io import DatasetReader
 
 _SPATIAL_REF = "spatial_ref"
@@ -169,8 +169,6 @@ class DataArrayFootprint:
         crs: The coordinate system read from the ``spatial_ref`` coordinate.
         transform: The rule that turns row and column positions into map
             coordinates. It has no rotation.
-        scale: The CF scale factor to apply when the GeoTIFF is read.
-        offset: The CF offset to apply after scaling.
 
     Examples:
         >>> import xarray as xr
@@ -193,8 +191,6 @@ class DataArrayFootprint:
     values: np.ndarray
     crs: CRS
     transform: Affine
-    scale: float = 1.0
-    offset: float = 0.0
 
     @classmethod
     def from_data_array(cls, array: xr.DataArray) -> DataArrayFootprint:
@@ -206,7 +202,7 @@ class DataArrayFootprint:
 
         Returns:
             The footprint values, with ``NaN`` in place of any ``_FillValue``,
-            and the coordinate system, grid transform, and packing coefficients.
+            decoded where packed, along with the coordinate system and grid transform.
             The helpers this calls raise a ``TypeError`` if the values are
             not numbers, and a ``ValueError`` if the array does not
             have two dimensions with known names, has no usable ``spatial_ref``
@@ -229,7 +225,7 @@ class DataArrayFootprint:
         y_axis = _axis(array, y_name)
         x_axis = _axis(array, x_name)
         transform = _transform(x_axis, y_axis, _stored_transform(array))
-        scale, offset = _packing(array)
+        packing = _packing(array)
         # Read the values once. For a Dask-backed array, each read runs the
         # whole computation again, remote reads included.
         source = array.to_numpy()
@@ -237,8 +233,17 @@ class DataArrayFootprint:
         # Look for the fill value in the values as they were stored, so a
         # float16 fill value is rounded the same way as the cells that hold it.
         stored = source if source.dtype.kind in "iuf" else values
-        values = _without_fill(values, _fill_value(array, stored.dtype), stored)
-        return cls(values, crs, transform, scale, offset)
+        fill = _fill_value(array, stored.dtype)
+        if packing:
+            if fill is not None:
+                packing["_FillValue"] = stored.dtype.type(fill)
+            # Decode only the cell values. Coordinates and unrelated attributes
+            # play no part in masking or scaling the footprint.
+            dataset = xr.Dataset({"footprint": (("y", "x"), stored, packing)})
+            values = _numeric_values(xr.decode_cf(dataset)["footprint"].to_numpy())
+        else:
+            values = _without_fill(values, fill, stored)
+        return cls(values, crs, transform)
 
     @contextmanager
     def open(self) -> Generator[DatasetReader]:
@@ -272,9 +277,6 @@ class DataArrayFootprint:
                 transform=self.transform,
                 nodata=nodata,
             ) as writer:
-                if self.scale != 1.0 or self.offset != 0.0:
-                    writer.scales = (self.scale,)
-                    writer.offsets = (self.offset,)
                 writer.write(self.values, 1)
             with memory.open() as reader:
                 yield reader
@@ -678,7 +680,7 @@ def _numeric_values(values: np.ndarray) -> np.ndarray:
     raise TypeError(f"The footprint DataArray must hold numbers, not {values.dtype}.")
 
 
-def _packing(array: xr.DataArray) -> tuple[float, float]:
+def _packing(array: xr.DataArray) -> dict[str, float | np.number]:
     """Read CF scale and offset for values still stored in their packed form.
 
     xarray moves the coefficients to ``encoding`` after decoding. Only
@@ -688,7 +690,8 @@ def _packing(array: xr.DataArray) -> tuple[float, float]:
         array: The footprint DataArray.
 
     Returns:
-        The scale and offset, defaulting to 1 and 0, respectively.
+        The coefficients found in the attributes, with floating types
+        preserved so xarray can choose the decoding precision.
 
     Raises:
         ValueError: If a coefficient is not a finite real scalar or the
@@ -696,21 +699,25 @@ def _packing(array: xr.DataArray) -> tuple[float, float]:
 
     Examples:
         >>> import xarray as xr
-        >>> _packing(xr.DataArray([30], attrs={"scale_factor": 0.1}))
-        (0.1, 0.0)
+        >>> _packing(xr.DataArray([30], attrs={"scale_factor": 0.1})) == {
+        ...     "scale_factor": 0.1
+        ... }
+        True
     """
     attrs = array.attrs
     if "scale_factor" not in attrs and "add_offset" not in attrs:
-        return 1.0, 0.0
+        return {}
     for name in ("missing_value", "_Unsigned"):
         if name in attrs:
             raise ValueError(
                 f"The packed footprint DataArray uses {name}. Decode it "
                 "with xarray.decode_cf before assigning population."
             )
-    coefficients = []
-    for name, default in (("scale_factor", 1.0), ("add_offset", 0.0)):
-        raw = attrs.get(name, default)
+    coefficients = {}
+    for name in ("scale_factor", "add_offset"):
+        if name not in attrs:
+            continue
+        raw = attrs[name]
         number = np.asarray(raw)
         if (
             number.shape != ()
@@ -721,8 +728,16 @@ def _packing(array: xr.DataArray) -> tuple[float, float]:
                 f"The footprint DataArray's {name} must be one finite real "
                 f"number, not {raw!r}. Fix or remove the {name} attribute."
             )
-        coefficients.append(float(number.item()))
-    return coefficients[0], coefficients[1]
+        # A lone integer scale makes xarray decode into integers, which
+        # cannot hold NaN fill values. Use floating point for that case.
+        coefficients[name] = (
+            float(number.item())
+            if name == "scale_factor"
+            and "add_offset" not in attrs
+            and number.dtype.kind in "iu"
+            else cast("np.number", number[()])
+        )
+    return coefficients
 
 
 def _fill_value(array: xr.DataArray, dtype: np.dtype) -> int | float | None:
