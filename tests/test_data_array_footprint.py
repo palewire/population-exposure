@@ -191,6 +191,78 @@ def test_float32_cf_packing_matches_the_decoded_threshold(tmp_path: Path) -> Non
 
 @pytest.mark.component
 @pytest.mark.parametrize(
+    ("dtype", "kept", "fill", "packing", "expected", "decoded_dtype"),
+    [
+        (
+            "int64",
+            2**53,
+            2**53 + 1,
+            {"scale_factor": 1.0, "add_offset": 0.0},
+            2**53,
+            "float64",
+        ),
+        ("uint64", 2**53, 2**53 + 1, {"add_offset": 0.0}, 2**53, "float64"),
+        ("int64", -(2**53), -(2**53 + 1), {"add_offset": 0.0}, -(2**53), "float64"),
+        (
+            "int32",
+            2**24 + 1,
+            2**24,
+            {"scale_factor": np.float32(0.5)},
+            2**23,
+            "float32",
+        ),
+    ],
+)
+@pytest.mark.parametrize("has_fill", [True, False], ids=["present", "unused"])
+def test_packed_fill_is_matched_before_float_conversion(
+    tmp_path: Path,
+    dtype: str,
+    kept: int,
+    fill: int,
+    packing: dict[str, float],
+    expected: int,
+    decoded_dtype: str,
+    has_fill: bool,
+) -> None:
+    """Retain a valid cell even if its float equals the converted fill value."""
+    array = footprint_array(
+        np.array([[kept, fill if has_fill else 0], [0, 0]], dtype=dtype)
+    )
+    array.attrs.update(packing, _FillValue=fill)
+    population = write_tif(
+        tmp_path / "population.tif", np.array([[3, 7], [11, 13]], dtype="int16")
+    )
+
+    result = assign_population(array, population)
+
+    assert result["footprint"].dtype == np.dtype(decoded_dtype)
+    np.testing.assert_array_equal(
+        result["footprint"], [[expected, np.nan if has_fill else 0], [0, 0]]
+    )
+    assert result["population"].where(result["footprint"] == expected).sum().item() == 3
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    ("dtype", "unsafe"),
+    [("int64", 2**53 + 1), ("int64", -(2**53 + 1)), ("uint64", 2**53 + 1)],
+)
+@pytest.mark.parametrize("with_fill", [False, True], ids=["no-fill", "unused-fill"])
+def test_packed_long_integers_outside_exact_range_are_refused(
+    population: Path, dtype: str, unsafe: int, with_fill: bool
+) -> None:
+    """Check valid stored integers before CF scaling can round them."""
+    array = footprint_array(np.array([[unsafe, 0], [0, 0]], dtype=dtype))
+    array.attrs.update(scale_factor=1.0, add_offset=0.0)
+    if with_fill:
+        array.attrs["_FillValue"] = abs(unsafe) - 1
+
+    with pytest.raises(ValueError, match="too large to keep exactly"):
+        assign_population(array, population)
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
     ("name", "value", "expected"),
     [
         ("scale_factor", np.float32(0.5), 150.0),

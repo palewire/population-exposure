@@ -234,15 +234,17 @@ class DataArrayFootprint:
         # float16 fill value is rounded the same way as the cells that hold it.
         stored = source if source.dtype.kind in "iuf" else values
         fill = _fill_value(array, stored.dtype)
+        missing = None if fill is None else stored == stored.dtype.type(fill)
+        if missing is not None and not missing.any():
+            missing = None
+        if packing or missing is not None:
+            _check_exact_integers(stored, missing)
         if packing:
-            if fill is not None:
-                packing["_FillValue"] = stored.dtype.type(fill)
-            # Decode only the cell values. Coordinates and unrelated attributes
-            # play no part in masking or scaling the footprint.
-            dataset = xr.Dataset({"footprint": (("y", "x"), stored, packing)})
-            values = _numeric_values(xr.decode_cf(dataset)["footprint"].to_numpy())
-        else:
-            values = _without_fill(values, fill, stored)
+            values = _decode_packed(stored, packing, missing)
+        elif missing is not None:
+            # A copy keeps the caller's DataArray unchanged.
+            values = values.astype(np.result_type(values.dtype, np.float32))
+            values[missing] = np.nan
         return cls(values, crs, transform)
 
     @contextmanager
@@ -799,58 +801,65 @@ def _fill_value(array: xr.DataArray, dtype: np.dtype) -> int | float | None:
     )
 
 
-def _without_fill(
-    values: np.ndarray, fill: int | float | None, stored: np.ndarray | None = None
+def _decode_packed(
+    stored: np.ndarray,
+    packing: dict[str, float | np.number],
+    missing: np.ndarray | None,
 ) -> np.ndarray:
-    """Put ``NaN`` in the cells that hold the fill value.
+    """Decode stored values with xarray and put NaN in the stored fill cells.
 
-    The cells are found by comparing the values as they were stored with the
-    exact fill value in the same type, before any whole numbers are turned
-    into decimals and before float16 values are widened. Whole numbers then become float32
-    when they are small and float64 when they are large, the same as when a
-    GeoTIFF footprint is read, so no other value changes. A 64-bit value too
-    large for float64 to hold exactly is refused instead of being rounded.
+    Only valid cells reach the decoder. If rounding yields the same number as
+    the fill value, the stored mask still keeps that cell valid.
 
     Args:
-        values: The footprint values.
-        fill: The value that marks no data, or None.
-        stored: The values as they were stored, with the same shape, to
-            compare with ``fill``. None means ``values``.
+        stored: The footprint values before decoding.
+        packing: The CF scale and offset attributes present on the input.
+        missing: A mask of cells holding the stored fill value, or None.
 
     Returns:
-        The values unchanged, without a copy, when ``fill`` is None or no cell
-        holds it. Otherwise a decimal copy with ``NaN`` where the fill value
-        was, so the caller's array is not changed.
-
-    Raises:
-        ValueError: If a whole number other than the fill value is too large to
-            keep exactly.
+        The decoded values in the original shape, with fill cells set to NaN.
 
     Examples:
-        >>> _without_fill(np.array([[3, -32768]], dtype="int16"), -32768).tolist()
-        [[3.0, nan]]
+        >>> stored = np.array([[30, -9999]], dtype="int16")
+        >>> _decode_packed(stored, {"scale_factor": 0.5}, stored == -9999).tolist()
+        [[15.0, nan]]
     """
-    if fill is None:
-        return values
-    if stored is None:
-        stored = values
-    missing = stored == np.array(fill, dtype=stored.dtype)
-    if not missing.any():
-        # Nothing to mark, so keep the values without a copy. Whole numbers
-        # are turned into decimals, and checked, when the GeoTIFF is read.
-        return values
-    if values.dtype.kind in "iu" and values.dtype.itemsize == 8:
-        kept = np.ma.masked_array(values, mask=missing)
-        largest = max(abs(int(kept.min())), abs(int(kept.max()))) if kept.count() else 0
-        if largest > _LARGEST_EXACT_FLOAT64:
-            raise ValueError(
-                f"The footprint DataArray holds the whole number {largest:,}, "
-                "which is too large to keep exactly in the result. The result "
-                "stores footprint values as decimal numbers, which hold whole "
-                f"numbers exactly only up to {_LARGEST_EXACT_FLOAT64:,}. Use "
-                "smaller values, for example codes that point to a lookup table."
-            )
-    # A copy, so the caller's own DataArray is never changed.
-    result = values.astype(np.result_type(values.dtype, np.float32))
-    result[missing] = np.nan
-    return result
+    valid_cells = None if missing is None else ~missing
+    valid = stored if valid_cells is None else stored[valid_cells]
+    # Pass only cell values and packing attributes to the decoder.
+    dataset = xr.DataArray(valid, attrs=packing).to_dataset(name="footprint")
+    decoded = _numeric_values(xr.decode_cf(dataset)["footprint"].to_numpy())
+    if valid_cells is None:
+        return decoded
+    values = np.full(stored.shape, np.nan, dtype=decoded.dtype)
+    values[valid_cells] = decoded
+    return values
+
+
+def _check_exact_integers(stored: np.ndarray, missing: np.ndarray | None) -> None:
+    """Refuse 64-bit integers outside the range float64 holds exactly.
+
+    Args:
+        stored: The footprint values before conversion to floating point.
+        missing: A mask of cells holding the stored fill value, or None.
+
+    Raises:
+        ValueError: If a non-fill integer is outside the supported range.
+
+    Examples:
+        >>> _check_exact_integers(np.array([[2**53]], dtype="int64"), None)
+    """
+    if stored.dtype.kind not in "iu" or stored.dtype.itemsize != 8:
+        return
+    kept = np.ma.masked_array(stored, mask=np.ma.nomask if missing is None else missing)
+    if not kept.count():
+        return
+    largest = max(abs(int(kept.min())), abs(int(kept.max())))
+    if largest > _LARGEST_EXACT_FLOAT64:
+        raise ValueError(
+            f"The footprint DataArray holds the whole number {largest:,}, "
+            "which is too large to keep exactly in the result. The result "
+            "stores footprint values as decimal numbers, which hold whole "
+            f"numbers exactly only up to {_LARGEST_EXACT_FLOAT64:,}. Use "
+            "smaller values, for example codes that point to a lookup table."
+        )
