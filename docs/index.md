@@ -301,6 +301,7 @@ table uses. The people counted do not change. With quarter-degree cells:
 :hidden:
 
 api
+agents
 ```
 
 ## Input options
@@ -321,6 +322,7 @@ api
 ## Links
 
 - [API reference](api.md)
+- [Guide for AI coding agents](agents.md)
 - {ref}`Data credits <data-credits>`
 - [Source code](https://github.com/palewire/population-exposure)
 - [Issue tracker](https://github.com/palewire/population-exposure/issues)
