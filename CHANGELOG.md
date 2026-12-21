@@ -15,9 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   day of weather data, uses that data's own cells and labels, including grids
   whose cell edges, not centers, sit on whole degrees. It returns one row per
   footprint and cell, and each footprint's rows add up to its
-  `assign_population` total. Callers no longer need to cut regions with grid
-  cells themselves, which left lines and points that had to be cleaned up
-  (#258).
+  `assign_population` total, to within about one millionth. Callers no longer
+  need to cut regions with grid cells themselves, which left lines and points
+  that had to be cleaned up (#258).
 
 ## [0.1.1] - 2026-12-21
 
