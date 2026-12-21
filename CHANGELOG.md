@@ -17,6 +17,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Compare the cached July 22 UTCI grid with the notebook when rebuilding the
   documentation globe.
 
+- Bound source reads when one shifted raster footprint cell spans many
+  population cells.
+
 ## [0.1.0rc3] - 2026-12-20
 
 ### Changed
