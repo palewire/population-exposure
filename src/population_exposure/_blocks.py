@@ -4,25 +4,49 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
+import geopandas as gpd
 import numpy as np
+import shapely
+from exactextract import exact_extract
+from pyproj import CRS as PYPROJ_CRS
+from pyproj import Transformer
 from rasterio.enums import Resampling
-from rasterio.errors import CRSError
 from rasterio.vrt import WarpedVRT
-from rasterio.warp import transform_bounds
 from rasterio.windows import Window
 from rasterio.windows import bounds as window_bounds
 from rasterio.windows import transform as window_transform
 
+from population_exposure._coverage import MAX_CELLS_IN_MEMORY, MaskedPopulationSource
+from population_exposure._crs import (
+    GeometryTransformer,
+    LongitudeCircle,
+    as_crs,
+    cell_size,
+)
+from population_exposure._errors import CrsMismatchError
+
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
 
+    import pandas as pd
     from affine import Affine
     from rasterio import CRS
     from rasterio.io import DatasetReader
+    from shapely.geometry.base import BaseGeometry
 
 _DEFAULT_BLOCK_SHAPE = (256, 256)
+# Keep polygon construction and extraction results small, irrespective of the
+# layout of the input file. exactextract separately limits source reads.
+_CELLWISE_BLOCK_SHAPE = (32, 32)
+# Keep both individual cells and the entire outline within this fraction
+# of a source cell side when approximating curved boundaries.
+_REPROJECT_CELL_FRACTION = 1e-6
+_CELL_ID = "cell_id"
+_WGS84 = PYPROJ_CRS.from_epsg(4326)
+_WEB_MERCATOR = PYPROJ_CRS.from_epsg(3857)
+
 # Reading in blocks smaller than this costs more in set-up than it saves. A file
 # stored one row at a time (such as GPW) would otherwise get millions of blocks.
 _SMALLEST_BLOCK_SHAPE = (64, 64)
@@ -162,36 +186,21 @@ class AlignedPopulation:
     def source_cells(self, window: Window) -> float:
         """Estimate how many population cells a block of footprint cells reaches over.
 
-        The block's edges are moved into the population coordinate system and
-        cut to the population raster, then measured in population cells.
+        The footprint and population grid share a coordinate system. Clip
+        the block to the population raster, then measure it in population cells.
 
         Args:
             window: A block of footprint cells.
 
         Returns:
             About how many population cells sit under the block. Zero if the
-            block is entirely off the population raster. Infinity is never
-            returned: if the edges cannot be moved into the population
-            coordinate system, the whole population raster is counted.
+            block is entirely off the population raster.
 
         Examples:
             >>> aligned.source_cells(Window(0, 0, 10, 10))  # doctest: +SKIP
             400.0
         """
         left, bottom, right, top = window_bounds(window, self.transform)
-        if self.population.crs != self.crs:
-            try:
-                left, bottom, right, top = transform_bounds(
-                    self.crs,
-                    self.population.crs,
-                    left,
-                    bottom,
-                    right,
-                    top,
-                    densify_pts=21,
-                )
-            except CRSError:  # pragma: no cover
-                return float(self.population.width * self.population.height)
         edges = self.population.bounds
         width = min(right, edges.right) - max(left, edges.left)
         height = min(top, edges.top) - max(bottom, edges.bottom)
@@ -299,3 +308,192 @@ class AlignedPopulation:
                 block.astype("float64"), np.nan
             )
         return values
+
+
+@dataclass(frozen=True, slots=True)
+class CellwisePopulation:
+    """Read counts by measuring overlap on the population grid.
+
+    Attributes:
+        population: The open population raster.
+        crs: The footprint coordinate system.
+        transform: The transform of the north-up footprint grid.
+    """
+
+    population: DatasetReader
+    crs: CRS
+    transform: Affine
+
+    def read_grid(self, shape: tuple[int, int], *, reprojecting: bool) -> np.ndarray:
+        """Assign counts in batches of footprint cells.
+
+        Args:
+            shape: The footprint grid shape as rows and columns.
+            reprojecting: Whether the footprint cells need coordinate conversion.
+
+        Returns:
+            A float64 array of counts on the footprint grid. Cells with no
+            population data hold ``NaN``.
+
+        Examples:
+            >>> cellwise.read_grid((10, 10), reprojecting=True).shape  # doctest: +SKIP
+            (10, 10)
+        """
+        values = np.full(shape, np.nan, dtype="float64")
+        source = MaskedPopulationSource(self.population)
+        converter = self.converter(for_cells=True) if reprojecting else None
+        for window in BlockGrid(shape, _CELLWISE_BLOCK_SHAPE).windows():
+            (row_start, row_stop), (col_start, col_stop) = (
+                (int(start), int(stop)) for start, stop in window.toranges()
+            )
+            values[row_start:row_stop, col_start:col_stop] = self.read(
+                window, source, converter
+            )
+        return values
+
+    def read(
+        self,
+        window: Window,
+        source: MaskedPopulationSource,
+        converter: GeometryTransformer | None,
+    ) -> np.ndarray:
+        """Extract weighted source counts under each footprint cell.
+
+        Args:
+            window: The block of footprint cells.
+            source: The population reader that passes along masked cells.
+            converter: The converter from footprint to population coordinates, or
+                None if the grids already share coordinates.
+
+        Returns:
+            Population totals in the footprint block's shape, with ``NaN``
+            wherever no source cells with values touched the cell's interior.
+
+        Raises:
+            ValueError: If a computed count is negative or is not a finite number.
+            CrsMismatchError: If a converted polygon is invalid.
+
+        Examples:
+            >>> cellwise.read(
+            ...     Window(0, 0, 3, 2), source, converter
+            ... ).shape  # doctest: +SKIP
+            (2, 3)
+        """
+        (row_start, row_stop), (col_start, col_stop) = (
+            (int(start), int(stop)) for start, stop in window.toranges()
+        )
+        rows, columns = np.meshgrid(
+            np.arange(row_start, row_stop),
+            np.arange(col_start, col_stop),
+            indexing="ij",
+        )
+        # Compute both sides from absolute grid indices so shared cell edges
+        # use the same coordinates, including at the edges of batches.
+        transform = self.transform
+        west = transform.c + columns.ravel() * transform.a
+        east = transform.c + (columns.ravel() + 1) * transform.a
+        north = transform.f + rows.ravel() * transform.e
+        south = transform.f + (rows.ravel() + 1) * transform.e
+        if converter is None:
+            cells = shapely.box(west, south, east, north)
+        else:
+            rings = np.stack(
+                (
+                    np.column_stack((west, north)),
+                    np.column_stack((east, north)),
+                    np.column_stack((east, south)),
+                    np.column_stack((west, south)),
+                    np.column_stack((west, north)),
+                ),
+                axis=1,
+            )
+            cells = converter.transform_rectangles(rings)
+            if not shapely.is_valid(cells).all():
+                raise CrsMismatchError(
+                    "The converted footprint contains an invalid cell. Convert "
+                    "the footprint to the population CRS before assigning population."
+                )
+        features = gpd.GeoDataFrame(
+            {_CELL_ID: np.arange(rows.size)},
+            geometry=cells,
+            crs=self.population.crs,
+        )
+        summary = (
+            cast(
+                "pd.DataFrame",
+                exact_extract(
+                    source,
+                    features,
+                    ["sum", "count"],
+                    include_cols=_CELL_ID,
+                    output="pandas",
+                    strategy="raster-sequential",
+                    max_cells_in_memory=MAX_CELLS_IN_MEMORY,
+                ),
+            )
+            .set_index(_CELL_ID)
+            .reindex(features[_CELL_ID])
+        )
+        supported = summary["count"].to_numpy(dtype="float64") > 0
+        totals = summary["sum"].to_numpy(dtype="float64")
+        valid = totals[supported]
+        if not np.isfinite(valid).all() or (valid < 0).any():
+            raise ValueError(
+                "Population on the footprint grid has negative or non-finite values."
+            )
+        return np.where(supported, totals, np.nan).reshape(rows.shape)
+
+    def converter(self, *, for_cells: bool = False) -> GeometryTransformer:
+        """Create the converter used for the individual cells and the outline.
+
+        Args:
+            for_cells: True to avoid subdividing straight Web Mercator cell edges.
+
+        Returns:
+            A converter that approximates curved boundaries on the population grid.
+
+        Examples:
+            >>> alignment.converter().tolerance  # doctest: +SKIP
+            1e-06
+        """
+        size = cell_size(self.population)
+        source = as_crs(self.crs, parameter="source")
+        target = as_crs(self.population.crs, parameter="target")
+        # These two CRSs share straight meridians and parallels. Midpoint
+        # checks still detect a jump across the edge of the projection.
+        straight_cells = for_cells and (
+            (source == _WGS84 and target == _WEB_MERCATOR)
+            or (source == _WEB_MERCATOR and target == _WGS84)
+        )
+        return GeometryTransformer(
+            Transformer.from_crs(source, target, always_xy=True),
+            _REPROJECT_CELL_FRACTION * size,
+            LongitudeCircle.from_crs(target, parameter="target"),
+            max_segment_length=None if straight_cells else size,
+            measure_from_segment=True,
+        )
+
+    def outline(self, footprint: BaseGeometry) -> BaseGeometry:
+        """Draw the outline of the full footprint on the population grid.
+
+        Args:
+            footprint: The entire footprint polygon in the footprint CRS.
+
+        Returns:
+            The converted outline, with points added where edges curve.
+
+        Raises:
+            CrsMismatchError: If the converted outline is invalid.
+
+        Examples:
+            >>> from shapely.geometry import box
+            >>> alignment.outline(box(0, 0, 1, 1)).geom_type  # doctest: +SKIP
+            'Polygon'
+        """
+        converted = self.converter().transform(footprint)
+        if not converted.is_valid:
+            raise CrsMismatchError(
+                "The converted footprint has an invalid outline. Convert "
+                "the footprint to the population CRS before assigning population."
+            )
+        return converted

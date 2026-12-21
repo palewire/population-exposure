@@ -278,6 +278,44 @@ class TestVectorSupport:
         assert result[DATA_FRACTION].item() < 1.0
         assert result[DATA_FRACTION].item() == pytest.approx(1 - 1 / 4096)
 
+    @pytest.mark.parametrize(
+        ("left", "value", "fraction"),
+        [(0.9999, 10.0, 0.5), (0.999998, 0.0, 0.01)],
+        ids=["half-supported", "one-percent-known-zero"],
+    )
+    def test_small_features_report_partial_support(
+        self,
+        tmp_path: Path,
+        left: float,
+        value: float,
+        fraction: float,
+    ) -> None:
+        """Keep missing area visible even on features far smaller than a source cell.
+
+        Args:
+            tmp_path: Temporary folder for the population raster.
+            left: West edge of the thin footprint, inside the cell with data.
+            value: Population in the cell with data.
+            fraction: Expected share of the footprint with data.
+
+        Examples:
+            >>> TestVectorSupport().test_small_features_report_partial_support(
+            ...     tmp_path, 0.9999, 10.0, 0.5
+            ... )  # doctest: +SKIP
+        """
+        population = write_population(
+            tmp_path / "population.tif",
+            np.array([[value, NODATA]]),
+            crs="EPSG:4326",
+        )
+        footprint = polygons(box(left, 0, left + 0.0002, 1), crs="EPSG:4326")
+
+        result = pe.assign_population(footprint, population)
+
+        assert result["population"].item() == pytest.approx(value * (1 - left))
+        assert result[DATA_FRACTION].item() == pytest.approx(fraction)
+        assert bool(result[DATA_COMPLETE].item()) is False
+
     def test_a_sliver_over_no_data_is_never_called_complete(
         self,
         tmp_path: Path,
@@ -614,6 +652,79 @@ class TestRasterSupport:
         assert "reaches outside the population raster" in message
         assert "50.0% of its grid sits inside" in message
         assert "allow_partial_coverage=True" in message
+
+    def test_a_grid_past_the_date_line_points_to_the_grid_sum(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """A 0-to-360 grid on a whole-globe raster is sent to the grid sum."""
+        population = write_population(
+            tmp_path / "population.tif",
+            np.ones((18, 36)),
+            crs="EPSG:4326",
+            transform=from_origin(-180, 90, 10, 10),
+        )
+        footprint = write_footprint(
+            tmp_path / "footprint.tif",
+            (18, 36),
+            crs="EPSG:4326",
+            transform=from_origin(0, 90, 10, 10),
+        )
+
+        with pytest.raises(pe.PartialCoverageError) as caught:
+            pe.assign_population(footprint, population)
+
+        message = str(caught.value)
+        assert "crosses the date line" in message
+        assert "pe.sum_population_to_grid()" in message
+
+    def test_a_grid_entirely_past_the_date_line_points_to_the_grid_sum(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """A slice numbered past 180 degrees gets the same note."""
+        population = write_population(
+            tmp_path / "population.tif",
+            np.ones((18, 36)),
+            crs="EPSG:4326",
+            transform=from_origin(-180, 90, 10, 10),
+        )
+        footprint = write_footprint(
+            tmp_path / "footprint.tif",
+            (2, 2),
+            crs="EPSG:4326",
+            transform=from_origin(200, 20, 10, 10),
+        )
+
+        with pytest.raises(pe.PartialCoverageError) as caught:
+            pe.assign_population(footprint, population)
+
+        message = str(caught.value)
+        assert "entirely outside" in message
+        assert "crosses the date line" in message
+
+    def test_a_regional_raster_gets_no_date_line_note(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        """Only a population raster that spans -180 to 180 earns the note."""
+        population = write_population(
+            tmp_path / "population.tif",
+            np.ones((2, 2)),
+            crs="EPSG:4326",
+            transform=from_origin(0, 2, 1, 1),
+        )
+        footprint = write_footprint(
+            tmp_path / "footprint.tif",
+            (2, 4),
+            crs="EPSG:4326",
+            transform=from_origin(0, 2, 1, 1),
+        )
+
+        with pytest.raises(pe.PartialCoverageError) as caught:
+            pe.assign_population(footprint, population)
+
+        assert "date line" not in str(caught.value)
 
     def test_reaching_past_the_raster_reports_both_shares_when_allowed(
         self,

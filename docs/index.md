@@ -40,13 +40,13 @@ footprints = gpd.read_file("footprints.geojson")
 exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 
 # Format and show the results
-exposed.set_index("name")[["population"]].head(2).map("{:,}".format)
+exposed.set_index("name")[["population"]]
 ```
 
 | name | population |
 | --- | ---: |
-| A | 1,234.0 |
-| B | 5,678.0 |
+| A | 1234.0 |
+| B | 5678.0 |
 
 ## Population data sources
 
@@ -68,17 +68,6 @@ The complete list of supported sources:
 | [Gridded Population of the World](https://sedac.ciesin.columbia.edu/data/set/gpw-v4-population-count-rev11) | `gpwv4-r11-count` | 2000, 2005, 2010, 2015, 2020 | CIESIN, Columbia University and NASA SEDAC |
 | [LandScan Global](https://landscan.ornl.gov/) | `landscan-global` | 2000-2024, yearly; 2026 | Oak Ridge National Laboratory |
 
-Or download the data once and reuse the saved file to avoid waiting for
-another download:
-
-```python
-# Download the WorldPop data.
-population = pe.populations.download("worldpop-global-1km:2020")
-
-# Add population estimates to the footprints.
-exposed = pe.assign_population(footprints, population)
-```
-
 You can use your own population data by passing a population-count GeoTIFF
 path to `assign_population()`.
 
@@ -89,40 +78,50 @@ exposed = pe.assign_population(footprints, "/path/to/your/population.tif")
 
 ## Vector geometry footprints
 
-The assignment function accepts GeoPandas dataframes with a geometry column.
-This example uses a local file of boundaries for the 48 contiguous states.
+The assignment function accepts [vector maps](https://datacarpentry.github.io/organization-geospatial/02-intro-vector-data.html) as [GeoPandas DataFrames](https://geopandas.org/en/stable/docs/reference/api/geopandas.GeoDataFrame.html#geopandas.GeoDataFrame) with a geometry column.
 
 ```python
-# Open the state boundaries.
+# This example uses a local file of boundaries for the 48 contiguous US states.
 footprints = gpd.read_file("states.geojson")
 ```
 
+That starts as a set of polygons that we will mesh against the population data layer.
+
 ```{image} images/us-states-outline.png
-:alt: Outlines of the 48 contiguous U.S. states.
+:alt: Outlines of the 48 contiguous US states.
 :width: 100%
 ```
 
+That's passed into the assignment function with the slug for one of our population sources.
+
 ```python
-# Add population estimates from WorldPop.
-exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
+# Here we add 2020 population estimates from LandScan.
+exposed = pe.assign_population(footprints, "landscan-global:2020")
 ```
+
+That returns a DataFrame with a population column estimating each polygon.
+
+| NAME | population |
+| --- | ---: |
+| Alabama | 4,876,282 |
+| Arizona | 7,262,793 |
+
+You can then plot it using the classic [choropleth](https://en.wikipedia.org/wiki/Choropleth_map) technique.
 
 ```{image} images/us-states-population.png
-:alt: WorldPop 2020 residential population estimates for the 48 contiguous U.S. states.
+:alt: LandScan 2020 population estimates for the 48 contiguous U.S. states.
 :width: 100%
 ```
 
-## Raster band footprints
+## Raster footprints
 
-The assignment function accepts raster footprints with bands of quantitative
-data as GeoTIFF files.
+### From a GeoTIFF
+
+The assignment function accepts [raster](https://desktop.arcgis.com/en/arcmap/latest/manage-data/raster-and-images/what-is-raster-data.htm) footprints with bands of quantitative data as GeoTIFF files.
 
 ```python
-# The path to a raster data file.
+# You provide the path to the file
 footprints = "louisiana-flood-depth.tif"
-
-# Add population estimates from WorldPop.
-exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 ```
 
 This simulated example shows fictional flood depths in Louisiana.
@@ -132,11 +131,28 @@ This simulated example shows fictional flood depths in Louisiana.
 :width: 100%
 ```
 
-For a GeoTIFF, `assign_population()` returns an xarray Dataset with the footprint
-value and population estimate for each cell. This example highlights cells
-where the simulated flood exceeds six inches:
+Then assign population as you would with another footprint
 
 ```python
+# We're using the WorldPop 2020 data here again
+exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
+```
+
+When you submit a raster, `assign_population()` returns an xarray Dataset with the footprint
+value and population estimate for each cell.
+
+| y | x | footprint | population |
+| ---: | ---: | ---: | ---: |
+| 30.514031 | -90.042212 | 6.033700 | 61.284262 |
+| 30.514031 | -90.032134 | 6.077549 | 62.530259 |
+| 30.514031 | -90.022056 | 6.117492 | 56.438269 |
+| 30.514031 | -90.011978 | 6.153363 | 42.858398 |
+| 30.514031 | -90.001901 | 6.184999 | 31.883557 |
+
+You can then inspect and filter the Dataset like any other.
+
+```python
+# Here we filter to areas with more than six inches of flooding
 affected = exposed.population.where(exposed.footprint > 6)
 ```
 
@@ -145,68 +161,48 @@ affected = exposed.population.where(exposed.footprint > 6)
 :width: 100%
 ```
 
-## xarray footprints
+### From xarray
 
-Climate and weather data often arrives as an xarray `DataArray`, for example
-from a NetCDF or GRIB file. You can pass one layer straight in, with no need to
-save a GeoTIFF first. It gives the same result as the same grid saved as a
-GeoTIFF.
+Some raster datasets, like climate and weather data, often arrive as an xarray `DataArray`, for example
+from a NetCDF or GRIB file. You can pass these layers straight in, with no need to save a GeoTIFF first.
 
 ```python
 import xarray as xr
 from rasterio.crs import CRS
 
-# Read one layer from your file, and keep each cell's highest value of one
-# day. Selecting a date from hourly data keeps all 24 hours, so reduce them to
-# one grid.
-heat = xr.open_dataset("heat.nc")["utci"].sel(time="2024-07-22").max("time")
+# Read one layer from your file, here we reduce the daily high from an hourly file
+# The array must have exactly two dimensions, named `y` and `x`, `latitude` and `longitude`, or `lat` and `lon`.
+footprints = xr.open_dataset("heat.nc")["utci"].sel(time="2024-07-22").max("time")
 
 # Say which map system the coordinates use. The package never guesses it.
-heat = heat.assign_coords(
+footprints = footprints.assign_coords(
     spatial_ref=xr.DataArray(0, attrs={"crs_wkt": CRS.from_epsg(4326).to_wkt()})
 )
 
-exposed = pe.assign_population(heat, "worldpop-global-1km:2020")
+# Estimate the population like any other footprint
+exposed = pe.assign_population(footprints, "worldpop-global-1km:2020")
 ```
 
-With [rioxarray](https://corteva.github.io/rioxarray/) installed,
-`heat.rio.write_crs("EPSG:4326")` adds the same `spatial_ref` coordinate.
-
-The rules are strict, so nothing is guessed:
-
-- The array must have exactly two dimensions, named `y` and `x`, `latitude`
-  and `longitude`, or `lat` and `lon`. Choose one step of any other dimension,
-  such as time, first.
-- It needs a `spatial_ref` coordinate that holds its map system.
-- The cell centers must be evenly spaced, with `x` growing from left to right
-  and `y` shrinking from top to bottom, so north is at the top.
-- `NaN` means no data, and so does the value in a `_FillValue` attribute, as
-  in a GeoTIFF. `footprint_band` does not apply.
-
-A raster result's `footprint` layer can go straight back in as the footprint of
-another call. A whole `Dataset` is refused, because it is unclear which layer
-is the footprint.
-
-Many global grids, including ECMWF's, run from 0 to 360 degrees of longitude,
-while population rasters run from -180 to 180. Passed straight in, such a grid
-hangs half off the population raster and is refused unless you allow partial
-coverage. The raster path also does not wrap cells around the date line. For a
-regional slice, renumber the longitudes first:
+Some global grids run from 0 to 360 degrees of longitude, while population rasters run from -180 to 180.
+Passed straight in, such a grid hangs half off the population raster and is refused unless you allow partial
+coverage. For a regional slice, renumber the longitudes first:
 
 ```python
-heat = heat.assign_coords(longitude=(heat.longitude + 180) % 360 - 180)
-heat = heat.sortby("longitude")
+footprints = footprints.assign_coords(
+    longitude=(footprints.longitude + 180) % 360 - 180
+)
+footprints = footprints.sortby("longitude")
 ```
 
-For a whole-globe grid, use `sum_population_to_grid()` with
+The raster route does not wrap cells around the date line, so the edge
+columns of a whole-globe grid hang off the population raster. For a whole-globe
+grid, use `sum_population_to_grid()` with
 `longitude_range=pe.LongitudeRange.STARTS_AT_ZERO` and merge it with a table of
 your cells using pandas, as shown in the next section.
 
-## Gridded footprints
+## Custom gridded footprints
 
-It's common for some data sources, such as climate and weather data, to be
-distributed as a grid with values spaced out by equal steps of longitude and
-latitude.
+Some global data sources are distributed as a grid with values spaced at equal steps of longitude and latitude.
 
 This example uses 5-degree steps so the dots are easy to see.
 
@@ -243,8 +239,7 @@ population = pe.sum_population_to_grid(
 
 The result always covers the whole globe, with cell centers on whole multiples
 of `cell_size`, so it lines up with a table of climate cells that uses the same
-centers, such as ECMWF's. Add the people with an ordinary pandas merge on
-longitude and latitude.
+centers. Add the people with an ordinary pandas merge on longitude and latitude.
 
 ```python
 import pandas as pd
@@ -264,9 +259,6 @@ exposed = footprints.merge(
 # Make sure every cell found a match.
 if not (exposed["_merge"] == "both").all():
     raise ValueError("Some cells did not find a match.")
-
-# Select the highest heat-stress category: 46°C and above.
-extreme = exposed.loc[exposed["utci_max_c"] >= 46]
 ```
 
 ```{sidebar} Why check the merge?
@@ -277,21 +269,7 @@ would a grid with different cell centers, such as 0.125, 0.375 and so on against
 0, 0.25 and so on.
 ```
 
-Count the people in each of the standard UTCI heat-stress categories:
-
-```python
-import numpy as np
-
-bins = [-np.inf, 26, 32, 38, 46, np.inf]
-labels = ["Below 26", "26-32", "32-38", "38-46", "46 and above"]
-exposed["category"] = pd.cut(exposed["utci_max_c"], bins, labels=labels, right=False)
-
-summary = (
-    exposed.groupby("category", observed=False)["population"].sum().to_frame("people")
-)
-summary["percent"] = (100 * summary["people"] / summary["people"].sum()).round(1)
-print(summary.round({"people": 0}).to_string(formatters={"people": "{:,.0f}".format}))
-```
+This example could group and count the people in each of the UTCI heat-stress categories:
 
 | category | people | percent |
 | --- | ---: | ---: |
@@ -301,10 +279,23 @@ print(summary.round({"people": 0}).to_string(formatters={"people": "{:,.0f}".for
 | 38-46 | 2,534,302,415 | 31.8 |
 | 46 and above | 369,784,742 | 4.6 |
 
+Which could then be filtered to the highest category and plotted on the map.
+
 ```{image} images/worldpop-extreme-heat.png
 :alt: Estimated residential population in cells with peak UTCI at or above 46 degrees Celsius on July 22, 2024.
 :width: 100%
 ```
+
+### Longitude ranges
+
+The `longitude_range` option sets how the cells are numbered. Pick the one your
+table uses. The people counted do not change. With quarter-degree cells:
+
+| Option | Longitudes run | Date line column |
+| --- | --- | ---: |
+| `STARTS_AT_MINUS_180` (default) | -180.0 to 179.75 | -180.0 |
+| `ENDS_AT_180` | -179.75 to 180.0 | 180.0 |
+| `STARTS_AT_ZERO` | 0.0 to 359.75 | 180.0 |
 
 ```{toctree}
 :hidden:
@@ -320,7 +311,7 @@ api
 | `population` | A population GeoTIFF path, a `PopulationGrid`, or a catalog choice such as `"worldpop-global-1km:2020"`. |
 | `population_column` | Name of the population column or raster variable to add. Defaults to `"population"`. |
 | `antimeridian` | `"error"` (default) rejects vector shapes that cross the 180° line. `"split"` fixes them for the calculation only. |
-| `allow_overlaps` | `True` allows vector polygons that overlap each other. |
+| `allow_overlaps` | `True` allows vector polygons that overlap each other. With the default `False`, neighbors that only share an edge do not count as overlapping, and `allow_reprojection` converts them so they still meet exactly. With `True`, each shape is converted on its own. |
 | `allow_reprojection` | `True` converts to a matching coordinate system instead of raising an error. Vector and raster footprints only. |
 | `allow_partial_coverage` | `True` allows a footprint that reaches outside the population raster and reports how much was covered. |
 | `allow_missing_population_data` | `True` allows footprints with no population values anywhere under them. The result is `NaN`, not zero. |

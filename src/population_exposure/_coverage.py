@@ -9,6 +9,7 @@ import geopandas as gpd
 import numpy as np
 import shapely
 from exactextract import exact_extract
+from exactextract.raster import RasterioRasterSource
 from shapely.geometry import Polygon
 
 from population_exposure._errors import PartialCoverageError
@@ -30,17 +31,53 @@ if TYPE_CHECKING:
 # forgives that, and is far too small to hide a real sliver of missing ground.
 COVERAGE_TOLERANCE = 1e-4
 
-# A cell, feature or footprint counts as having complete data when the area
-# missing is under this share of one source pixel. Measuring in source pixels
-# keeps the rule the same at any output cell size. Real files hold rounding
-# noise well under a millionth of a pixel (WorldPop does, for example), and one
-# thousandth of a pixel is far too small to hide a real gap in the data.
-# The grid, vector and raster paths all use this one number.
+# Allow rounding noise up to this share of both a source pixel and the area
+# the footprint is expected to have data for. The pixel limit protects large
+# footprints, and the footprint limit protects shapes smaller than a pixel.
 DATA_COMPLETE_TOLERANCE = 0.001
 
 # The largest number just below 1. It stops a share that is not complete from
 # rounding up to a complete-looking 1.0.
 _JUST_BELOW_ONE = float(np.nextafter(1.0, 0.0))
+
+
+class MaskedPopulationSource(RasterioRasterSource):
+    """Pass Rasterio's window masks to both exactextract processing strategies."""
+
+    def nodata_value(self) -> float:
+        """Return the sentinel used to pass masked cells to exactextract.
+
+        Returns:
+            NaN, so a valid value equal to the band no-data tag stays valid
+            when an explicit mask overrides that tag.
+
+        Examples:
+            >>> np.isnan(source.nodata_value())  # doctest: +SKIP
+            True
+        """
+        return np.nan
+
+    def read_window(self, x0: int, y0: int, nx: int, ny: int) -> np.ndarray:
+        """Read a window and put NaN at every cell masked by Rasterio.
+
+        The raster-sequential strategy in exactextract 0.3.0 ignores NumPy's
+        separate mask when it takes subsets of a source window.
+
+        Args:
+            x0: The first source column.
+            y0: The first source row.
+            nx: The number of columns to read.
+            ny: The number of rows to read.
+
+        Returns:
+            A float64 array with NaN wherever there was no data.
+
+        Examples:
+            >>> source.read_window(0, 0, 5, 2).shape  # doctest: +SKIP
+            (2, 5)
+        """
+        values = super().read_window(x0, y0, nx, ny)
+        return np.ma.asarray(values, dtype="float64").filled(np.nan)
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,6 +243,49 @@ class RasterCoverage:
             return ""
         return f"It reaches {', '.join(parts)}. "
 
+    def describe_date_line(
+        self,
+        bounds: tuple[float, float, float, float],
+    ) -> str:
+        """Point a grid that crosses the date line to the route that handles it.
+
+        The raster route does not wrap cells around the date line. A whole-globe
+        grid, such as a weather grid numbered from 0 to 360 or one with a column
+        of cells centered on 180 degrees, then hangs off a population raster that
+        runs from -180 to 180. ``pe.sum_population_to_grid()`` counts those cells
+        correctly.
+
+        Args:
+            bounds: The shape's ``(left, bottom, right, top)`` edges in the
+                raster's coordinate system.
+
+        Returns:
+            str: A short note naming ``pe.sum_population_to_grid()``. It is empty
+            unless the population raster uses longitude and latitude, runs from
+            -180 to 180, and the shape reaches past one of those edges.
+
+        Examples:
+            >>> import rasterio
+            >>> with rasterio.open("global.tif") as raster:  # doctest: +SKIP
+            ...     RasterCoverage(raster).describe_date_line((0, -90, 360, 90))
+            'It crosses the date line, ...'
+        """
+        crs = self.dataset.crs
+        if crs is None or not crs.is_geographic:
+            return ""
+        left, _, right, _ = self.dataset.bounds
+        if not (np.isclose(left, -180.0) and np.isclose(right, 180.0)):
+            return ""
+        if bounds[0] >= left and bounds[2] <= right:
+            return ""
+        return (
+            "It crosses the date line, at 180 degrees, and the raster route does "
+            "not wrap cells around it. For a regional grid, renumber the "
+            "longitudes to run from -180 to 180. For a whole-globe grid, use "
+            "pe.sum_population_to_grid() and merge the result with your cells on "
+            "longitude and latitude. "
+        )
+
     def data_complete(
         self,
         valid_cells: np.ndarray,
@@ -220,9 +300,10 @@ class RasterCoverage:
 
         Returns:
             numpy.ndarray: True for each shape whose cells with values add up to
-            its whole area. A tiny gap at the raster edge is forgiven (see
-            ``covered_by_raster``), and so is rounding noise far smaller than one
-            cell. A shape with no cells that have values is never complete.
+            its required area. A tiny gap at the raster edge is forgiven (see
+            ``covered``). Rounding noise up to one thousandth of both the required
+            area and a source cell is also forgiven. A shape with no cells that
+            have values is never complete.
 
         Examples:
             >>> import numpy as np
@@ -238,9 +319,8 @@ class RasterCoverage:
         cell_area = abs(self.dataset.transform.determinant)
         supported = np.asarray(valid_cells, dtype=float) * cell_area
         needed = self.required_data_areas(geometries)
-        return (np.asarray(valid_cells) > 0) & (
-            needed - supported <= DATA_COMPLETE_TOLERANCE * cell_area
-        )
+        tolerance = DATA_COMPLETE_TOLERANCE * np.minimum(cell_area, needed)
+        return (supported > 0) & (needed - supported <= tolerance)
 
     def data_fractions(
         self,
@@ -339,7 +419,8 @@ class RasterCoverage:
             raise PartialCoverageError(
                 "The footprint raster lies entirely outside the population raster. "
                 f"Footprint edges on the population grid: ({footprint_bounds}). "
-                f"Population edges: ({population_bounds}). Use a population raster "
+                f"Population edges: ({population_bounds}). "
+                f"{self.describe_date_line(footprint.bounds)}Use a population raster "
                 "that overlaps the footprint raster, or allow partial coverage with "
                 "pe.assign_population(footprint, population, "
                 "allow_partial_coverage=True). That records a coverage fraction "
@@ -357,7 +438,8 @@ class RasterCoverage:
         raise PartialCoverageError(
             f"The footprint raster reaches outside the population raster. Only "
             f"{RasterCoverage.format_percent(fraction)} of its grid sits inside. "
-            f"{self.describe_overhang(footprint.bounds)}By default, coverage "
+            f"{self.describe_overhang(footprint.bounds)}"
+            f"{self.describe_date_line(footprint.bounds)}By default, coverage "
             "must be complete, because cells beyond the population raster would "
             "come back as NaN, the same as cells with no data. Footprint edges on "
             f"the population grid: ({footprint_bounds}). Population edges: "
@@ -402,7 +484,7 @@ class RasterCoverage:
         """
         feature = gpd.GeoDataFrame(geometry=[footprint], crs=self.dataset.crs)
         summary = exact_extract(
-            self.dataset,
+            MaskedPopulationSource(self.dataset),
             feature,
             ["sum", "count"],
             output="pandas",

@@ -140,12 +140,12 @@ def save(fig: plt.Figure, path: Path) -> None:
     plt.close(fig)
 
 
-def states_charts(states_path: Path, worldpop: Path, output: Path) -> None:
-    """Draw the contiguous states and their WorldPop population estimates.
+def states_charts(states_path: Path, landscan: Path, output: Path) -> None:
+    """Draw the contiguous states and their LandScan population estimates.
 
     Args:
         states_path: Census 2023 state boundary archive.
-        worldpop: WorldPop Global 2020 one-kilometer raster.
+        landscan: LandScan Global 2020 raster.
         output: Directory for the resulting images.
 
     Raises:
@@ -153,7 +153,7 @@ def states_charts(states_path: Path, worldpop: Path, output: Path) -> None:
 
     Examples:
         >>> states_charts(
-        ...     Path("states.zip"), Path("worldpop.tif"), Path(".")
+        ...     Path("states.zip"), Path("landscan.tif"), Path(".")
         ... )  # doctest: +SKIP
     """
     states = (
@@ -167,7 +167,7 @@ def states_charts(states_path: Path, worldpop: Path, output: Path) -> None:
     fig, ax, _ = new_map(4.0)
     projected.plot(ax=ax, color="white", edgecolor=OUTLINE, linewidth=0.5)
     save(fig, output / "us-states-outline.png")
-    exposed = pe.assign_population(states, worldpop)
+    exposed = pe.assign_population(states, landscan)
     exposed = exposed.assign(millions=exposed.population / 1_000_000)
     fig, ax, cax = new_map(4.0, legend=True)
     norm = mpl.colors.Normalize(0, exposed.millions.max())
@@ -514,6 +514,7 @@ def main() -> None:
     parser.add_argument("--census", type=Path)
     parser.add_argument("--coast", type=Path)
     parser.add_argument("--worldpop", type=Path)
+    parser.add_argument("--landscan", type=Path, help="LandScan Global 2020 raster")
     parser.add_argument(
         "--grid", type=Path, help="Precomputed WorldPop quarter-degree CSV"
     )
@@ -525,7 +526,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     required = {
-        "states": ["census", "worldpop"],
+        "states": ["census", "landscan"],
         "flood": ["census", "worldpop"],
         "grid": ["coast"],
         "population": ["coast"],
@@ -535,10 +536,10 @@ def main() -> None:
         parser.error("population and heat require --grid or --worldpop")
     for name in required:
         if getattr(args, name) is None:
-            parser.error(f"{args.chart} requires --{name}")
+            parser.error(f"{args.chart} requires --{name.replace('_', '-')}")
     args.output.mkdir(parents=True, exist_ok=True)
     if args.chart == "states":
-        states_charts(args.census, args.worldpop, args.output)
+        states_charts(args.census, args.landscan, args.output)
     elif args.chart == "flood":
         flood_charts(args.census, args.worldpop, args.output)
     elif args.chart == "grid":

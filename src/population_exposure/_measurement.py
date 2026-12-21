@@ -18,7 +18,7 @@ import numpy as np
 import shapely
 from exactextract import exact_extract
 
-from population_exposure._coverage import MAX_CELLS_IN_MEMORY
+from population_exposure._coverage import MAX_CELLS_IN_MEMORY, MaskedPopulationSource
 from population_exposure._crs import cell_size
 from population_exposure._vector_checks import _ROW_ID
 
@@ -241,7 +241,7 @@ class PopulationMeasurer:
         summary = cast(
             "pd.DataFrame",
             exact_extract(
-                self.population,
+                MaskedPopulationSource(self.population),
                 frame,
                 ["sum", "count"],
                 include_cols=_ROW_ID,

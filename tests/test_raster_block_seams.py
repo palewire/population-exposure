@@ -175,14 +175,17 @@ def test_coarse_footprint_cells_match_a_block_sum_when_blocks_are_cut(
     assert len(views) > 1
 
 
-def test_cut_blocks_stay_within_the_reprojection_allowance(
+def test_reprojected_batches_stay_within_the_conservation_allowance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cut blocks still count within the allowed difference when reprojecting.
+    """Check conservation when the reprojected cells are processed in many batches.
 
-    Each view edge adds a little of GDAL's approximation when the coordinate
-    systems differ, so many small views drift a little further from the
-    covered total than a few large ones. They must stay inside the allowance.
+    Args:
+        tmp_path: Directory for the population and footprint GeoTIFFs.
+        monkeypatch: Sets a small batch size for the footprint cells.
+
+    Examples:
+        Run with ``pytest tests/test_raster_block_seams.py -k reprojected_batches``.
     """
     import population_exposure as pe
     from population_exposure import _blocks
@@ -204,7 +207,7 @@ def test_cut_blocks_stay_within_the_reprojection_allowance(
     ) as dataset:
         dataset.write(np.ones((40, 60), dtype="uint8"), 1)
 
-    monkeypatch.setattr(_blocks, "_MOST_SOURCE_CELLS", 400)
+    monkeypatch.setattr(_blocks, "_CELLWISE_BLOCK_SHAPE", (5, 7))
     cut = pe.assign_population(footprint, population, allow_reprojection=True)
     record = cut.attrs["population_assignment"]
 

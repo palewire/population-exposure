@@ -1258,3 +1258,29 @@ def test_a_shape_geos_cannot_round_is_measured_as_drawn() -> None:
     assert repaired[0] is folded
     assert len(repaired[1].exterior.coords) < len(NEAR_TOUCHING_OUTLINE.exterior.coords)
     assert repaired[2] is plain
+
+
+def test_vector_assignment_honors_an_external_population_mask(tmp_path: Path) -> None:
+    """The mask can keep the no-data tag and exclude a positive count."""
+    population = write_population(
+        tmp_path / "population.tif",
+        values=np.array([[10, 20, 30, 0]]),
+        transform=from_origin(0, 1, 1, 1),
+        nodata=20,
+    )
+    with (
+        rasterio.Env(GDAL_TIFF_INTERNAL_MASK=False),
+        rasterio.open(population, "r+") as dataset,
+    ):
+        dataset.write_mask(np.array([[255, 255, 0, 255]], dtype="uint8"))
+    footprint = gpd.GeoDataFrame(
+        geometry=[box(0, 0, 2, 1), box(2, 0, 3, 1), box(3, 0, 4, 1)],
+        crs="EPSG:3857",
+    )
+
+    result = assign_population(
+        footprint, population, allow_missing_population_data=True
+    )
+
+    np.testing.assert_array_equal(result["population"], [30, np.nan, 0])
+    np.testing.assert_array_equal(result["population_data_fraction"], [1, 0, 1])

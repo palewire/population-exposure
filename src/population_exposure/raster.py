@@ -16,19 +16,19 @@ from typing import TYPE_CHECKING
 import numpy as np
 import rasterio
 import xarray as xr
+from rasterio.enums import MaskFlags
 from rasterio.errors import RasterioIOError
 from rasterio.io import DatasetReader
 
-from population_exposure._blocks import AlignedPopulation, BlockGrid
+from population_exposure._blocks import (
+    AlignedPopulation,
+    BlockGrid,
+    CellwisePopulation,
+)
 from population_exposure._coverage import (
     RasterCoverage,
 )
-from population_exposure._crs import (
-    boundary_tolerance,
-    cell_size,
-    require_matching_crs,
-    transform_geometries,
-)
+from population_exposure._crs import require_matching_crs
 from population_exposure._data_array import (
     DataArrayFootprint,
     reject_footprint_band,
@@ -41,8 +41,6 @@ if TYPE_CHECKING:
 
     from affine import Affine
     from rasterio import CRS
-    from shapely.geometry import Polygon
-    from shapely.geometry.base import BaseGeometry
 
     from population_exposure.grid import PopulationSource
 
@@ -193,7 +191,8 @@ def _footprint_values(reader: DatasetReader, band: int) -> np.ndarray:
     Whole-number bands are turned into decimal numbers so they can hold
     ``NaN``. Small ones become float32 and larger ones float64, so no value
     changes. A 64-bit band with a value too large for float64 to hold exactly
-    is refused instead of being rounded.
+    is refused instead of being rounded. A band with a scale or offset is
+    decoded in float64.
 
     Args:
         reader: The open footprint raster.
@@ -221,6 +220,11 @@ def _footprint_values(reader: DatasetReader, band: int) -> np.ndarray:
                 f"exactly only up to {_LARGEST_EXACT_FLOAT64:,}. Use smaller "
                 "values, for example codes that point to a lookup table."
             )
+    scale = reader.scales[band - 1]
+    offset = reader.offsets[band - 1]
+    if scale != 1.0 or offset != 0.0:
+        decoded = np.ma.filled(values.astype(np.float64), np.nan)
+        return decoded * scale + offset
     dtype = np.result_type(values.dtype, np.float32)
     return np.ma.filled(values.astype(dtype), np.nan)
 
@@ -272,8 +276,8 @@ def assign_raster_population(
             share of the total. The totals are the population under the footprint,
             and the population after it is moved onto the footprint
             grid. None uses the default.
-        allow_reprojection: True to automatically convert the population raster from another
-            coordinate system onto the footprint coordinate system and grid.
+        allow_reprojection: True to measure each footprint cell's overlap
+            with the population cells in the population coordinate system.
         allow_partial_coverage: True to allow a footprint raster that reaches
             outside the outer edge of the population raster.
         allow_missing_population_data: True to allow a footprint grid the
@@ -353,18 +357,18 @@ def assign_raster_population(
             population_reader,
             total=source_total,
         )
-        population_footprint = _footprint_on_population_grid(
-            footprint_outline,
-            population=population_reader,
-            footprint_crs=footprint_crs,
-            reprojecting=reprojecting,
+        cellwise = CellwisePopulation(
+            population_reader, footprint_crs, layout.transform
+        )
+        population_footprint = (
+            cellwise.outline(footprint_outline) if reprojecting else footprint_outline
         )
         coverage_fraction = RasterCoverage(population_reader).require_covered(
             population_footprint,
             allow_partial_coverage=allow_partial_coverage,
         )
         expected_total, data_fraction = RasterCoverage(population_reader).population_in(
-            population_footprint
+            population_footprint,
         )
         # Check for population values before converting the raster, so a footprint
         # with none fails fast, without the slow step of moving population onto
@@ -376,10 +380,22 @@ def assign_raster_population(
                 data_fraction,
                 allow_missing_population_data=allow_missing_population_data,
             )
+        # GDAL's sum warp cannot reliably honor an explicit source mask.
+        # Measure each cell directly on the source grid when it has one.
+        use_cellwise_overlap = reprojecting or population_reader.mask_flag_enums[
+            0
+        ] not in (
+            [MaskFlags.all_valid],
+            [MaskFlags.nodata],
+        )
         if coverage_fraction == 0.0:
             # Nothing overlaps the population grid, so there is nothing to move
             # and no reason to warp every block just to fill it with no-data.
             population_values = np.full(layout.shape, np.nan, dtype="float64")
+        elif use_cellwise_overlap:
+            population_values = cellwise.read_grid(
+                layout.shape, reprojecting=reprojecting
+            )
         else:
             population_values = AlignedPopulation(
                 population_reader, footprint_crs, layout.transform
@@ -413,7 +429,9 @@ def assign_raster_population(
 
     attrs: dict[str, object] = {
         "population_assignment": {
-            "method": "raster_sum_resampling",
+            "method": "raster_source_cell_overlap"
+            if use_cellwise_overlap
+            else "raster_sum_resampling",
             "population_crs": population_crs.to_string(),
             "population_band": 1,
             "footprint_band": selected_band,
@@ -559,50 +577,6 @@ def open_raster(
         raise ValueError(
             f"{parameter} raster could not be opened: {source}."
         ) from error
-
-
-def _footprint_on_population_grid(
-    footprint: Polygon,
-    *,
-    population: DatasetReader,
-    footprint_crs: CRS,
-    reprojecting: bool,
-) -> BaseGeometry:
-    """Give the outline of a footprint raster in the coordinate system of the population raster.
-
-    Args:
-        footprint: The outer edge of the footprint grid, in the footprint coordinate
-            system.
-        population: The open population raster.
-        footprint_crs: The footprint coordinate system.
-        reprojecting: True when the coordinate systems differ and the caller
-            allowed automatic conversion.
-
-    Returns:
-        shapely.geometry.base.BaseGeometry: The footprint in the
-        coordinate system of the population raster.
-
-    Examples:
-        >>> import rasterio
-        >>> from shapely.geometry import box
-        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-        ...     _footprint_on_population_grid(
-        ...         box(0, 0, 1, 1),
-        ...         population=raster,
-        ...         footprint_crs=raster.crs,
-        ...         reprojecting=False,
-        ...     ).geom_type
-        'Polygon'
-    """
-    if not reprojecting:
-        return footprint
-    return transform_geometries(
-        [footprint],
-        source_crs=footprint_crs,
-        target_crs=population.crs,
-        tolerance=boundary_tolerance(population),
-        max_segment_length=cell_size(population),
-    )[0]
 
 
 def _require_raster_population_data(

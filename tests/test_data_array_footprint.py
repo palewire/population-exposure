@@ -186,6 +186,36 @@ def test_a_stored_grid_that_is_not_finite_is_ignored(
     xr.testing.assert_equal(result, assign_population(tif, population))
 
 
+@pytest.mark.component
+@pytest.mark.parametrize("geo_transform", ["10 1 0.05 5 0 -1", "10 1 0 5 -0.05 -1"])
+def test_rotated_or_sheared_stored_grid_is_rejected(
+    population: Path, geo_transform: str
+) -> None:
+    """Regular one-dimensional coordinates do not override a tilted grid."""
+    array = footprint_array(FLOAT_VALUES)
+    array.coords["spatial_ref"].attrs["GeoTransform"] = geo_transform
+
+    with pytest.raises(ValueError, match=r"rotated or sheared.*north-up"):
+        assign_population(array, population)
+
+
+@pytest.mark.component
+def test_stored_grid_allows_rounding_noise_on_a_single_cell(population: Path) -> None:
+    """A one-cell crop can still get its pixel size from rounded metadata."""
+    full = footprint_array(FLOAT_VALUES)
+    full.coords["spatial_ref"].attrs["GeoTransform"] = "10 1 1e-15 5 -1e-15 -1"
+    crop = full.isel(latitude=slice(1, 2), longitude=slice(2, 3))
+
+    result = assign_population(crop, population)
+
+    np.testing.assert_array_equal(result["x"], crop["longitude"])
+    np.testing.assert_array_equal(result["y"], crop["latitude"])
+    assert (
+        result.coords["spatial_ref"].attrs["GeoTransform"]
+        == "12.0 1.0 0.0 4.0 0.0 -1.0"
+    )
+
+
 def test_the_values_are_read_only_once(
     population: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

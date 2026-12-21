@@ -15,6 +15,7 @@ from rasterio.warp import transform_bounds
 from population_exposure import (
     MissingPopulationDataError,
     PartialCoverageError,
+    PopulationGrid,
     _blocks,
     assign_population,
 )
@@ -110,6 +111,41 @@ def test_same_grid_returns_a_finished_dataset(tmp_path: Path) -> None:
     }
     assert result.attrs["population_source"]["source_id"] == "custom"
     assert len(result.attrs["population_source"]["local_sha256"]) == 64
+
+
+@pytest.mark.parametrize("offset", [0.0, 1.0])
+@pytest.mark.parametrize("explicit_mask", [False, True])
+def test_packed_footprint_uses_selected_band_in_physical_units(
+    tmp_path: Path, offset: float, explicit_mask: bool
+) -> None:
+    """Decode the selected band and preserve its no-data cells."""
+    _, population = base_rasters(tmp_path)
+    first = [[1, 2], [3, 4]]
+    second = [[600, 700], [-32768, 200]]
+    footprint = write_raster(
+        tmp_path / "packed.tif",
+        np.array([first, second], dtype=np.int16),
+        nodata=-32768,
+    )
+    with rasterio.open(footprint, "r+") as dataset:
+        dataset.scales = (2.0, 0.01)
+        dataset.offsets = (100.0, offset)
+        if explicit_mask:
+            dataset.nodata = None
+            dataset.write_mask(np.array([[255, 255], [0, 255]], dtype=np.uint8))
+
+    result = assign_population(footprint, population, footprint_band=2)
+    with PopulationGrid(population) as grid, rasterio.open(footprint) as reader:
+        from_grid = assign_population(reader, grid, footprint_band=2)
+
+    xr.testing.assert_identical(result, from_grid)
+    assert result.footprint.dtype == np.float64
+    np.testing.assert_array_equal(
+        result.footprint, [[6 + offset, 7 + offset], [np.nan, 2 + offset]]
+    )
+    assert result.population.where(result.footprint > 6 + offset).sum().item() == 2
+    assert result.population.sum().item() == 10
+    assert result.attrs["population_assignment"]["source_total"] == 10
 
 
 def test_footprint_no_data_becomes_nan(tmp_path: Path) -> None:
@@ -216,7 +252,8 @@ def test_different_crs_and_resolution_preserve_counts(tmp_path: Path) -> None:
 
     assert footprint_values.shape == aligned.shape == (4, 4)
     assert result.attrs["population_assignment"]["reprojected"] is True
-    assert float(aligned.sum()) == pytest.approx(10.0, rel=1e-12)
+    # exactextract stores partial coverage fractions in single precision.
+    assert float(aligned.sum()) == pytest.approx(10.0, rel=5e-8)
     assert result.attrs["population_assignment"]["covered_total"] == pytest.approx(10.0)
     assert result.attrs["population_assignment"]["aligned_total"] == pytest.approx(10.0)
 
@@ -622,3 +659,84 @@ def test_conservation_failure_is_reported(
 
     with pytest.raises(ValueError, match="Population was not conserved"):
         assign_population(footprint, population)
+
+
+def test_same_grid_keeps_counts_equal_to_nodata_under_explicit_mask(
+    tmp_path: Path,
+) -> None:
+    """A mask marking both cells valid overrides the band's no-data tag."""
+    transform = from_origin(-0.5, 0.5, 1, 1)
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
+        np.ones((1, 2)),
+        crs="EPSG:4326",
+        transform=transform,
+    )
+    population = write_raster(
+        tmp_path / "population.tif",
+        np.array([[100, 1]], dtype="uint16"),
+        crs="EPSG:4326",
+        transform=transform,
+        nodata=100,
+    )
+    with rasterio.open(population, "r+") as dataset:
+        dataset.write_mask(np.full((1, 2), 255, dtype="uint8"))
+
+    result = assign_population(footprint, population)
+
+    np.testing.assert_array_equal(result["population"], [[100, 1]])
+    report = result.attrs["population_assignment"]
+    assert report["method"] == "raster_source_cell_overlap"
+    assert report["reprojected"] is False
+    assert report["population_data_fraction"] == 1.0
+    assert (
+        report["source_total"]
+        == report["covered_total"]
+        == report["aligned_total"]
+        == 101.0
+    )
+
+
+@pytest.mark.parametrize("nodata", [None, 8])
+def test_same_crs_resampling_honors_masks_across_batches(
+    tmp_path: Path, nodata: int | None
+) -> None:
+    """Area-weighted sums preserve valid zeros and exclude masked zeros and counts."""
+    source = np.tile(np.array([[0, 16, 8, 0]], dtype="uint16"), (1, 24))
+    mask = np.tile(np.array([[255, 0, 255, 0]], dtype="uint8"), (1, 24))
+    population = write_raster(
+        tmp_path / "population.tif",
+        source,
+        transform=from_origin(0, 1, 1, 1),
+        nodata=nodata,
+    )
+    with rasterio.open(population, "r+") as dataset:
+        dataset.write_mask(mask)
+    footprint = write_raster(
+        tmp_path / "footprint.tif",
+        np.ones((1, 128)),
+        transform=from_origin(0, 1, 0.75, 1),
+    )
+    # A target cell is three quarters of a source cell wide. Repeat the
+    # 12-source-cell pattern across multiple 32-column extraction batches.
+    expected = []
+    for column in range(128):
+        left, right = column * 0.75, (column + 1) * 0.75
+        inputs = [
+            value * (min(right, i + 1) - max(left, i))
+            for i, value in enumerate(source[0])
+            if mask[0, i] and left < i + 1 and i < right
+        ]
+        expected.append(sum(inputs) if inputs else np.nan)
+
+    result = assign_population(footprint, population)
+
+    np.testing.assert_allclose(result["population"], [expected])
+    report = result.attrs["population_assignment"]
+    assert report["population_data_fraction"] == 0.5
+    assert (
+        report["source_total"]
+        == report["covered_total"]
+        == report["aligned_total"]
+        == 192.0
+    )

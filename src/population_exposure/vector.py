@@ -6,7 +6,8 @@ zone or a wildfire boundary.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, cast
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal, Self, cast
 
 import numpy as np
 import shapely
@@ -28,7 +29,9 @@ from population_exposure._vector_checks import (
     COVERAGE_FRACTION_COLUMN,
     DATA_COMPLETE_COLUMN,
     DATA_FRACTION_COLUMN,
+    ROUNDING_STEPS,
     FeatureAudit,
+    OverlapCheck,
 )
 from population_exposure.raster import (
     normalize_raster_source,
@@ -43,6 +46,9 @@ if TYPE_CHECKING:
     from population_exposure.grid import PopulationSource
 
 _POLYGON_TYPES = frozenset({"Polygon", "MultiPolygon"})
+# A neighbor's edge that stays within rounding reach of a shape's edge for more
+# than this many reaches runs along it. A crossing stays that close for a few.
+SHARED_RUN = 1000
 type AntimeridianMode = Literal["error", "split"]
 
 _COVERAGE_COLUMNS = (COVERAGE_FRACTION_COLUMN, COVERAGE_COMPLETE_COLUMN)
@@ -157,19 +163,30 @@ def assign_vector_population(
             footprint_kind="vector",
             allow_reprojection=allow_reprojection,
         )
-        geometries = _geometries_on_population_grid(
+        prepared = _FootprintShapes.prepare(
+            source, population_reader, antimeridian=antimeridian
+        )
+        if not allow_overlaps:
+            # Check the shapes as drawn first. It is quick, and it is exact.
+            OverlapCheck(prepared).reject()
+        shapes = _FootprintShapes.convert(
+            prepared,
             source,
             population_reader,
             reprojecting=reprojecting,
-            antimeridian=antimeridian,
+            share_edges=not allow_overlaps,
         )
+        geometries = shapes.on_grid
         if (antimeridian == "split" or reprojecting) and not shapely.is_valid(
             np.asarray(geometries, dtype=object)
         ).all():
             raise ValueError("The footprint vector contains invalid geometry.")
         audit = FeatureAudit(geometries, population_reader, source.index)
-        if not allow_overlaps:
-            audit.reject_overlaps()
+        if not allow_overlaps and reprojecting:
+            # Check again on the grid. Shapes far apart as drawn can land on the
+            # same place, such as longitudes 350 and -10. Only shapes that
+            # touched as drawn may share a rounding sliver.
+            audit.reject_overlaps(OverlapCheck.touching_pairs(prepared))
         population_total = check.total(population_reader, resolved_population, seen)
         population_metadata = resolved_population.metadata_for(
             population_reader,
@@ -311,59 +328,222 @@ def _validate_vector(
         )
 
 
-def _geometries_on_population_grid(
-    footprint: gpd.GeoDataFrame,
-    population: DatasetReader,
-    *,
-    reprojecting: bool,
-    antimeridian: AntimeridianMode,
-) -> list[BaseGeometry]:
-    """Return the footprint shapes in the coordinate system of the population raster.
+@dataclass(frozen=True, slots=True)
+class _FootprintShapes:
+    """The footprint shapes before and after moving them onto the population grid.
+
+    Attributes:
+        prepared: One shape per feature in the footprint's own coordinate system,
+            after any split at the antimeridian.
+        on_grid: The same shapes in the coordinate system of the population raster.
+            They are the prepared shapes themselves when no conversion is needed.
+    """
+
+    prepared: list[BaseGeometry]
+    on_grid: list[BaseGeometry]
+
+    @staticmethod
+    def prepare(
+        footprint: gpd.GeoDataFrame,
+        population: DatasetReader,
+        *,
+        antimeridian: AntimeridianMode,
+    ) -> list[BaseGeometry]:
+        """Return the footprint shapes as drawn, after any split at the antimeridian.
+
+        Args:
+            footprint: The footprint features, after checking.
+            population: The open population raster.
+            antimeridian: How to handle polygon boundaries that cross the
+                antimeridian.
+
+        Returns:
+            list[BaseGeometry]: One shape per footprint feature, in the same order
+            as the footprint rows, in the footprint's coordinate system.
+
+        Examples:
+            >>> import geopandas as gpd
+            >>> import rasterio
+            >>> from shapely.geometry import box
+            >>> footprint = gpd.GeoDataFrame(
+            ...     geometry=[box(0, 0, 1, 1)], crs="EPSG:3857"
+            ... )
+            >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+            ...     _FootprintShapes.prepare(footprint, raster, antimeridian="error")
+        """
+        geometries = list(footprint.geometry.to_numpy())
+        if antimeridian == "error":
+            reject_wrapped_geometries(geometries, footprint_crs=footprint.crs)
+        else:
+            footprint_crs = as_crs(footprint.crs, parameter="footprint")
+            population_crs = as_crs(population.crs, parameter="population")
+            target_bounds = (
+                (population.bounds.left, population.bounds.right)
+                if footprint_crs == population_crs and population_crs.is_geographic
+                else None
+            )
+            geometries = split_wrapped_geometries(
+                geometries,
+                footprint_crs=footprint_crs,
+                target_longitude_bounds=target_bounds,
+            )
+        return list(geometries)
+
+    @classmethod
+    def convert(
+        cls,
+        prepared: list[BaseGeometry],
+        footprint: gpd.GeoDataFrame,
+        population: DatasetReader,
+        *,
+        reprojecting: bool,
+        share_edges: bool = True,
+    ) -> Self:
+        """Move the prepared shapes onto the population grid.
+
+        Before converting, each shape takes the corners of neighbors whose edge
+        runs along its own, so two neighbors have the same points along the
+        edge they share. Points are then added and moved the same way on both
+        sides, and the converted neighbors still meet without a gap or overlap.
+        When overlaps are allowed, each shape is converted on its own instead,
+        so no feature's result depends on another's.
+
+        Args:
+            prepared: The shapes as drawn, from ``prepare``.
+            footprint: The footprint features, for their coordinate system.
+            population: The open population raster.
+            reprojecting: True when the coordinate systems differ and the caller
+                allowed automatic conversion.
+            share_edges: True to give neighbors the same points along their
+                shared edges first. Pass False when overlaps are allowed.
+
+        Returns:
+            _FootprintShapes: The prepared and converted shapes, one of each per
+            footprint feature, in the same order as the footprint rows.
+
+        Examples:
+            >>> import geopandas as gpd
+            >>> import rasterio
+            >>> from shapely.geometry import box
+            >>> footprint = gpd.GeoDataFrame(
+            ...     geometry=[box(0, 0, 1, 1)], crs="EPSG:3857"
+            ... )
+            >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+            ...     _FootprintShapes.convert(
+            ...         [box(0, 0, 1, 1)], footprint, raster, reprojecting=False
+            ...     ).on_grid
+        """
+        if not reprojecting:
+            return cls(prepared, prepared)
+        converted = transform_geometries(
+            _share_edge_points(prepared) if share_edges else prepared,
+            source_crs=footprint.crs,
+            target_crs=population.crs,
+            tolerance=boundary_tolerance(population),
+            max_segment_length=cell_size(population),
+        )
+        return cls(prepared, list(converted))
+
+
+def _share_edge_points(shapes: list[BaseGeometry]) -> list[BaseGeometry]:
+    """Give each shape the corners of its neighbors along an edge they share.
+
+    Two neighbors often draw their shared edge with different points, such as a
+    county line traced in more detail on one side. Adding each neighbor's
+    corners along that edge makes both sides identical. Only a stretch of edge
+    the two shapes run along together counts, so a neighbor that merely crosses
+    or touches a shape at a point changes nothing. A shape whose result is not
+    valid keeps its own points.
 
     Args:
-        footprint: The footprint features, after checking.
-        population: The open population raster.
-        reprojecting: True when the coordinate systems differ and the caller
-            allowed automatic conversion.
-        antimeridian: How to handle polygon boundaries that cross the
-            antimeridian.
+        shapes: One shape per feature.
 
     Returns:
-        list[shapely.geometry.base.BaseGeometry]: One shape for each footprint
-        feature, in the same order as the footprint rows.
+        list[BaseGeometry]: The shapes with the added points, in the same order.
 
     Examples:
-        >>> import geopandas as gpd
-        >>> import rasterio
-        >>> from shapely.geometry import box
-        >>> footprint = gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:3857")
-        >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-        ...     _geometries_on_population_grid(
-        ...         footprint, raster, reprojecting=False, antimeridian="error"
-        ...     )
+        >>> from shapely.geometry import Polygon, box
+        >>> south = box(0, 0, 2, 1)
+        >>> north = Polygon([(0, 1), (1, 1), (2, 1), (2, 2), (0, 2)])
+        >>> len(_share_edge_points([south, north])[0].exterior.coords)
+        6
+        >>> crossing = Polygon([(0.5, 1), (1, 0.5), (1, 1.5)])
+        >>> len(_share_edge_points([south, crossing])[0].exterior.coords)
+        5
     """
-    geometries = list(footprint.geometry.to_numpy())
-    if antimeridian == "error":
-        reject_wrapped_geometries(geometries, footprint_crs=footprint.crs)
-    else:
-        footprint_crs = as_crs(footprint.crs, parameter="footprint")
-        population_crs = as_crs(population.crs, parameter="population")
-        target_bounds = (
-            (population.bounds.left, population.bounds.right)
-            if footprint_crs == population_crs and population_crs.is_geographic
-            else None
-        )
-        geometries = split_wrapped_geometries(
-            geometries,
-            footprint_crs=footprint_crs,
-            target_longitude_bounds=target_bounds,
-        )
-    if not reprojecting:
-        return cast("list[BaseGeometry]", geometries)
-    return transform_geometries(
-        geometries,
-        source_crs=footprint.crs,
-        target_crs=population.crs,
-        tolerance=boundary_tolerance(population),
-        max_segment_length=cell_size(population),
+    values = np.asarray(shapes, dtype=object)
+    pairs = shapely.STRtree(values).query(values, predicate="intersects")
+    result = list(shapes)
+    for row in range(len(shapes)):
+        others = pairs[1][(pairs[0] == row) & (pairs[1] != row)]
+        if not len(others):
+            continue
+        shape = shapes[row]
+        reach = _snap_reach(shape)
+        corners = _shared_edge_corners(shape, values[others], reach)
+        if not len(corners):
+            continue
+        snapped = shapely.snap(shape, shapely.multipoints(corners), reach)
+        if shapely.is_valid(snapped) and not shapely.is_empty(snapped):
+            result[row] = snapped
+    return result
+
+
+def _snap_reach(shape: BaseGeometry) -> float:
+    """Return how close a neighbor's corner must be to count as on an edge.
+
+    Args:
+        shape: The shape that would receive the corners.
+
+    Returns:
+        float: ``ROUNDING_STEPS`` of the size of the shape's coordinates.
+
+    Examples:
+        >>> from shapely.geometry import box
+        >>> _snap_reach(box(0, 0, 1e6, 1)) == float(ROUNDING_STEPS * 1e6)
+        True
+    """
+    west, south, east, north = shape.bounds
+    return float(
+        ROUNDING_STEPS * max(abs(west), abs(south), abs(east), abs(north), 1.0)
     )
+
+
+def _shared_edge_corners(
+    shape: BaseGeometry, neighbors: np.ndarray, reach: float
+) -> np.ndarray:
+    """Return the neighbors' corners that sit on an edge they share with a shape.
+
+    A stretch of a neighbor's edge counts as shared when it stays within
+    ``reach`` of the shape's edge for more than ``SHARED_RUN`` reaches. A
+    crossing or a touch at one point stays that close for only a few.
+
+    Args:
+        shape: The shape that would receive the corners.
+        neighbors: The shapes that touch it.
+        reach: How close to the shape's edge a corner must be.
+
+    Returns:
+        np.ndarray: An array of x, y rows, empty when nothing is shared.
+
+    Examples:
+        >>> from shapely.geometry import Polygon, box
+        >>> north = Polygon([(0, 1), (1, 1), (2, 1), (2, 2), (0, 2)])
+        >>> _shared_edge_corners(box(0, 0, 2, 1), np.array([north]), 1e-12)
+        array([[0., 1.],
+               [1., 1.],
+               [2., 1.]])
+    """
+    edge = shapely.boundary(shape)
+    near_edge = shapely.buffer(edge, reach)
+    runs = shapely.get_parts(
+        shapely.line_merge(shapely.intersection(shapely.boundary(neighbors), near_edge))
+    )
+    runs = runs[shapely.length(runs) > SHARED_RUN * reach]
+    if not len(runs):
+        return np.empty((0, 2))
+    corners = shapely.get_coordinates(neighbors)
+    on_run = shapely.dwithin(
+        shapely.points(corners), shapely.union_all(runs), reach
+    ) & shapely.dwithin(shapely.points(corners), edge, reach)
+    return np.unique(corners[on_run], axis=0)

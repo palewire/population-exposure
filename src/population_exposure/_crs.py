@@ -777,6 +777,8 @@ class GeometryTransformer:
             not in longitude and latitude.
         max_segment_length: The longest a converted side may be, in the units
             of the target, or None for no limit.
+        measure_from_segment: Measure how far converted edges bend away from
+            the straight segment even when they change scale along the segment.
 
     Examples:
         >>> transformer = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True)
@@ -788,6 +790,7 @@ class GeometryTransformer:
     tolerance: float
     circle: LongitudeCircle | None
     max_segment_length: float | None = None
+    measure_from_segment: bool = False
 
     def transform(self, geometry: BaseGeometry) -> BaseGeometry:
         """Convert one polygon or multipolygon to the new coordinate system.
@@ -894,13 +897,7 @@ class GeometryTransformer:
         for _ in range(_MAX_REFINEMENTS):
             middles = 0.5 * (source_points[:-1] + source_points[1:])
             transformed_middles = self._transform_points(middles)
-            chord_middles = 0.5 * (target_points[:-1] + target_points[1:])
-            offsets = transformed_middles - chord_middles
-            deviation = np.hypot(offsets[:, 0], offsets[:, 1])
-            needed = deviation > self.tolerance
-            if self.max_segment_length is not None:
-                steps = np.diff(target_points, axis=0)
-                needed |= np.hypot(steps[:, 0], steps[:, 1]) > self.max_segment_length
+            needed = self._needs_split(target_points, transformed_middles)
             if not needed.any():
                 break
             positions = np.flatnonzero(needed) + 1
@@ -917,6 +914,84 @@ class GeometryTransformer:
             )
         self._reject_wrapped(target_points)
         return target_points
+
+    def _needs_split(self, points: np.ndarray, middles: np.ndarray) -> np.ndarray:
+        """Find converted boundary segments that need another point.
+
+        Args:
+            points: Converted endpoints, with two coordinates along the last axis.
+            middles: Converted source midpoints, one per pair of endpoints.
+
+        Returns:
+            A Boolean array marking each segment that is too long or curved.
+
+        Examples:
+            >>> transformer = Transformer.from_crs(4326, 3857, always_xy=True)
+            >>> converter = GeometryTransformer(transformer, 0.1, None)
+            >>> converter._needs_split(
+            ...     np.array([[0, 0], [1, 0]]), np.array([[0.5, 1.0]])
+            ... )
+            array([ True])
+        """
+        starts = points[..., :-1, :]
+        ends = points[..., 1:, :]
+        if self.measure_from_segment:
+            segments = ends - starts
+            offsets = middles - starts
+            squared_lengths = (segments * segments).sum(axis=-1)
+            projection = np.divide(
+                (offsets * segments).sum(axis=-1),
+                squared_lengths,
+                out=np.zeros_like(squared_lengths, dtype=float),
+                where=squared_lengths > 0,
+            )
+            # The closest point must lie on the segment, including the endpoints.
+            offsets -= np.clip(projection, 0, 1)[..., None] * segments
+        else:
+            offsets = middles - 0.5 * (starts + ends)
+        needed = np.hypot(offsets[..., 0], offsets[..., 1]) > self.tolerance
+        if self.max_segment_length is not None:
+            steps = ends - starts
+            needed |= np.hypot(steps[..., 0], steps[..., 1]) > self.max_segment_length
+        return needed
+
+    def transform_rectangles(self, rings: np.ndarray) -> np.ndarray:
+        """Convert closed rectangles with a shared batch transform for straight edges.
+
+        Args:
+            rings: A ``(n, 5, 2)`` array with four corners and the repeated
+                starting corner for each footprint rectangle.
+
+        Returns:
+            A one-dimensional array of converted polygons.
+
+        Examples:
+            >>> transformer = Transformer.from_crs(4326, 3857, always_xy=True)
+            >>> ring = np.array(
+            ...     [[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]]
+            ... )
+            >>> GeometryTransformer(transformer, 1.0, None).transform_rectangles(
+            ...     ring
+            ... ).shape
+            (1,)
+        """
+        rings = np.asarray(rings, dtype=float)
+        targets = self._transform_points(rings.reshape(-1, 2)).reshape(rings.shape)
+        middles = 0.5 * (rings[:, :-1, :] + rings[:, 1:, :])
+        target_middles = self._transform_points(middles.reshape(-1, 2)).reshape(
+            middles.shape
+        )
+        curved = self._needs_split(targets, target_middles).any(axis=-1)
+        if self.circle is not None:
+            # Let the individual conversion confirm ambiguous longitude jumps.
+            max_step = math.nextafter(self.circle.half_turn, math.inf)
+            curved |= (np.abs(np.diff(targets[:, :, 0], axis=-1)) > max_step).any(
+                axis=-1
+            )
+        converted = shapely.polygons(shapely.linearrings(targets))
+        for index in np.flatnonzero(curved):
+            converted[index] = shapely.Polygon(self._transform_ring(rings[index]))
+        return converted
 
     def _split_long_sides(
         self, source_points: np.ndarray, target_points: np.ndarray

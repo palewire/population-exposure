@@ -8,6 +8,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- When a raster footprint reaches past the date line of a population raster
+  that covers the whole globe, the coverage error now says so. It suggests
+  renumbering a regional grid's longitudes, or using `sum_population_to_grid()`
+  for a whole-globe grid, because the raster route does not wrap cells around
+  the date line.
 - With `allow_reprojection=True`, cut every converted side of a footprint into
   pieces no longer than one population cell, on top of the existing
   one-tenth-of-a-cell allowance. Long, gently curved sides, such as the
@@ -29,10 +34,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Rename the raster result's `attrs["population_assignment"]` keys to
   `population_coverage_fraction`, `population_coverage_complete`,
   `population_data_fraction` and `population_data_complete`.
-- Count a cell, feature or raster as having complete data when the missing area
-  is under 0.001 of one source pixel, in the grid, vector and raster paths. It
-  was one billionth of a pixel, which flagged about 80,000 fully land WorldPop
-  cells as incomplete because of rounding noise.
+- Limit the rounding allowance for complete population data to 0.001 of both
+  a source pixel and the area being assessed. Small footprints with substantial
+  gaps now report partial data support.
 - Update the docs and the hottest-day notebook to merge the grid into a table of
   climate cells with `pandas.merge`, and to check that every row found a match.
 
@@ -69,6 +73,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- Record SHA-256 fingerprints for external raster masks and other companion
+  files used in population assignments.
+- Include WorldPop 2020 in the offline release checks for world and U.S.
+  population totals.
+- Reject population bands labeled as density and xarray footprints with
+  rotated or sheared transforms.
 - `assign_population()` accepts a two-dimensional xarray `DataArray` as a raster
   footprint and returns the same `Dataset` a GeoTIFF of the same grid gives, so
   climate data no longer needs to be saved as a GeoTIFF first. The array needs a
@@ -102,8 +112,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Warn when a LandScan download fills in ORNL's form with the default email
   address, and ask for `landscan_email`, `landscan_primary_use` and
   `landscan_sector`. Saved files and registered files do not warn.
-- Add release checks that count the world and the United States in every
-  catalog file through the package's own functions. `make release-check
+- Add release checks that count the world and the United States in catalog
+  files with recorded totals through the package's own functions. `make release-check
   CACHE=<folder>` runs them against a cache of downloaded files (about 30
   minutes); they are skipped in ordinary test runs. The recorded totals, the
   Natural Earth US outline and `scripts/update_release_totals.py` live with the
@@ -264,6 +274,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Reject explicit density labels with a leading year or product name, and
+  density units such as people per 100 square meters.
+- Honor explicit population raster masks in vector, raster and global grid
+  assignment. Count mask-valid cells even when their value equals the
+  band's no-data value, and preserve missing cells as missing.
+- Neighboring vector shapes that only share an edge are no longer refused as
+  overlapping after `allow_reprojection=True` converts them. Before, two
+  neighbors that drew their shared edge with different points, such as the
+  Census state outlines, were bent differently by the conversion and left a
+  sliver less than a metre wide, so the call failed unless `allow_overlaps=True`
+  was passed. Each shape now takes the corners of neighbors whose edge runs
+  along its own before conversion, so both sides of a shared edge are converted
+  the same way and still meet exactly, and their totals add up to their union.
+  A shape that only crosses another, or touches it at a point, is left as it
+  was, and with `allow_overlaps=True` every shape is converted on its own as
+  before. Overlaps are checked on the shapes as drawn and again after
+  conversion. A shape or part that holds all of another, such as a duplicate,
+  is always refused. Any other shared piece is forgiven only when it is thinner
+  than rounding error, lies along both shapes' edges, and the two shapes
+  touched before conversion, so real overlaps are still refused, including
+  shapes that only land on the same place after conversion, such as longitudes 350 and -10. A shape with a vertex lying
+  on a neighbor's slanted edge is also no longer refused because of rounding.
+- When raster footprints use a different coordinate system, allocate counts
+  by source-cell overlap. This fixes cell placement errors that could leave
+  the overall total unchanged.
+- Keep global grid cells fixed when source longitudes move by whole turns.
+  Reject non-Greenwich rasters and grids that exceed the memory estimate.
+- Apply GeoTIFF band scale and offset to raster footprint values while
+  preserving no-data. Require population rasters to store counts directly.
 - Stop a raster footprint with coarse cells from using huge amounts of memory
   while the population is moved onto it. A piece of the warp that would reach
   over more than 4,096 by 4,096 population cells is now cut smaller. On a

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -16,6 +18,75 @@ if TYPE_CHECKING:
 # been measured at about 1e-4.
 SAME_CRS_CONSERVATION_TOLERANCE = 1e-6
 CROSS_CRS_CONSERVATION_TOLERANCE = 1e-3
+
+
+# Match whole labels or units so that prose about a count raster's source
+# does not get mistaken for the units of the values actually in the band.
+_LENGTH_UNIT = r"(?:km|m|mi|kilomet(?:er|re)s?|met(?:er|re)s?|miles?)"
+_AREA_UNIT = rf"(?:{_LENGTH_UNIT}\s*(?:\^|\*\*)?2|(?:square\s+|sq\.?\s*){_LENGTH_UNIT}|ha|hectares?|acres?)"
+_AREA_DENOMINATOR = rf"(?:[0-9]+(?:\.[0-9]+)?\s*)?{_AREA_UNIT}"
+_POPULATION_UNIT = r"(?:(?:number\s+of\s+)?(?:people|persons?|population|inhabitants?|capita|residents?|individuals?))"
+_DENSITY_UNIT = (
+    rf"(?:(?:{_POPULATION_UNIT}|1)?\s*/\s*{_AREA_DENOMINATOR}"
+    rf"|(?:{_POPULATION_UNIT}\s+)?per\s+{_AREA_DENOMINATOR}"
+    rf"|(?:{_POPULATION_UNIT}(?:\s+|\s*[.*·×]\s*))?"
+    rf"{_LENGTH_UNIT}\s*(?:\^|\*\*)?\s*-\s*2"
+    r"|density)"
+)
+# Recognize common date and estimate qualifiers without consuming free-form
+# descriptions of how the raster was made.
+_DENSITY_QUALIFIER = (
+    r"(?:[0-9]{4}(?:\s+(?:estimates?|est\.?))?|estimates?(?:\s+[0-9]{4})?)"
+)
+_DENSITY_SUFFIX = (
+    rf"(?:\s+{_DENSITY_QUALIFIER}|\s*[,;:]\s*{_DENSITY_QUALIFIER}"
+    rf"|\s*\(\s*{_DENSITY_QUALIFIER}\s*\))"
+)
+_QUALIFIED_DENSITY_UNIT = rf"{_DENSITY_UNIT}(?:{_DENSITY_SUFFIX})?"
+_WRAPPED_DENSITY_UNIT = (
+    rf"(?:\(\s*{_QUALIFIED_DENSITY_UNIT}\s*\)|\[\s*{_QUALIFIED_DENSITY_UNIT}\s*\])"
+)
+# Limit leading qualifiers to years and recognizable product names so an
+# arbitrary phrase ending in "population density" cannot match.
+_YEAR_PREFIX = r"(?:[0-9]{4}\s+)"
+_PROVIDER_PREFIX = r"(?:(?:worldpop|landscan|ghs[- ]pop|ghsl|gpw(?:v4)?|hrsl)\s+)"
+_DENSITY_PREFIX = (
+    rf"(?:{_YEAR_PREFIX}(?:{_PROVIDER_PREFIX})?|{_PROVIDER_PREFIX}(?:{_YEAR_PREFIX})?)"
+)
+_DENSITY_LABEL = re.compile(
+    rf"(?:(?:{_DENSITY_UNIT}|{_WRAPPED_DENSITY_UNIT}|"
+    rf"(?:{_DENSITY_PREFIX})?(?:(?:estimated|gridded|residential|ambient)\s+)*(?:population(?:\s+|-))?density)"
+    rf"(?:{_DENSITY_SUFFIX})?"
+    rf"(?:(?:\s*[,;:–—-]\s*|\s+)(?:{_DENSITY_UNIT}|{_WRAPPED_DENSITY_UNIT})"
+    rf"|{_WRAPPED_DENSITY_UNIT})?"
+    rf"(?:{_DENSITY_SUFFIX})?)\.?"
+)
+
+
+def _describes_density(label: str) -> bool:
+    """Tell if a band label names density or gives units per area.
+
+    Args:
+        label: A band description, long name, or unit string.
+
+    Returns:
+        Whether the label identifies values as density.
+
+    Examples:
+        >>> _describes_density("Population density, persons per square kilometer")
+        True
+        >>> _describes_density(
+        ...     "Population count derived from a layer in persons per km²"
+        ... )
+        False
+    """
+    normalized = (
+        unicodedata.normalize("NFKC", label)
+        .casefold()
+        .replace("−", "-")
+        .replace("_", " ")
+    )
+    return _DENSITY_LABEL.fullmatch(normalized.strip()) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,8 +182,8 @@ class RasterChecks:
 
         Raises:
             ValueError: If the raster has no usable grid, has more than one band,
-                has a no-data value that cannot be used, or describes density
-                instead of counts.
+                has a no-data value that cannot be used, stores counts with a scale
+                or offset, or describes density instead of counts.
 
         Examples:
             >>> import rasterio
@@ -124,6 +195,12 @@ class RasterChecks:
             raise ValueError(
                 "The population raster must have exactly one band of counts; "
                 f"found {self.dataset.count}."
+            )
+        if self.dataset.scales[0] != 1.0 or self.dataset.offsets[0] != 0.0:
+            raise ValueError(
+                "The population raster stores its values with a scale or offset. "
+                "Write the actual population counts to a new raster with a band "
+                "scale of 1 and an offset of 0."
             )
         nodata = self.dataset.nodata
         if nodata is not None and not (np.isfinite(nodata) or np.isnan(nodata)):
@@ -171,9 +248,9 @@ class RasterChecks:
         """Check a population raster that has one band of counts, and return its total.
 
         Every cell is read, every time. A ``ValueError`` is raised if the raster has
-        more than one band, has a no-data value that cannot be used, describes
-        density instead of counts, holds negative values or values that are not real
-        numbers, or has no valid cells.
+        more than one band, has a no-data value that cannot be used, stores counts
+        with a scale or offset, describes density instead of counts, holds negative
+        values or values that are not real numbers, or has no valid cells.
 
         Returns:
             float: The sum of all the population values that are not no-data.
@@ -208,26 +285,15 @@ class RasterChecks:
             raise ValueError(
                 "The population raster metadata must say population_semantics=count."
             )
-        metadata = " ".join(
-            value
-            for key, value in tags.items()
-            if key in {"description", "long_name", "unit", "units"}
+        labels = (
+            tags.get("description"),
+            tags.get("long_name"),
+            tags.get("unit"),
+            tags.get("units"),
+            *self.dataset.descriptions,
+            *self.dataset.units,
         )
-        unit = self.dataset.units[0] if self.dataset.units else None
-        if unit:
-            metadata = f"{metadata} {unit.lower()}"
-        density_markers = (
-            "density",
-            "people/km",
-            "persons/km",
-            "population/km",
-            "people per square",
-            "persons per square",
-            "population per square",
-            "km-2",
-            "km^-2",
-        )
-        if any(marker in metadata for marker in density_markers):
+        if any(label and _describes_density(label) for label in labels):
             raise ValueError(
                 "The population raster metadata describes density. Provide counts of people instead."
             )
@@ -282,17 +348,15 @@ class ConservationTolerance:
 
         The allowed difference is a share of the total. When both rasters use the
         same coordinate system, lining them up is plain math, so the difference
-        stays very small. Converting between coordinate systems is less exact,
-        because GDAL, the mapping software, only approximately splits source cells
-        among destination cells. Measured differences between coordinate systems
-        are near ``1e-4`` on ordinary grids. The default allows ``1e-3``, which
-        still catches the much larger differences a wrong footprint causes.
+        stays very small. When coordinate systems differ, the grid outline
+        and cell edges are converted separately. The default of ``1e-3`` allows
+        for small differences in how those boundaries follow curves.
 
         Args:
             conservation_tolerance: The allowed difference you chose, or None to use
                 the default.
-            reprojecting: True when the population is converted from another coordinate
-                system.
+            reprojecting: True when the footprint is converted to the population
+                coordinate system for the calculation.
 
         Returns:
             float: The allowed difference, as a share of the total.

@@ -1,4 +1,12 @@
 {
+  "worldpop-global-1km:2020": {
+    "selection": "worldpop-global-1km:2020",
+    "sha256": "d98f9efd911ed4afed696dff9024b20a4e3ec5bf6c0e21f241a26725b7df0866",
+    "file_total": 7969633181.734414,
+    "world": 7969633181.731013,
+    "world_method": "sum_population_to_grid",
+    "united_states": 338482085.05993336
+  },
   "ghsl-r2023a-mollweide-1km:1975": {
     "selection": "ghsl-r2023a-mollweide-1km:1975",
     "sha256": "a24d25fc14a20d224522c8848101c0dd7fb88e3696eb9152245d27ec2986caa1",
@@ -77,7 +85,7 @@
     "file_total": 7840952947.01364,
     "world": 7840952947.01364,
     "world_method": "raster footprint",
-    "united_states": 330802268.66994596
+    "united_states": 330799352.91518146
   },
   "gpwv4-r11-count:2000": {
     "selection": "gpwv4-r11-count:2000",
