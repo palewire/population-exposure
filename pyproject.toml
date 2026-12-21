@@ -24,24 +24,44 @@ authors = [
     { name = "Ben Welsh", email = "b@palewi.re" },
     { name = "Casey Miller" },
 ]
-description = "Add population counts to footprint tables, vector polygons, and raster cells."
-keywords = ["footprints", "pandas", "population"]
+description = "Estimate how many people are in any given area"
+keywords = [
+    "footprints",
+    "geopandas",
+    "geospatial",
+    "gis",
+    "landscan",
+    "pandas",
+    "population",
+    "population-data",
+    "population-estimation",
+    "raster",
+    "spatial-analysis",
+    "worldpop",
+    "xarray",
+]
 license = "MIT"
 license-files = ["LICENSE"]
 readme = "README.md"
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: GIS",
+    "Typing :: Typed",
 ]
 
 [project.urls]
 Documentation = "https://palewi.re/docs/population-exposure/"
 Source = "https://github.com/palewire/population-exposure"
 Issues = "https://github.com/palewire/population-exposure/issues"
+Changelog = "https://github.com/palewire/population-exposure/blob/main/CHANGELOG.md"
 
 [dependency-groups]
 dev = [
