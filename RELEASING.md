@@ -114,3 +114,17 @@ candidate checks again and publishes to PyPI. Production documentation uses
 the exact artifact ID recorded by the successful publishing job. The
 deployment runs from `main`, verifies that job and artifact ID, and uses
 the existing `docs-production` environment when `DOCS_DEPLOY_ENABLED=true`.
+
+#### Documentation-only fixes between releases
+
+When a documentation fix cannot wait for the next release, a maintainer can
+publish the current `main` branch by hand. Only do this for text, styling or
+globe changes that do not describe behavior the released package lacks. Get
+approval first, as for any production deployment:
+
+```sh
+gh workflow run docs.yaml --ref main -f deploy_main=true
+```
+
+The run builds `main`, then waits for approval in the `docs-production`
+environment before it uploads.
