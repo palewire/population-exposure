@@ -254,8 +254,8 @@ class GridOptions(BaseModel):
     Raises:
         ValueError: If a choice cannot be used.
 
-    Cells are always centered on multiples of ``cell_size``, so 0.25 degree
-    cells are centered on -0.25, 0.0, 0.25 and cover -0.125 to 0.125.
+    Cell labels are normally multiples of ``cell_size``. An edge cell whose
+    nominal center falls outside the globe is labeled at its clipped midpoint.
 
     Examples:
         >>> GridOptions(cell_size=0.25).rows_per_chunk
@@ -396,6 +396,22 @@ class _Axis:
         centers = (steps + shift + 0.5) * size
         return cls(np.column_stack([lower, upper]), centers)
 
+    def centers_in_cells(self) -> np.ndarray:
+        """Use a clipped cell's midpoint if its nominal center falls outside.
+
+        Returns:
+            numpy.ndarray: The labels for the cells in their original order.
+
+        Examples:
+            >>> axis = _Axis.cover(-90.0, 90.0, GridOptions(cell_size=7.0))
+            >>> axis.centers_in_cells()[[0, -1]].tolist()
+            [-88.75, 88.75]
+        """
+        lower, upper = self.edges.T
+        clipped = np.clip(self.centers, lower, upper)
+        outside = np.abs(self.centers - clipped) > _EDGE_ROUNDING
+        return np.where(outside, self.edges.mean(axis=1), clipped)
+
 
 @dataclass(frozen=True, slots=True)
 class _CellLayout:
@@ -466,7 +482,7 @@ class _CellLayout:
             )
         longitudes = _Axis.cover(-180.0, 180.0, options)
         latitudes = _Axis.cover(-90.0, 90.0, options)
-        latitudes = _Axis(latitudes.edges[::-1], latitudes.centers[::-1])
+        latitudes = _Axis(latitudes.edges[::-1], latitudes.centers_in_cells()[::-1])
         # Join the two halves of a date-line cell before shifting the edges.
         # The labels stay fixed regardless of how the raster stores longitude.
         if len(longitudes.centers) > 1 and math.isclose(
@@ -485,7 +501,9 @@ class _CellLayout:
             # where the raster's longitude range wraps.
             turns = np.floor((edges[:, 0] - west) / 360.0)
             edges = edges - turns[:, None] * 360.0
-        labels = options.longitude_range._labels(longitudes.centers, options.cell_size)
+        labels = options.longitude_range._labels(
+            longitudes.centers_in_cells(), options.cell_size
+        )
         order = np.argsort(labels, kind="stable")
         return cls(
             _Axis(edges[order], labels[order]), latitudes, (west, south, east, north)
@@ -737,18 +755,16 @@ def sum_population_to_grid(
     and latitude degrees, not on the ground. The raster is read a few rows of
     grid cells at a time, so a world file never has to be loaded whole.
 
-    The grid always covers the whole globe, whatever part of it the raster
-    reaches, so the result can be merged straight onto a table of climate cells
-    with ``pandas.merge`` on longitude and latitude. The cells are centered on multiples of
-    ``cell_size``, so 0.25 degree cells are centered on -0.25, 0.0, 0.25 and
-    cover -0.125 to 0.125. Latitudes run from -90 to 90, and the cells next to
-    the poles are half cells. The column on the date line covers -180.125 to
-    -179.875 for 0.25 degree cells. Its western half is past the edge of the
-    globe, so the matching sliver at the eastern end is added to it, and the
-    date line is one column, never two. When the cell size does not divide
-    360 degrees evenly, cells at the date line can be narrower and keep their
-    usual labels. The grid is fixed in place even if the raster stores
-    longitudes a full turn away.
+    The grid covers the whole globe, whatever part of it the raster reaches.
+    Tables with the same grid labels can be joined with ``pandas.merge`` on
+    longitude and latitude. The labels are normally multiples of
+    ``cell_size``. For example, the quarter-degree cell labeled 0.0 covers
+    -0.125 to 0.125. At the poles and the date line, cells are clipped to the
+    globe. If a nominal center falls outside its clipped cell, the label is
+    the midpoint of the clipped cell. The quarter-degree date-line column
+    spans -180.125 to -179.875, with its western half wrapping to the eastern
+    side of the globe. Those halves form one column. The grid stays fixed
+    if the raster stores longitudes a full turn away.
 
     Missing is never confused with zero. A cell with no population data at all
     is ``NaN``, whether the source has no-data there, such as ocean, or does not
@@ -784,7 +800,7 @@ def sum_population_to_grid(
         pd.DataFrame: One row per cell, from north to south and, within a row,
         from the smallest longitude to the largest, with these columns:
 
-        * ``longitude`` and ``latitude``: the cell's center, in degrees.
+        * ``longitude`` and ``latitude``: the cell's labels, in degrees.
           ``longitude`` runs through the range ``longitude_range`` picks.
         * ``population``: the people in the cell. NaN when no part of the cell
           has population data.

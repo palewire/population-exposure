@@ -824,6 +824,49 @@ def test_a_cell_size_that_does_not_divide_a_full_turn_has_no_repeated_names(
     assert longitude_range.fits(frame.longitude.to_numpy()).all()
 
 
+@pytest.mark.parametrize("longitude_range", list(LongitudeRange))
+@pytest.mark.parametrize(
+    ("west", "north", "expected_longitude", "expected_latitude"),
+    [
+        (-180, 1, -179.25, 0.0),
+        (179, 1, 179.25, 0.0),
+        (0, 90, 0.0, 88.75),
+        (0, -89, 0.0, -88.75),
+    ],
+    ids=["west-date-line", "east-date-line", "north-pole", "south-pole"],
+)
+def test_seven_degree_edge_labels_stay_in_the_clipped_cells(
+    tmp_path: Path,
+    longitude_range: LongitudeRange,
+    west: int,
+    north: int,
+    expected_longitude: float,
+    expected_latitude: float,
+) -> None:
+    """Give the populated clipped cell a valid label in each longitude range."""
+    path = tmp_path / "edge.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        height=1,
+        width=1,
+        count=1,
+        dtype="int32",
+        crs="EPSG:4326",
+        transform=from_origin(west, north, 1, 1),
+    ) as dataset:
+        dataset.write(np.array([[100]], dtype="int32"), 1)
+
+    frame = sum_population_to_grid(path, cell_size=7.0, longitude_range=longitude_range)
+    populated = frame.loc[frame.population.notna()]
+    if expected_longitude < 0 and longitude_range is LongitudeRange.STARTS_AT_ZERO:
+        expected_longitude += 360
+    assert populated.longitude.tolist() == [expected_longitude]
+    assert populated.latitude.tolist() == [expected_latitude]
+    assert populated.population.tolist() == [100.0]
+
+
 @pytest.mark.parametrize("cell_size", [0.25, 7.0])
 @pytest.mark.parametrize("longitude_range", list(LongitudeRange))
 def test_longitude_storage_does_not_move_the_grid(

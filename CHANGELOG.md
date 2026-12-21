@@ -8,6 +8,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Label clipped grid cells at the date line and poles by their midpoints
+  when their nominal centers fall outside the cells.
+
 - Restart interrupted population downloads when a publisher checksum is
   unavailable, so a retry cannot join bytes from different file revisions.
 
