@@ -875,6 +875,8 @@ def _require_footprint_shapes(footprint: object) -> gpd.GeoDataFrame:
     Raises:
         TypeError: If the footprint is a raster, a plain table, or anything
             else that is not a GeoDataFrame.
+        ValueError: If two footprint rows share an index label, so their rows
+            in the result could not be told apart.
 
     Examples:
         >>> _require_footprint_shapes(xr.DataArray([[1.0]]))
@@ -883,6 +885,15 @@ def _require_footprint_shapes(footprint: object) -> gpd.GeoDataFrame:
         TypeError: assign_population_by_cell needs map shapes, but the footprint is already a grid. Use assign_population to add population to its cells, or sum_population_to_grid to build a table of people per grid cell.
     """
     if isinstance(footprint, gpd.GeoDataFrame):
+        if not footprint.index.is_unique:
+            repeated = footprint.index[footprint.index.duplicated()].unique()[:5]
+            raise ValueError(
+                "Each footprint row needs its own index label, because the "
+                "result labels every row with it. These labels repeat: "
+                f"{', '.join(repr(label) for label in repeated)}. Give each row "
+                "its own label, for example with footprint.reset_index(), or "
+                "dissolve rows that belong together first."
+            )
         return footprint
     if isinstance(footprint, (DatasetReader, xr.DataArray, xr.Dataset, str, PathLike)):
         raise TypeError(
