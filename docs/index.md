@@ -302,20 +302,18 @@ shape along the grid's cell edges and counts the people in each piece.
 ```python
 import geopandas as gpd
 
-# Natural Earth's country outlines, joined into continents.
-countries = gpd.read_file("ne_50m_admin_0_countries.zip")
-skip = ["Antarctica", "Seven seas (open ocean)"]
-countries = countries[~countries["CONTINENT"].isin(skip)]
-continents = countries.dissolve(by="CONTINENT").reset_index()
+# Natural Earth's country outlines dissolved into continents.
+continents = gpd.read_file("ne_50m_admin_0_continents.zip")
 
 by_cell = pe.assign_population_by_cell(
     continents,
     "worldpop-global-1km:2020",
     grid=0.25,
     longitude_range=pe.LongitudeRange.STARTS_AT_ZERO,
-    # Russia and Fiji cross the 180° line.
+    # Because Russia and Fiji cross the 180° line
+    # we will split them along the dateline
     antimeridian="split",
-    # A few outlines stick out past the edge of the WorldPop raster.
+    # A few outlines extend beyond the edge of the WorldPop raster.
     allow_partial_coverage=True,
 )
 
