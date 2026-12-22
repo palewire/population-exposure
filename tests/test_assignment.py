@@ -49,6 +49,7 @@ def test_public_api_is_limited_to_documented_symbols() -> None:
         "PartialCoverageError",
         "PopulationGrid",
         "assign_population",
+        "assign_population_by_cell",
         "populations",
         "sum_population_to_grid",
     ]

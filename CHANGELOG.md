@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Add `assign_population_by_cell`, which breaks each map-shape footprint's
+  population down by the cells of a longitude and latitude grid. The grid is
+  required: `grid=0.25` uses the quarter-degree cells and labels of
+  `sum_population_to_grid`, and `grid=` with an xarray `DataArray`, such as a
+  day of weather data, uses that data's own cells and labels, including grids
+  whose cell edges, not centers, sit on whole degrees. It returns one row per
+  footprint and cell. Each footprint is cut along the grid's cell edges, and
+  each piece is counted the way `assign_population` counts a footprint, so
+  each footprint's rows add up to its `assign_population` total, to within
+  about one millionth. Callers no longer
+  need to cut regions with grid cells themselves, which left lines and points
+  that had to be cleaned up (#258).
+
 ### Fixed
 
 - Make the error for non-polygon footprint shapes give advice that works: lines

@@ -5,6 +5,8 @@ The public API is kept small on purpose.
 ```{eval-rst}
 .. autofunction:: population_exposure.assign_population
 
+.. autofunction:: population_exposure.assign_population_by_cell
+
 .. autoclass:: population_exposure.PopulationGrid
    :members: close, closed
 

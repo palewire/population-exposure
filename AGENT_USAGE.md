@@ -12,6 +12,18 @@ instructions, see `AGENTS.md`. For examples and details, see the
   from a raster path, `PopulationGrid`, or a `source-id:YYYY` choice. Plain
   tables are not footprints. To add population to a table of grid cells, merge
   it with `sum_population_to_grid()` output using `pandas.merge`.
+- To split each region's people across the cells of a grid, such as a grid of
+  weather data, use `assign_population_by_cell(footprint, population,
+  grid=...)`. Do not cut the shapes with the grid yourself. `grid` is
+  required: a cell size in degrees, such as `grid=0.25`, gives `longitude` and
+  `latitude` labels that merge exactly with `sum_population_to_grid()` output
+  for the same cell size and `longitude_range`; an xarray `DataArray`, such as
+  one day of the weather data, uses its own cells and labels. It returns one
+  row per region and cell, indexed by the region's own label. Each region is
+  cut along the grid's cell edges, and each piece is counted the way
+  `assign_population` counts a footprint. Each region's
+  rows add up to its `assign_population` total, to within about one
+  millionth.
 - Use `populations.list()` to see sources and available years, and
   `populations.info("source-id:YYYY")` to check a particular choice. Record
   the source and year, and distinguish residential estimates from ambient
