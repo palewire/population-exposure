@@ -2,10 +2,11 @@
 
 A common job is to share the weather in each grid cell, such as heat or rain,
 among the regions it touches. That needs the people in each region and each
-grid cell. This module measures each footprint's share of every population
-pixel the way ``assign_population`` does, and sorts those shares into the grid
-cells of ``sum_population_to_grid``. So a footprint's rows add up to its
-``assign_population`` total, and the labels merge exactly with the grid table.
+grid cell. This module cuts each footprint along the cell edges of
+``sum_population_to_grid``, or of a grid the caller passes in, and counts each
+piece the way ``assign_population`` counts a footprint. So a footprint's rows
+add up to its ``assign_population`` total, and the labels merge exactly with
+the grid table.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import math
 from dataclasses import dataclass
 from numbers import Real
 from os import PathLike
-from typing import TYPE_CHECKING, ClassVar, Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 import geopandas as gpd
 import numpy as np
@@ -22,11 +23,11 @@ import pandas as pd
 import shapely
 import xarray as xr
 from exactextract import exact_extract
+from exactextract.feature import Feature, FeatureSource
 from rasterio.io import DatasetReader
 
 from population_exposure._assignment_kinds import AssignmentOptions
 from population_exposure._coverage import (
-    DATA_COMPLETE_TOLERANCE,
     MAX_CELLS_IN_MEMORY,
     MaskedPopulationSource,
     RasterCoverage,
@@ -43,150 +44,262 @@ from population_exposure._data_array import (
 from population_exposure._errors import PartialCoverageError
 from population_exposure._geodesic import SurfaceCoverage
 from population_exposure._vector_checks import (
+    _ROW_ID,
     COVERAGE_COMPLETE_COLUMN,
     COVERAGE_FRACTION_COLUMN,
     DATA_COMPLETE_COLUMN,
     DATA_FRACTION_COLUMN,
+    FeatureAudit,
 )
 from population_exposure.grid_sum import GridOptions, LongitudeRange, _CellLayout
 from population_exposure.vector import _PreparedFootprints
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable, Mapping
+    from collections.abc import Hashable, Iterator, Mapping
 
     from shapely.geometry.base import BaseGeometry
 
     from population_exposure.grid import PopulationSource
 
-# A pixel edge and a cell edge closer than this share of a pixel's width are
-# treated as the same line. World rasters store their pixel size with a little
-# rounding: LandScan stops 1.4e-8 degrees short of 180, so its pixel edges near
-# the date line drift about 2e-6 of a pixel from the quarter-degree edges they
-# are meant to sit on. The pixel's whole share still goes to the footprint.
-_SAME_EDGE = 1e-5
-
-# The row sums of a footprint may differ from its direct total by no more than
-# this share of the total. Any larger gap means something went wrong.
+# The pieces of a footprint must add up to its area on the grid to within this
+# share of that area. Cutting keeps every bit of area, so a bigger gap means
+# something went wrong.
 _SELF_CHECK_TOLERANCE = 1e-6
 
-# The largest number just below 1. It stops a share that is not complete from
-# rounding up to a complete-looking 1.0.
-_JUST_BELOW_ONE = float(np.nextafter(1.0, 0.0))
-
-# Ask exactextract to keep pixels without data, marking their values as NaN,
-# so each row knows how much of its area has no data.
-_PIXEL_OPERATIONS = [
-    "cell_id(default_value=nan)",
-    "coverage(default_value=nan)",
-    "values(default_value=nan)",
-    "sum",
-    "count",
-]
-_PIECE_ID = "__population_exposure_piece__"
+# Read the raster once, block by block, and measure every piece on each
+# block. With many small pieces this is several times quicker than reading
+# the raster again for each piece.
+_STRATEGY = "raster-sequential"
 
 
-def _expand(count: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Repeat each position ``count`` times, and number the repeats.
+class _PieceFeature(Feature):
+    """One piece, handed to exactextract as well-known binary (WKB).
 
-    Args:
-        count: How many entries each position gets.
-
-    Returns:
-        tuple[numpy.ndarray, numpy.ndarray]: The position of each entry, and
-        its number among that position's entries, from 0.
-
-    Examples:
-        >>> which, step = _expand(np.array([2, 0, 3]))
-        >>> which.tolist(), step.tolist()
-        ([0, 0, 2, 2, 2], [0, 1, 0, 1, 2])
+    Attributes:
+        number: The piece's position, returned as its ``_ROW_ID``.
+        wkb: The piece's shape as WKB.
     """
-    which = np.repeat(np.arange(len(count)), count)
-    return which, np.arange(len(which)) - np.repeat(np.cumsum(count) - count, count)
+
+    number: int
+    wkb: bytes
+
+    def __init__(self, number: int, wkb: bytes) -> None:
+        """Remember the piece.
+
+        Args:
+            number: The piece's position.
+            wkb: The piece's shape as WKB.
+
+        Examples:
+            >>> _PieceFeature(3, shapely.to_wkb(shapely.box(0, 0, 1, 1))).number
+            3
+        """
+        Feature.__init__(self)
+        self.number = number
+        self.wkb = wkb
+
+    def geometry(self) -> bytes:
+        """Return the shape.
+
+        Returns:
+            bytes: The shape as WKB.
+
+        Examples:
+            >>> _PieceFeature(0, b"wkb").geometry()
+            b'wkb'
+        """
+        return self.wkb
+
+    def get(self, name: str) -> int:
+        """Return the piece's position, the only field it has.
+
+        Args:
+            name: The field name, always ``_ROW_ID``.
+
+        Returns:
+            int: The piece's position.
+
+        Examples:
+            >>> _PieceFeature(3, b"wkb").get(_ROW_ID)
+            3
+        """
+        return self.number
+
+    def fields(self) -> list[str]:
+        """List the piece's fields.
+
+        Returns:
+            list[str]: Just ``_ROW_ID``.
+
+        Examples:
+            >>> _PieceFeature(3, b"wkb").fields() == [_ROW_ID]
+            True
+        """
+        return [_ROW_ID]
+
+
+class _PieceSource(FeatureSource):
+    """Hand pieces to exactextract as WKB.
+
+    GeoPandas hands each shape over as GeoJSON built in Python, which takes
+    most of the time when there are many small pieces. WKB is made for all
+    the pieces at once.
+
+    Attributes:
+        wkbs: Each piece's shape as WKB.
+        wkt: The coordinate system, as WKT.
+    """
+
+    wkbs: np.ndarray
+    wkt: str
+
+    def __init__(self, shapes: np.ndarray, wkt: str) -> None:
+        """Turn the pieces into WKB.
+
+        Args:
+            shapes: The pieces.
+            wkt: Their coordinate system, as WKT.
+
+        Examples:
+            >>> _PieceSource(np.array([shapely.box(0, 0, 1, 1)]), "").count()
+            1
+        """
+        super().__init__()
+        self.wkbs = shapely.to_wkb(shapes)
+        self.wkt = wkt
+
+    def count(self) -> int:
+        """Count the pieces.
+
+        Returns:
+            int: The number of pieces.
+
+        Examples:
+            >>> _PieceSource(np.array([]), "").count()
+            0
+        """
+        return len(self.wkbs)
+
+    def __iter__(self) -> Iterator[_PieceFeature]:
+        """Hand over the pieces in order.
+
+        Yields:
+            _PieceFeature: Each piece, numbered from 0.
+
+        Examples:
+            >>> [
+            ...     f.number
+            ...     for f in _PieceSource(np.array([shapely.box(0, 0, 1, 1)]), "")
+            ... ]
+            [0]
+        """
+        for number, wkb in enumerate(self.wkbs):
+            yield _PieceFeature(number, wkb)
+
+    def srs_wkt(self) -> str:
+        """Return the coordinate system.
+
+        Returns:
+            str: The coordinate system, as WKT.
+
+        Examples:
+            >>> _PieceSource(np.array([]), "WKT").srs_wkt()
+            'WKT'
+        """
+        return self.wkt
 
 
 @dataclass(frozen=True, slots=True)
-class _AxisShares:
-    """How the pixels along one direction of a raster fall into grid cells.
-
-    Pixels and cells are rectangles lined up with the axes, so each direction
-    is worked out on its own. Each pixel gets one entry for every cell it
-    reaches into. Entries run pixel by pixel, counting from the low end.
+class _Edges:
+    """The cell edges along one direction of the grid, in increasing order.
 
     Attributes:
-        start: Pixel ``p`` owns entries ``start[p]`` up to ``start[p + 1]``.
-        cell: The cell of each entry.
-        share: The share of the pixel's width in that cell, from 0 to 1. A
-            pixel's shares add up to 1.
-        low: Where the pixel's part in that cell begins, in raster units.
-        high: Where that part ends.
+        edges: Every edge, from the smallest to the largest. Stretch ``i`` runs
+            from ``edges[i]`` to ``edges[i + 1]``.
+        cell: The cell column or row of each stretch, or -1 for a stretch that
+            belongs to no cell, such as the gap between the two ends of a
+            regional grid that wraps around the date line.
     """
 
-    start: np.ndarray
+    edges: np.ndarray
     cell: np.ndarray
-    share: np.ndarray
-    low: np.ndarray
-    high: np.ndarray
 
     @classmethod
     def build(
         cls,
-        edges: np.ndarray,
-        stretch_low: np.ndarray,
-        stretch_high: np.ndarray,
-        stretch_cell: np.ndarray,
-    ) -> _AxisShares:
-        """Work out which cells each pixel reaches into.
-
-        A sliver of a cell thinner than ``_SAME_EDGE`` of a pixel is left out,
-        unless the pixel reaches the grid only by such slivers. Each pixel's
-        parts on the grid share the whole pixel, so no one is lost where a
-        pixel hangs past the grid's edge.
+        low: np.ndarray,
+        high: np.ndarray,
+        cell: np.ndarray,
+        *,
+        start: float,
+        stop: float,
+    ) -> _Edges:
+        """Line up the stretches of cells, cut to the population raster.
 
         Args:
-            edges: The pixel edges in increasing order, one more than the
-                number of pixels.
-            stretch_low: Where each stretch of cell begins. A cell that wraps
-                around the date line has two stretches, one at each end.
-            stretch_high: Where each stretch ends. Stretches must not overlap.
-            stretch_cell: The cell each stretch belongs to.
+            low: Where each stretch of cell begins.
+            high: Where each stretch ends. Stretches must not overlap, apart
+                from rounding.
+            cell: The cell each stretch belongs to.
+            start: The raster's low edge in this direction.
+            stop: The raster's high edge.
 
         Returns:
-            _AxisShares: The entries for every pixel.
+            _Edges: The stretches in order, with any gaps between them marked.
 
         Examples:
-            >>> shares = _AxisShares.build(
-            ...     np.array([0.0, 1.0, 2.0, 3.0]),
-            ...     np.array([0.0, 1.5]),
-            ...     np.array([1.5, 3.0]),
-            ...     np.array([0, 1]),
+            >>> edges = _Edges.build(
+            ...     np.array([2.0, 0.0]),
+            ...     np.array([3.0, 1.0]),
+            ...     np.array([1, 0]),
+            ...     start=0.5,
+            ...     stop=4.0,
             ... )
-            >>> shares.cell.tolist(), shares.share.tolist()
-            ([0, 0, 1, 1], [1.0, 0.5, 0.5, 1.0])
+            >>> edges.edges.tolist(), edges.cell.tolist()
+            ([0.5, 1.0, 2.0, 3.0], [0, -1, 1])
         """
-        order = np.argsort(stretch_low, kind="stable")
-        lows = np.asarray(stretch_low, dtype="float64")[order]
-        highs = np.asarray(stretch_high, dtype="float64")[order]
-        left, right = edges[:-1], edges[1:]
-        first = np.searchsorted(highs, left, side="right")
-        last = np.searchsorted(lows, right, side="left") - 1
-        pixel, step = _expand(np.clip(last - first + 1, 0, None))
-        stretch = first[pixel] + step
-        low = np.maximum(lows[stretch], left[pixel])
-        high = np.minimum(highs[stretch], right[pixel])
-        share = (high - low) / (right - left)[pixel]
-        big = share > _SAME_EDGE
-        has_big = np.bincount(pixel, weights=big, minlength=len(left)) > 0
-        keep = (share > 0) & (big | ~has_big[pixel])
-        pixel, share = pixel[keep], share[keep]
-        counts = np.bincount(pixel, minlength=len(left))
-        totals = np.bincount(pixel, weights=share, minlength=len(left))
-        return cls(
-            start=np.concatenate([[0], np.cumsum(counts)]).astype(np.int64),
-            cell=np.asarray(stretch_cell, dtype=np.int64)[order][stretch[keep]],
-            share=share / totals[pixel],
-            low=low[keep],
-            high=high[keep],
+        low = np.clip(np.asarray(low, dtype="float64"), start, stop)
+        high = np.clip(np.asarray(high, dtype="float64"), start, stop)
+        keep = high > low
+        if not keep.any():
+            return cls(np.array([start, stop]), np.array([-1]))
+        order = np.argsort(low[keep], kind="stable")
+        low, high, cell = low[keep][order], high[keep][order], cell[keep][order]
+        edges = [float(low[0])]
+        cells: list[int] = []
+        for position, end in enumerate(high):
+            cells.append(int(cell[position]))
+            following = low[position + 1] if position + 1 < len(low) else end
+            # Stretches that meet, give or take rounding, share one edge.
+            if following - end > 1e-9:
+                edges.append(float(end))
+                cells.append(-1)
+            edges.append(float(following))
+        return cls(np.array(edges), np.array(cells, dtype=np.int64))
+
+    def span(self, low: np.ndarray, high: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Find the stretches that reach from ``low`` to ``high``.
+
+        Args:
+            low: The low end of each range.
+            high: The high end of each range.
+
+        Returns:
+            tuple[numpy.ndarray, numpy.ndarray]: The first stretch of each
+            range, and one past its last stretch. Each range gets at least one.
+
+        Examples:
+            >>> edges = _Edges(np.array([0.0, 1.0, 2.0, 3.0]), np.array([0, 1, 2]))
+            >>> first, stop = edges.span(np.array([1.0, 0.5]), np.array([2.0, 2.5]))
+            >>> first.tolist(), stop.tolist()
+            ([1, 0], [2, 3])
+        """
+        count = len(self.cell)
+        first = np.clip(
+            np.searchsorted(self.edges, low, side="right") - 1, 0, count - 1
         )
+        stop = np.clip(np.searchsorted(self.edges, high, side="left"), first + 1, count)
+        return first, stop
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,10 +378,11 @@ class CellGrid:
     def from_data_array(cls, raster: DatasetReader, array: xr.DataArray) -> CellGrid:
         """Lay out the grid of an xarray ``DataArray``, such as a day of weather.
 
-        Only the array's layout is used, never its values. Each cell's edges
-        sit halfway between its center and its neighbors' centers, and its
-        labels are the array's own coordinate values, so the result merges
-        with the array's table without rounding.
+        Only the array's layout is used, never its values. The cell edges come
+        from the grid's checked origin and cell size, read the way
+        ``assign_population`` reads a DataArray footprint. The labels are the
+        array's own coordinate values, so the result merges with the array's
+        table without rounding.
 
         Args:
             raster: The open population raster, in longitude and latitude.
@@ -329,11 +443,11 @@ class CellGrid:
                 f"system, {raster.crs.to_string()}, but it uses "
                 f"{crs.to_string()}."
             )
-        x_centers = x_axis.centers.astype("float64")
-        x_edges = np.concatenate(
-            [[x_centers[0] - x_step / 2], (x_centers[:-1] + x_centers[1:]) / 2]
-            + [[x_centers[-1] + x_step / 2]]
-        )
+        # The edges come from the checked origin and cell size, not from the
+        # centers, which float32 storage can round by more than the allowance
+        # at the raster's edge.
+        x_edges = transform.c + np.arange(len(x_axis.centers) + 1) * x_step
+        y_edges = transform.f + np.arange(len(y_axis.centers) + 1) * y_step
         # Coordinates stored as float32 can make a whole-world grid look a hair
         # wider or narrower than 360 degrees. Within the spacing check's own
         # allowance, it is one full turn, so end it exactly one turn after it
@@ -347,11 +461,6 @@ class CellGrid:
             )
         if abs(overshoot) <= allowance:
             x_edges[-1] = x_edges[0] + 360.0
-        y_centers = y_axis.centers.astype("float64")
-        y_edges = np.concatenate(
-            [[y_centers[0] - y_step / 2], (y_centers[:-1] + y_centers[1:]) / 2]
-            + [[y_centers[-1] + y_step / 2]]
-        )
         west, _, east, _ = raster.bounds
         lows, highs, cells = cls._wrap(
             np.column_stack([x_edges[:-1], x_edges[1:]]), west=west, east=east
@@ -438,392 +547,287 @@ class CellGrid:
         return outline
 
 
-class _CellBreakdown:
-    """Measure each footprint's share of every pixel and sort it into cells.
-
-    Exactextract measures the share of each pixel a footprint covers, as
-    ``assign_population`` does. A pixel inside one cell gives all of that share
-    to the cell. A pixel that a cell edge cuts is shared by the width and
-    height on each side of the edge. Where the footprint's own edge also cuts
-    that pixel, the footprint may cover more of one side than the other, so the
-    share is split by the footprint's true area on each side instead.
-
-    A footprint whose bounding box holds more than ``pixels_per_piece`` pixels
-    is cut into square tiles along pixel edges first, so memory stays in check.
+@dataclass(frozen=True, slots=True)
+class _Pieces:
+    """Footprints cut along the cell edges, with one piece per footprint and cell.
 
     Attributes:
-        pixels_per_piece: The most pixels a piece's bounding box may hold
-            before it is cut into tiles, and roughly the most pixels measured
-            in one call to exactextract.
-
-    Examples:
-        >>> _CellBreakdown.pixels_per_piece
-        4000000
+        owner: The footprint row each piece came from.
+        row: The cell row of each piece, counting from the north.
+        column: The cell column of each piece, counting from the smallest label.
+        shapes: The pieces, in the population raster's coordinate system.
     """
 
-    pixels_per_piece: ClassVar[int] = 4_000_000
+    owner: np.ndarray
+    row: np.ndarray
+    column: np.ndarray
+    shapes: np.ndarray
 
-    def __init__(
-        self, geometries: list[BaseGeometry], raster: DatasetReader, grid: CellGrid
-    ) -> None:
-        """Remember the shapes and the raster, and line up pixels with cells.
+    @classmethod
+    def cut(
+        cls, geometries: np.ndarray, grid: CellGrid, raster: DatasetReader
+    ) -> _Pieces:
+        """Cut each footprint along the cell edges until each piece fits one cell.
+
+        Each shape is cut in two at the middle cell edge of the cells it
+        reaches, again and again, so a shape over ``n`` cells takes about
+        ``log2(n)`` rounds of cuts. Only the part of each shape on both the
+        grid and the population raster is kept.
 
         Args:
             geometries: One shape per footprint row, on the population grid.
+            grid: The grid cells.
             raster: The open population raster.
-            grid: The grid cells to sort people into.
-
-        Raises:
-            ValueError: If the raster's rows do not run from north to south, or
-                the grid has too many cells to number them all.
-
-        Examples:
-            >>> _CellBreakdown.__init__.__name__
-            '__init__'
-        """
-        transform = raster.transform
-        if transform.a <= 0 or transform.e >= 0:
-            raise ValueError(
-                "The population raster's columns must run from west to east and "
-                "its rows from north to south."
-            )
-        self.geometries = geometries
-        self.raster = raster
-        self.column_count = len(grid.x_labels)
-        self.cell_count = self.column_count * len(grid.y_labels)
-        if self.cell_count * max(len(geometries), 1) >= 2**62:
-            raise ValueError(
-                "The grid has too many cells to break this many footprints "
-                "down by cell. Use a larger cell size."
-            )
-        x_edges = transform.c + np.arange(raster.width + 1) * transform.a
-        y_edges = (transform.f + np.arange(raster.height + 1) * transform.e)[::-1]
-        self.columns = _AxisShares.build(x_edges, grid.x_low, grid.x_high, grid.x_cell)
-        self.rows = _AxisShares.build(
-            y_edges, grid.y_low, grid.y_high, np.arange(len(grid.y_labels))
-        )
-
-    def measure(self) -> tuple[pd.DataFrame, np.ndarray]:
-        """Measure every footprint and add up its people in each cell.
 
         Returns:
-            tuple[pandas.DataFrame, numpy.ndarray]: One row per footprint and
-            cell with ``owner``, ``row``, ``column``, ``people``, ``area`` and
-            ``data_area``, in footprint order and then grid order. Areas are in
-            pixels. Then each footprint's count of pixels with data, from
-            exactextract, as ``assign_population`` counts it.
-
-        Raises:
-            RuntimeError: If any footprint's rows differ from its direct total
-                by more than ``_SELF_CHECK_TOLERANCE`` of the total.
+            _Pieces: The pieces, in footprint order, then from north to south,
+            then from the smallest label to the largest.
 
         Examples:
-            >>> breakdown.measure()  # doctest: +SKIP
+            >>> import rasterio
+            >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
+            ...     _Pieces.cut(np.array([box(0, 0, 1, 1)]), grid, raster)
         """
-        owner, shapes = self._pieces()
-        size = self._box_pixels(shapes)
-        batch = (np.cumsum(size) - size) // self.pixels_per_piece
-        found: list[pd.DataFrame] = []
-        totals = np.zeros(len(self.geometries))
-        counted = np.zeros(len(self.geometries))
-        for chosen in np.split(
-            np.arange(len(shapes)), np.flatnonzero(np.diff(batch)) + 1
-        ):
-            if len(chosen):
-                rows, summed, count = self._measure_batch(owner[chosen], shapes[chosen])
-                found.append(rows)
-                np.add.at(totals, owner[chosen], summed)
-                np.add.at(counted, owner[chosen], count)
-        empty = pd.DataFrame({"people": [], "area": [], "data_area": []})
-        added = pd.concat(found).groupby(level=0).sum() if found else empty
-        added = added[added["area"] > 0]
-        key = added.index.to_numpy(dtype=np.int64)
-        owners, cell = np.divmod(key, self.cell_count)
-        frame = pd.DataFrame(
-            {
-                "owner": owners,
-                "row": cell // self.column_count,
-                "column": cell % self.column_count,
-                "people": added["people"].to_numpy(dtype="float64"),
-                "area": added["area"].to_numpy(dtype="float64"),
-                "data_area": added["data_area"].to_numpy(dtype="float64"),
-            }
+        west, south, east, north = raster.bounds
+        across = _Edges.build(
+            grid.x_low, grid.x_high, grid.x_cell, start=west, stop=east
         )
-        sums = np.bincount(
-            owners, weights=frame["people"].to_numpy(), minlength=len(totals)
+        down = _Edges.build(
+            grid.y_low,
+            grid.y_high,
+            np.arange(len(grid.y_labels)),
+            start=south,
+            stop=north,
         )
-        allowed = _SELF_CHECK_TOLERANCE * np.maximum(np.abs(totals), 1.0)
-        wrong = np.flatnonzero(np.abs(sums - totals) > allowed)
-        if len(wrong):
-            first = int(wrong[0])
-            raise RuntimeError(
-                "The rows for a footprint do not add up to its direct total: "
-                f"row position {first} has {sums[first]:.12g} in its rows but "
-                f"{totals[first]:.12g} in total. Please report this as a bug."
+        owner = np.arange(len(geometries), dtype=np.int64)
+        # The stretches each piece may reach: first and stop along x, then y.
+        reach = np.tile([0, len(across.cell), 0, len(down.cell)], (len(owner), 1))
+        shapes = cls._clip(geometries, reach, across, down)
+        found: list[tuple[np.ndarray, np.ndarray]] = []
+        while len(shapes):
+            keep = shapely.area(shapes) > 0
+            owner, shapes, reach = owner[keep], shapes[keep], reach[keep]
+            # Leave out the stretches a piece does not reach.
+            bounds = shapely.bounds(shapes).reshape(-1, 4)
+            for axis, edges in ((0, across), (2, down)):
+                first, stop = edges.span(bounds[:, axis // 2], bounds[:, axis // 2 + 2])
+                reach[:, axis] = np.maximum(reach[:, axis], first)
+                reach[:, axis + 1] = np.maximum(
+                    np.minimum(reach[:, axis + 1], stop), reach[:, axis] + 1
+                )
+            size = reach[:, [1, 3]] - reach[:, [0, 2]]
+            done = (size == 1).all(axis=1)
+            found.append(
+                (np.column_stack([owner, reach[:, [2, 0]]])[done], shapes[done])
             )
-        return frame, counted
+            owner, shapes, reach, size = (
+                owner[~done],
+                shapes[~done],
+                reach[~done],
+                size[~done],
+            )
+            # Cut the longer way, at the middle edge, into a low and a high half.
+            axis = np.where(size[:, 0] >= size[:, 1], 0, 2)
+            rows = np.arange(len(owner))
+            middle = (reach[rows, axis] + reach[rows, axis + 1]) // 2
+            low, high = reach.copy(), reach.copy()
+            low[rows, axis + 1] = middle
+            high[rows, axis] = middle
+            owner = np.concatenate([owner, owner])
+            reach = np.concatenate([low, high])
+            shapes = cls._clip(np.concatenate([shapes, shapes]), reach, across, down)
+        where = np.concatenate(
+            [np.empty((0, 3), dtype=np.int64)] + [f[0] for f in found]
+        )
+        pieces = np.concatenate([np.empty(0, dtype=object)] + [f[1] for f in found])
+        owner, row, column = (
+            where[:, 0],
+            down.cell[where[:, 1]],
+            across.cell[where[:, 2]],
+        )
+        keep = (row >= 0) & (column >= 0)
+        return cls._tidy(owner[keep], row[keep], column[keep], pieces[keep])
 
-    def _box_pixels(self, shapes: np.ndarray) -> np.ndarray:
-        """Count roughly how many pixels each shape's bounding box holds.
+    @staticmethod
+    def _clip(
+        shapes: np.ndarray, reach: np.ndarray, across: _Edges, down: _Edges
+    ) -> np.ndarray:
+        """Cut each shape to the rectangle of stretches it may reach.
 
         Args:
             shapes: The shapes.
+            reach: The first and stop stretch along x, then along y, for each
+                shape.
+            across: The edges along x.
+            down: The edges along y.
 
         Returns:
-            numpy.ndarray: One count per shape, padded by one pixel on each side.
+            numpy.ndarray: The cut shapes, which may be empty.
 
         Examples:
-            >>> breakdown._box_pixels(np.array([box(0, 0, 1, 1)]))  # doctest: +SKIP
-            array([9.])
+            >>> edges = _Edges(np.array([0.0, 1.0, 2.0]), np.array([0, 1]))
+            >>> cut = _Pieces._clip(
+            ...     np.array([shapely.box(0, 0, 2, 2)]),
+            ...     np.array([[1, 2, 0, 2]]),
+            ...     edges,
+            ...     edges,
+            ... )
+            >>> cut[0].bounds
+            (1.0, 0.0, 2.0, 2.0)
         """
-        bounds = shapely.bounds(shapes).reshape(-1, 4)
-        transform = self.raster.transform
-        across = np.ceil((bounds[:, 2] - bounds[:, 0]) / transform.a) + 2
-        down = np.ceil((bounds[:, 3] - bounds[:, 1]) / -transform.e) + 2
-        return across * down
+        x, y = across.edges, down.edges
+        clipped = np.empty(len(shapes), dtype=object)
+        clipped[:] = [
+            shapely.clip_by_rect(shape, x[x0], y[y0], x[x1], y[y1])
+            for shape, (x0, x1, y0, y1) in zip(shapes, reach, strict=True)
+        ]
+        return clipped
 
-    def _pieces(self) -> tuple[np.ndarray, np.ndarray]:
-        """Keep each footprint whole, and cut only the big ones into tiles.
+    @classmethod
+    def _tidy(
+        cls, owner: np.ndarray, row: np.ndarray, column: np.ndarray, shapes: np.ndarray
+    ) -> _Pieces:
+        """Repair the pieces, join the ones in the same cell, and put them in order.
 
-        Tiles follow pixel edges, so no pixel is shared between two tiles of
-        one footprint.
-
-        Returns:
-            tuple[numpy.ndarray, numpy.ndarray]: The footprint row each piece
-            came from, and the pieces, in footprint order.
-
-        Examples:
-            >>> breakdown._pieces()  # doctest: +SKIP
-        """
-        shapes = np.empty(len(self.geometries), dtype=object)
-        shapes[:] = self.geometries
-        owner = np.flatnonzero(shapely.area(shapes) > 0)
-        shapes = shapes[owner]
-        big = self._box_pixels(shapes) > self.pixels_per_piece
-        if not big.any():
-            return owner, shapes
-        transform = self.raster.transform
-        width, height = transform.a, -transform.e
-        side = max(1, math.isqrt(self.pixels_per_piece))
-        owners: list[int] = []
-        pieces: list[BaseGeometry] = []
-        for who, shape, cut in zip(owner, shapes, big, strict=True):
-            tiles = [shape]
-            if cut:
-                west, south, east, north = shape.bounds
-                columns = np.arange(
-                    math.floor((west - transform.c) / width),
-                    math.ceil((east - transform.c) / width) + side,
-                    side,
-                )
-                rows = np.arange(
-                    math.floor((transform.f - north) / height),
-                    math.ceil((transform.f - south) / height) + side,
-                    side,
-                )
-                x = transform.c + columns * width
-                y = transform.f - rows * height
-                left, top = np.meshgrid(x[:-1], y[:-1])
-                right, bottom = np.meshgrid(x[1:], y[1:])
-                cuts = shapely.intersection(
-                    shape, shapely.box(left, bottom, right, top).ravel()
-                )
-                tiles = [
-                    shapely.MultiPolygon(parts)
-                    for parts in map(AntimeridianSplitter._polygonal_parts, cuts)
-                    if parts
-                ]
-            pieces.extend(tiles)
-            owners.extend([int(who)] * len(tiles))
-        kept = np.empty(len(pieces), dtype=object)
-        kept[:] = pieces
-        return np.asarray(owners, dtype=np.int64), kept
-
-    def _measure_batch(
-        self, owner: np.ndarray, shapes: np.ndarray
-    ) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
-        """Measure some pieces and sort their pixel shares into cells.
+        Cutting can leave a piece that is not a valid shape, so those are
+        repaired and only their polygon parts kept. A cell column that wraps
+        around the end of the raster gets a piece at each end, and those two
+        become one piece.
 
         Args:
             owner: The footprint row of each piece.
+            row: The cell row of each piece.
+            column: The cell column of each piece.
             shapes: The pieces.
 
         Returns:
-            tuple[pandas.DataFrame, numpy.ndarray, numpy.ndarray]: The
-            ``people``, ``area`` and ``data_area`` for each footprint and cell,
-            indexed by footprint position times the number of cells plus the
-            cell number. Then each piece's direct total and count of pixels
-            with data.
-
-        Raises:
-            RuntimeError: If exactextract does not return every piece once.
+            _Pieces: One piece per footprint and cell, in footprint order, then
+            row, then column.
 
         Examples:
-            >>> breakdown._measure_batch(owner, shapes)  # doctest: +SKIP
+            >>> pieces = _Pieces._tidy(
+            ...     np.array([0, 0]),
+            ...     np.array([0, 0]),
+            ...     np.array([1, 1]),
+            ...     np.array([shapely.box(0, 0, 1, 1), shapely.box(5, 0, 6, 1)]),
+            ... )
+            >>> pieces.shapes[0].geom_type, pieces.shapes[0].area
+            ('MultiPolygon', 2.0)
         """
-        targets = gpd.GeoDataFrame(
-            {_PIECE_ID: np.arange(len(shapes), dtype=np.int64)},
-            geometry=list(shapes),
-            crs=self.raster.crs,
-        )
-        found = cast(
-            "pd.DataFrame",
-            exact_extract(
-                MaskedPopulationSource(self.raster),
-                targets,
-                _PIXEL_OPERATIONS,
-                include_cols=_PIECE_ID,
-                output="pandas",
-                strategy="feature-sequential",
-                max_cells_in_memory=MAX_CELLS_IN_MEMORY,
-            ),
-        ).sort_values(_PIECE_ID, kind="stable")
-        if not np.array_equal(found[_PIECE_ID], np.arange(len(shapes))):
-            raise RuntimeError("Exactextract did not return every piece exactly once.")
-        piece = np.repeat(
-            np.arange(len(shapes)), [len(item) for item in found["cell_id"]]
-        )
-        ids = np.concatenate(list(found["cell_id"])).astype(np.int64)
-        coverage = np.concatenate(list(found["coverage"])).astype("float64")
-        values = np.concatenate(list(found["values"])).astype("float64")
-        which, cell, weight = self._split(ids, coverage, shapes, piece)
-        missing = np.isnan(values[which])
-        codes, keys = pd.factorize(owner[piece[which]] * self.cell_count + cell)
-        rows = pd.DataFrame(
-            {
-                name: np.bincount(codes, weights=part, minlength=len(keys))
-                for name, part in (
-                    ("people", weight * np.where(missing, 0.0, values[which])),
-                    ("area", weight),
-                    ("data_area", np.where(missing, 0.0, weight)),
+        polygons = np.isin(shapely.get_type_id(shapes), [3, 6])
+        for position in np.flatnonzero(~polygons | ~shapely.is_valid(shapes)):
+            shapes[position] = shapely.MultiPolygon(
+                AntimeridianSplitter._polygonal_parts(
+                    shapely.make_valid(shapes[position])
                 )
-            },
-            index=keys,
-        )
-        summed = np.nan_to_num(found["sum"].to_numpy(dtype="float64"))
-        count = np.nan_to_num(found["count"].to_numpy(dtype="float64"))
-        return rows, summed, count
+            )
+        keep = shapely.area(shapes) > 0
+        order = np.lexsort((column[keep], row[keep], owner[keep]))
+        key = np.column_stack([owner, row, column])[keep][order]
+        shapes = shapes[keep][order]
+        new = np.ones(len(key), dtype=bool)
+        new[1:] = (np.diff(key, axis=0) != 0).any(axis=1)
+        starts = np.flatnonzero(new)
+        stops = np.append(starts[1:], len(key))[: len(starts)]
+        for first, stop in zip(starts, stops, strict=True):
+            if stop - first > 1:
+                shapes[first] = shapely.MultiPolygon(
+                    list(shapely.get_parts(shapes[first:stop]))
+                )
+        return cls(key[starts, 0], key[starts, 1], key[starts, 2], shapes[starts])
 
-    def _split(
-        self,
-        ids: np.ndarray,
-        coverage: np.ndarray,
-        shapes: np.ndarray,
-        piece: np.ndarray,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Give each pixel's covered share to the cells it falls in.
-
-        The footprint shapes were already cut to the grid, so their covered
-        share lies on the grid.
+    def check_area(self, expected: np.ndarray, pixel_area: float) -> None:
+        """Make sure each footprint's pieces add up to its area on the grid.
 
         Args:
-            ids: Each pixel's number in the raster, row by row.
-            coverage: The share of each pixel the footprint covers.
-            shapes: The footprint pieces.
-            piece: The piece each pixel was measured for.
+            expected: Each footprint's area on both the grid and the raster.
+            pixel_area: The area of one population pixel.
 
-        Returns:
-            tuple[numpy.ndarray, numpy.ndarray, numpy.ndarray]: For each part
-            of a pixel in a cell, the pixel's position, the cell number (row
-            times the number of columns, plus column) and the covered share of
-            a pixel.
+        Raises:
+            RuntimeError: If a footprint's pieces differ from its area by more
+                than ``_SELF_CHECK_TOLERANCE`` of that area, or of a pixel for
+                a footprint smaller than a pixel.
 
         Examples:
-            >>> breakdown._split(ids, coverage, shapes, piece)  # doctest: +SKIP
+            >>> pieces = _Pieces._tidy(
+            ...     np.array([0]),
+            ...     np.array([0]),
+            ...     np.array([0]),
+            ...     np.array([shapely.box(0, 0, 1, 1)]),
+            ... )
+            >>> pieces.check_area(np.array([1.0]), 1.0)
         """
-        columns, rows = self.columns, self.rows
-        pixel_row, x = np.divmod(ids, self.raster.width)
-        y = self.raster.height - 1 - pixel_row
-        across = np.diff(columns.start)[x]
-        parts = across * np.diff(rows.start)[y]
-        # Most pixels lie in one cell and give it their whole covered share.
-        # The others get one entry for each cell they reach into.
-        one = np.flatnonzero(parts == 1)
-        multi = np.flatnonzero(parts > 1)
-        entry, step = _expand(parts[multi])
-        many = multi[entry]
-        column = columns.start[x[many]] + step % across[many]
-        row = rows.start[y[many]] + step // across[many]
-        weight = columns.share[column] * rows.share[row] * coverage[many]
-        border = np.flatnonzero(coverage[many] < 1.0)
-        if len(border):
-            # Measure the footprint's true area in each part of a border pixel,
-            # then scale the parts to add up to the share exactextract measured.
-            # A footprint in a sliver too thin to measure keeps the split by
-            # width and height.
-            edge_column, edge_row = column[border], row[border]
-            area = shapely.area(
-                shapely.intersection(
-                    shapes[piece[many[border]]],
-                    shapely.box(
-                        columns.low[edge_column],
-                        rows.low[edge_row],
-                        columns.high[edge_column],
-                        rows.high[edge_row],
-                    ),
-                )
+        added = np.bincount(
+            self.owner, weights=shapely.area(self.shapes), minlength=len(expected)
+        )
+        allowed = _SELF_CHECK_TOLERANCE * np.maximum(expected, pixel_area)
+        wrong = np.flatnonzero(np.abs(added - expected) > allowed)
+        if len(wrong):
+            first = int(wrong[0])
+            raise RuntimeError(
+                "The pieces of a footprint do not add up to its area: row "
+                f"position {first} has {added[first]:.12g} in its pieces but "
+                f"{expected[first]:.12g} in total. Please report this as a bug."
             )
-            _, inverse = np.unique(many[border], return_inverse=True)
-            measured = np.bincount(inverse, weights=area)[inverse]
-            scale = np.divide(
-                coverage[many[border]],
-                measured,
-                out=np.zeros_like(area),
-                where=measured > 0,
-            )
-            weight[border] = np.where(measured > 0, area * scale, weight[border])
-        column = np.concatenate([columns.start[x[one]], column])
-        row = np.concatenate([rows.start[y[one]], row])
-        return (
-            np.concatenate([one, many]),
-            rows.cell[row] * self.column_count + columns.cell[column],
-            np.concatenate([coverage[one], weight]),
+
+    def measure(self, raster: DatasetReader) -> tuple[np.ndarray, np.ndarray]:
+        """Count each piece the way ``assign_population`` counts a footprint.
+
+        Args:
+            raster: The open population raster.
+
+        Returns:
+            tuple[numpy.ndarray, numpy.ndarray]: Each piece's population, or
+            ``NaN`` where it has no pixels with data, and its count of pixels
+            with data, in whole and partial pixels.
+
+        Examples:
+            >>> pieces.measure(raster)  # doctest: +SKIP
+            (array([10.]), array([1.]))
+        """
+        if not len(self.shapes):
+            return np.zeros(0), np.zeros(0)
+        summary = exact_extract(
+            MaskedPopulationSource(raster),
+            _PieceSource(self.shapes, raster.crs.to_wkt()),
+            ["sum", "count"],
+            include_cols=_ROW_ID,
+            output="pandas",
+            strategy=_STRATEGY,
+            max_cells_in_memory=MAX_CELLS_IN_MEMORY,
+        )
+        return FeatureAudit.ordered_totals(
+            cast("pd.DataFrame", summary),
+            expected_rows=len(self.shapes),
+            spatial_coverage=np.ones(len(self.shapes)),
         )
 
 
-def _cut_to_grid(
-    geometries: list[BaseGeometry], grid: BaseGeometry, raster: DatasetReader
-) -> tuple[np.ndarray, np.ndarray, list[BaseGeometry]]:
-    """Find how each footprint sits on a grid that may cover part of the globe.
-
-    Footprint area outside the grid gets no rows. It is reported like area
-    outside the population raster.
+def _inside_grid(
+    geometries: np.ndarray, outline: BaseGeometry, raster: DatasetReader
+) -> np.ndarray:
+    """Say which footprints lie inside a grid that may cover part of the globe.
 
     Args:
         geometries: One shape per footprint, on the population grid.
-        grid: The area the grid covers.
+        outline: The area the grid covers.
         raster: The open population raster.
 
     Returns:
-        tuple: True for each footprint inside the grid, within the gap the
-        population raster allows at its edges. True for each footprint with no
-        area inside both the grid and the raster. Each shape cut to the grid,
-        so no pixel off the grid gets any of its people.
+        numpy.ndarray: True for each footprint with some area inside the grid
+        and none outside it, apart from the gap the population raster allows
+        at its edges.
 
     Examples:
         >>> import rasterio
         >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
-        ...     _cut_to_grid([box(0, 0, 3, 1)], box(2, 0, 3, 1), raster)
+        ...     _inside_grid(np.array([box(0, 0, 3, 1)]), box(2, 0, 3, 1), raster)
+        array([False])
     """
-    shapes = np.empty(len(geometries), dtype=object)
-    shapes[:] = geometries
-    coverage = RasterCoverage(raster)
-    allowed = shapely.buffer(grid, coverage.gap_distance(), join_style="mitre")
-    covered = np.asarray(shapely.covers(allowed, shapes), dtype=bool)
-    reaching = np.flatnonzero(~np.asarray(shapely.covers(grid, shapes), dtype=bool))
-    for position in reaching:
-        parts = AntimeridianSplitter._polygonal_parts(
-            shapely.intersection(shapes[position], grid)
-        )
-        shapes[position] = shapely.MultiPolygon(parts)
-    empty = shapely.area(shapes) <= 0.0
-    outside = empty.copy()
-    # A footprint can touch the raster in one place and the grid in another
-    # without any area inside both. Then it has nothing to count.
-    outside[reaching] |= (
-        shapely.area(shapely.intersection(shapes[reaching], coverage.outline())) <= 0.0
-    )
-    return covered & ~empty, outside, list(shapes)
+    gap = RasterCoverage(raster).gap_distance()
+    allowed = shapely.buffer(outline, gap, join_style="mitre")
+    within = np.asarray(shapely.covers(allowed, geometries), dtype=bool)
+    return within & (shapely.area(shapely.intersection(geometries, outline)) > 0)
 
 
 def _require_footprint_shapes(footprint: object) -> gpd.GeoDataFrame:
@@ -884,11 +888,10 @@ def assign_population_by_cell(
     rain, among regions that cross cell edges. You never cut the shapes with
     the grid yourself.
 
-    Each population pixel adds to a footprint in proportion to how much of the
-    pixel the footprint covers, as in ``assign_population``. That share is then
-    sorted into the grid cells of ``sum_population_to_grid``. A pixel that
-    crosses a cell edge is shared between the cells by the area of the
-    footprint on each side. So:
+    Each footprint is cut along the grid's cell edges, and each piece is
+    counted the way ``assign_population`` counts a footprint: each population
+    pixel adds to the piece in proportion to how much of the pixel the piece
+    covers. So:
 
     * a footprint's rows add up to its ``assign_population`` total, to within
       about one millionth of the total, and
@@ -1064,15 +1067,14 @@ def assign_population_by_cell(
         allow_partial_coverage=options.allow_partial_coverage,
         raster_check=lay_out,
     ) as prepared:
-        cells = lay_out(prepared.reader)
-        on_grid = np.ones(len(prepared.geometries), dtype=bool)
-        off_grid = ~on_grid
-        kept = prepared.geometries
+        reader = prepared.reader
+        cells = lay_out(reader)
+        shapes = np.empty(len(prepared.geometries), dtype=object)
+        shapes[:] = prepared.geometries
+        on_grid = np.ones(len(shapes), dtype=bool)
         # A cell size grid covers the whole globe. A DataArray may not.
         if grid_options is None:
-            on_grid, off_grid, kept = _cut_to_grid(
-                prepared.geometries, cells.outline(), prepared.reader
-            )
+            on_grid = _inside_grid(shapes, cells.outline(), reader)
             partial = ~on_grid
             if partial.any() and not options.allow_partial_coverage:
                 count = int(partial.sum())
@@ -1091,9 +1093,19 @@ def assign_population_by_cell(
                     f"{COVERAGE_FRACTION_COLUMN!r} and "
                     f"{COVERAGE_COMPLETE_COLUMN!r} columns."
                 )
-        rows, counted = _CellBreakdown(kept, prepared.reader, cells).measure()
+        # The area of each footprint on both the grid and the raster. A
+        # footprint with none has nothing to count.
+        region = shapely.intersection(cells.outline(), shapely.box(*reader.bounds))
+        on_both = shapely.area(shapely.intersection(shapes, region))
+        off_grid = on_both <= 0.0
+        pieces = _Pieces.cut(shapes, cells, reader)
+        pieces.check_area(on_both, abs(reader.transform.determinant))
+        people, counts = pieces.measure(reader)
+        data = RasterCoverage(reader).data_fractions(counts, pieces.shapes)
         prepared.audit.require_population_data(
-            prepared.audit.data_fractions(counted),
+            prepared.audit.data_fractions(
+                np.bincount(pieces.owner, weights=counts, minlength=len(shapes))
+            ),
             allow_missing_population_data=options.allow_missing_population_data,
             outside=prepared.outside | off_grid,
         )
@@ -1102,8 +1114,8 @@ def assign_population_by_cell(
         if options.allow_partial_coverage:
             surface = SurfaceCoverage.fractions(
                 prepared.geometries,
-                prepared.reader,
-                prepared.reader.crs,
+                reader,
+                reader.crs,
                 covered=covered,
                 outside=prepared.outside | off_grid,
                 inside=None if grid_options is not None else cells.outline(),
@@ -1114,20 +1126,13 @@ def assign_population_by_cell(
             ),
             "method": "exactextract_coverage_by_cell",
         }
-    owner = rows["owner"].to_numpy(dtype=np.int64)
-    area = rows["area"].to_numpy(dtype="float64")
-    data_area = rows["data_area"].to_numpy(dtype="float64")
-    complete = (data_area > 0) & (
-        area - data_area <= DATA_COMPLETE_TOLERANCE * np.minimum(area, 1.0)
-    )
+    owner = pieces.owner
     columns: dict[Hashable, np.ndarray] = {
-        cells.x_name: cells.x_labels[rows["column"].to_numpy()],
-        cells.y_name: cells.y_labels[rows["row"].to_numpy()],
-        options.population_column: np.where(data_area > 0, rows["people"], np.nan),
-        DATA_FRACTION_COLUMN: np.where(
-            complete, 1.0, np.clip(data_area / area, 0.0, _JUST_BELOW_ONE)
-        ),
-        DATA_COMPLETE_COLUMN: complete,
+        cells.x_name: cells.x_labels[pieces.column],
+        cells.y_name: cells.y_labels[pieces.row],
+        options.population_column: people,
+        DATA_FRACTION_COLUMN: data,
+        DATA_COMPLETE_COLUMN: data == 1.0,
     }
     if surface is not None:
         columns[COVERAGE_FRACTION_COLUMN] = surface[owner]

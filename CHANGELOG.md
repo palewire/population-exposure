@@ -14,8 +14,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `sum_population_to_grid`, and `grid=` with an xarray `DataArray`, such as a
   day of weather data, uses that data's own cells and labels, including grids
   whose cell edges, not centers, sit on whole degrees. It returns one row per
-  footprint and cell, and each footprint's rows add up to its
-  `assign_population` total, to within about one millionth. Callers no longer
+  footprint and cell. Each footprint is cut along the grid's cell edges, and
+  each piece is counted the way `assign_population` counts a footprint, so
+  each footprint's rows add up to its `assign_population` total, to within
+  about one millionth. Callers no longer
   need to cut regions with grid cells themselves, which left lines and points
   that had to be cleaned up (#258).
 
