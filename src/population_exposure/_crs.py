@@ -596,6 +596,9 @@ class AntimeridianSplitter:
         )
         if any(polygon.is_empty for polygon in polygons):
             raise ValueError("The footprint vector contains empty polygon parts.")
+        for polygon in polygons:
+            if isinstance(polygon, shapely.Polygon):
+                self._reject_two_ways(polygon)
         unwrapped = [
             self._unwrap_polygon(polygon)
             for polygon in polygons
@@ -622,6 +625,58 @@ class AntimeridianSplitter:
                 "population."
             )
         return result
+
+    def _reject_two_ways(self, polygon: shapely.Polygon) -> None:
+        """Refuse a shape that is a sensible world-wide band as drawn but a sliver the short way.
+
+        Args:
+            polygon: One polygon from the shape being split.
+
+        Raises:
+            ValueError: If the polygon is valid as drawn, spans almost a full
+                circle of longitude as drawn, and would shrink to under half
+                a degree wide (one 720th of a full circle) when every edge
+                takes the shorter way.
+
+        Note:
+            Real outlines that cross the date line, such as Fiji or Russia,
+            are not valid polygons as drawn, because their edges double back
+            across the whole world. Only a shape drawn on purpose with long
+            edges, such as a box from -179.9 to 179.9, passes the first test.
+            A shape that is valid both ways but not this extreme, such as a
+            box from 170 to -170, is still read the shorter way.
+
+        Examples:
+            >>> from shapely.geometry import box
+            >>> splitter = AntimeridianSplitter(LongitudeCircle(180.0), 0.0)
+            >>> splitter._reject_two_ways(box(170, 0, 190, 1))
+            >>> splitter._reject_two_ways(  # doctest: +ELLIPSIS
+            ...     box(-179.9, -60, 179.9, 80)
+            ... )
+            Traceback (most recent call last):
+                ...
+            ValueError: The footprint has edges longer than half the world, and ...
+        """
+        period = self.circle.period
+        shell = np.asarray(polygon.exterior.coords, dtype=float)
+        if not self.circle.ring_wraps(shell):
+            return
+        drawn_width = float(shell[:, 0].max() - shell[:, 0].min())
+        if drawn_width < period * 350 / 360 or not polygon.is_valid:
+            return
+        short_way = self._unwrap_ring(shell)
+        short_width = float(short_way[:, 0].max() - short_way[:, 0].min())
+        if short_width >= period / 720:
+            return
+        raise ValueError(
+            "The footprint has edges longer than half the world, and they can be "
+            "read two ways. Read the straight way, the shape spans nearly the "
+            "whole world. Read the shorter way, which is what "
+            'antimeridian="split" does, it is a sliver less than half a degree wide '
+            "at the date line. To use the shape as drawn, cut it into pieces "
+            "that each cover less than half the world, such as a west half and "
+            "an east half."
+        )
 
     def _unwrap_polygon(self, polygon: shapely.Polygon) -> shapely.Polygon:
         """Return a polygon whose edges take the shorter way around the globe.
