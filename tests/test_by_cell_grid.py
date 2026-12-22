@@ -154,17 +154,23 @@ def test_an_era5_style_grid_matches_cell_size(world_raster: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("step", [0.1, 1 / 12])
+@pytest.mark.parametrize(
+    ("step", "first", "wider"),
+    [(0.1, 0.05, True), (1 / 12, 1 / 24, True), (0.1, -180.0, False)],
+)
 def test_a_float32_whole_world_grid_is_one_turn(
-    world_raster: Path, step: float
+    world_raster: Path, step: float, first: float, wider: bool
 ) -> None:
-    # Centers stored as float32 put the outer edges a hair more than 360
-    # degrees apart. That is rounding, not a grid that covers ground twice.
+    # Centers stored as float32 put the outer edges a hair more, or less, than
+    # 360 degrees apart. That is rounding: the grid is still one turn, with no
+    # ground covered twice and no sliver left out at the seam.
     count = round(360 / step)
-    x = ((np.arange(count) + 0.5) * step).astype("float32")
+    x = (first + np.arange(count) * step).astype("float32")
     y = (90 - (np.arange(round(180 / step)) + 0.5) * step).astype("float32")
-    assert float(x[-1]) - float(x[0]) + step > 360.0
-    regions = frame([box(-100, 10, -60, 50), box(179.0, -10, 180, 10)])
+    assert (float(x[-1]) - float(x[0]) + step > 360.0) == wider
+    regions = frame(
+        [box(-100, 10, -60, 50), box(179.0, -10, 180, 10), box(-180, -10, -179, 10)]
+    )
     result = pe.assign_population_by_cell(regions, world_raster, grid=grid_array(x, y))
     direct = pe.assign_population(regions, world_raster)
     totals = result.groupby(level=0)["population"].sum()
