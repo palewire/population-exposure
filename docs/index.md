@@ -304,7 +304,7 @@ import geopandas as gpd
 
 # Natural Earth's country outlines dissolved into continents.
 countries = gpd.read_file("ne_50m_admin_0_countries.zip")
-continents = countries.dissolve(by="CONTINENT").reset_index()
+continents = countries.dissolve(by="CONTINENT")
 
 by_cell = pe.assign_population_by_cell(
     continents,
@@ -319,19 +319,18 @@ by_cell = pe.assign_population_by_cell(
 by_cell.head()
 ```
 
-The result has one row per continent and cell, indexed by the continent's row
-in `continents`. Row 0 is Africa.
+The result has one row per continent and cell, indexed by continent.
 
-| | longitude | latitude | population | population_data_fraction | population_data_complete |
-| ---: | ---: | ---: | ---: | ---: | :--- |
-| 0 | 9.00 | 37.25 | 1,321 | 0.802 | False |
-| 0 | 9.25 | 37.25 | 13,781 | 0.946 | False |
-| 0 | 9.50 | 37.25 | 14,251 | 0.964 | False |
-| 0 | 9.75 | 37.25 | 109,181 | 0.998 | False |
-| 0 | 10.00 | 37.25 | 112,513 | 0.983 | False |
+| CONTINENT | longitude | latitude | population | population_data_fraction | population_data_complete |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| Africa | 9.00 | 37.25 | 1,321 | 0.802 | False |
+| Africa | 9.25 | 37.25 | 13,781 | 0.946 | False |
+| Africa | 9.50 | 37.25 | 14,251 | 0.964 | False |
+| Africa | 9.75 | 37.25 | 109,181 | 0.998 | False |
+| Africa | 10.00 | 37.25 | 112,513 | 0.983 | False |
 
-From there you can join each continent's name and each cell's UTCI, then
-group and count people by continent the same way as the worldwide table above.
+From there you can join each cell's UTCI, then group and count people by
+continent the same way as the worldwide table above.
 
 ### Longitude ranges
 
