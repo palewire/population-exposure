@@ -80,6 +80,13 @@ def test_candidate_checks_use_one_commit_before_publishing() -> None:
     assert "run-id: ${{ inputs.release_run_id }}" in docs
     assert "artifact-ids: ${{ inputs.release_artifact_id }}" in docs
     assert "name: release-candidate" not in docs
+    assert "inputs.deploy_main &&" in docs
+    assert (
+        "cancel-in-progress: ${{ !inputs.release_run_id && !inputs.deploy_main }}"
+        in docs
+    )
+    assert "needs: build" in docs
+    assert "artifact-ids: ${{ needs.build.outputs.artifact-id }}" in docs
     assert "name: release-candidate-${{ github.run_attempt }}" in docs_build
     assert "value: ${{ jobs.build.outputs.artifact-id }}" in docs_build
     assert (

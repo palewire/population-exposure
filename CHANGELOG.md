@@ -19,6 +19,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   need to cut regions with grid cells themselves, which left lines and points
   that had to be cleaned up (#258).
 
+### Fixed
+
+- Make the error for non-polygon footprint shapes give advice that works: lines
+  and points have no area and can be dropped, so keep only the polygon parts,
+  then dissolve. A bare `LineString` or `Point` now gets the same hint, and
+  the advice no longer leaves a `GeometryCollection` behind.
+
 ## [0.1.1] - 2026-12-21
 
 ### Added

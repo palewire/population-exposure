@@ -335,15 +335,17 @@ class CellGrid:
             + [[x_centers[-1] + x_step / 2]]
         )
         # Coordinates stored as float32 can make a whole-world grid look a hair
-        # wider than 360 degrees. Within the spacing check's own allowance, it
-        # is one full turn, so end it exactly one turn after it starts.
+        # wider or narrower than 360 degrees. Within the spacing check's own
+        # allowance, it is one full turn, so end it exactly one turn after it
+        # starts. Otherwise a narrow one would leave a sliver at the seam.
+        allowance = _SPACING_TOLERANCE * abs(x_step)
         overshoot = x_edges[-1] - x_edges[0] - 360.0
-        if overshoot > _SPACING_TOLERANCE * abs(x_step):
+        if overshoot > allowance:
             raise ValueError(
                 "The grid DataArray spans more than 360 degrees of longitude, so "
                 "some of its cells would cover the same ground."
             )
-        if overshoot > 0:
+        if abs(overshoot) <= allowance:
             x_edges[-1] = x_edges[0] + 360.0
         y_centers = y_axis.centers.astype("float64")
         y_edges = np.concatenate(
