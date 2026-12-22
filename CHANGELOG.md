@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+No changes since 0.2.0rc1. This release makes `assign_population_by_cell`
+and the other 0.2.0rc1 changes final.
+
 ## [0.2.0rc1] - 2026-12-22
 
 ### Added
@@ -563,7 +568,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Correct the catalogued grid bounds and nodata values for the official
   WorldPop 1 km mosaics by selected year.
 
-[Unreleased]: https://github.com/palewire/population-exposure/compare/v0.2.0rc1...HEAD
+[Unreleased]: https://github.com/palewire/population-exposure/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/palewire/population-exposure/compare/v0.2.0rc1...v0.2.0
 [0.2.0rc1]: https://github.com/palewire/population-exposure/compare/v0.1.1...v0.2.0rc1
 [0.1.1]: https://github.com/palewire/population-exposure/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/palewire/population-exposure/compare/v0.1.0rc3...v0.1.0
