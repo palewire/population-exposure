@@ -43,8 +43,8 @@
 # - It checks the arithmetic, not the data. It is one population product at two
 #   resolutions, so it says nothing about whether GPW's estimates are good.
 # - It does not test the hardest case. GPW's pixels line up with its cells, so
-#   no pixel straddles a cell edge. The continent example on the docs homepage
-#   uses WorldPop, whose pixels do straddle, but without outside numbers.
+#   no pixel straddles a cell edge. The package's own tests cover pixels that
+#   do.
 #
 # **Sources and licenses.** GPWv4 is CC BY 4.0: free to use with credit to
 # CIESIN, Columbia University and NASA SEDAC (doi 10.7927/H4JW8BX5). The country

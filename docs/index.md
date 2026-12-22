@@ -303,38 +303,35 @@ shape along the grid's cell edges and counts the people in each piece.
 import geopandas as gpd
 
 # Natural Earth's country outlines dissolved into continents.
-continents = gpd.read_file("ne_50m_admin_0_continents.zip")
+countries = gpd.read_file("ne_50m_admin_0_countries.zip")
+continents = countries.dissolve(by="CONTINENT").reset_index()
 
 by_cell = pe.assign_population_by_cell(
     continents,
-    "worldpop-global-1km:2020",
+    "landscan-global:2024",
     grid=0.25,
     longitude_range=pe.LongitudeRange.STARTS_AT_ZERO,
     # Because Russia and Fiji cross the 180° line
     # we will split them along the dateline
     antimeridian="split",
-    # A few outlines extend beyond the edge of the WorldPop raster.
-    allow_partial_coverage=True,
 )
 
-# Add each cell's UTCI and count the people in each band.
-heat = by_cell.join(continents["CONTINENT"]).merge(
-    footprints, on=["longitude", "latitude"], validate="many_to_one"
-)
-bands = pd.cut(heat["utci_max_c"], [-100, 26, 32, 38, 46, 100], right=False)
-heat.groupby(["CONTINENT", bands], observed=True)["population"].sum().unstack()
+by_cell.head()
 ```
 
-People in millions who live inside the outlines. Natural Earth puts all of Russia in Europe.
+The result has one row per continent and cell, indexed by the continent's row
+in `continents`. Row 0 is Africa.
 
-| continent | below 26 | 26-32 | 32-38 | 38-46 | 46 and above |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Africa | 76 | 417 | 626 | 191 | 39 |
-| Asia | 69 | 618 | 1,464 | 2,168 | 317 |
-| Europe | 229 | 242 | 225 | 58 | 0 |
-| North America | 16 | 156 | 353 | 74 | 12 |
-| Oceania | 27 | 7 | 2 | 0 | 0 |
-| South America | 118 | 175 | 125 | 28 | 0 |
+| | longitude | latitude | population | population_data_fraction | population_data_complete |
+| ---: | ---: | ---: | ---: | ---: | :--- |
+| 0 | 9.00 | 37.25 | 1,321 | 0.802 | False |
+| 0 | 9.25 | 37.25 | 13,781 | 0.946 | False |
+| 0 | 9.50 | 37.25 | 14,251 | 0.964 | False |
+| 0 | 9.75 | 37.25 | 109,181 | 0.998 | False |
+| 0 | 10.00 | 37.25 | 112,513 | 0.983 | False |
+
+From there you can join each continent's name and each cell's UTCI, then
+group and count people by continent the same way as the worldwide table above.
 
 ### Longitude ranges
 
