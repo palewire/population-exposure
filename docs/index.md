@@ -329,6 +329,19 @@ The result has one row per continent and cell, indexed by continent.
 | Africa | 9.75 | 37.25 | 109,181 | 0.998 | False |
 | Africa | 10.00 | 37.25 | 112,513 | 0.983 | False |
 
+The `grid` can also be your climate data itself. Pass the `footprints`
+`DataArray` from the xarray section above, with its longitudes renumbered to
+-180 to 180, and each row lines up with one of its cells.
+
+```python
+by_cell = pe.assign_population_by_cell(
+    continents,
+    "landscan-global:2024",
+    grid=footprints,
+    antimeridian="split",
+)
+```
+
 From there you can join each cell's UTCI, then group and count people by
 continent the same way as the worldwide table above.
 

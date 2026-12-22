@@ -974,14 +974,21 @@ def assign_population_by_cell(
             tables are refused, because they are grids already.
         population: A path to a population-count GeoTIFF, a ``PopulationGrid``,
             or a catalog choice such as ``"worldpop-global-1km:2020"``.
-        grid: Required. Either a positive number, the width and height of
-            each grid cell in degrees, or a two-dimensional xarray
-            ``DataArray`` whose cells to use. A DataArray follows the rules
-            ``assign_population`` sets for a DataArray footprint: two
-            dimensions named ``x`` and ``y``, ``longitude`` and ``latitude``,
-            or ``lon`` and ``lat``; a ``spatial_ref`` coordinate; and evenly
-            spaced centers, with ``x`` growing and ``y`` shrinking. It must use
-            the population raster's coordinate system. Its values are ignored.
+        grid: Required. The cells to split each footprint into, given one
+            of two ways:
+
+            * A number, such as ``0.25``: square cells that many degrees wide,
+              covering the world and labeled by their centers, the same cells
+              ``sum_population_to_grid`` makes.
+            * Your gridded data itself, as an xarray ``DataArray``, such as a
+              day of temperatures: its own cells and labels, so each row lines
+              up with one of its cells. Only the layout is used, not the
+              values. It needs what ``assign_population`` needs from a
+              ``DataArray``: two dimensions, such as ``longitude`` and
+              ``latitude``, evenly spaced, with longitude growing and latitude
+              shrinking, and a ``spatial_ref`` coordinate in the population
+              raster's map system. Renumber longitudes from 0 to 360 to run
+              from -180 to 180 first.
         longitude_range: Only for a number ``grid``. Which range of numbers
             the longitudes run through, as a ``LongitudeRange`` choice or its
             text value. See ``sum_population_to_grid``. Leave it out for
