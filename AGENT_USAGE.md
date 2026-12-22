@@ -23,7 +23,8 @@ instructions, see `AGENTS.md`. For examples and details, see the
   cut along the grid's cell edges, and each piece is counted the way
   `assign_population` counts a footprint. Each region's
   rows add up to its `assign_population` total, to within about one
-  millionth.
+  millionth. The docs' "People by region" section has a
+  worked example, with Natural Earth continents and LandScan.
 - Use `populations.list()` to see sources and available years, and
   `populations.info("source-id:YYYY")` to check a particular choice. Record
   the source and year, and distinguish residential estimates from ambient

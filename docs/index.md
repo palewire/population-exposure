@@ -294,6 +294,57 @@ Which could then be filtered to the highest category and plotted on the map.
 :width: 100%
 ```
 
+### People by region
+
+To split the cells by region, use `assign_population_by_cell()`. It cuts each
+shape along the grid's cell edges and counts the people in each piece.
+
+```python
+import geopandas as gpd
+
+# Natural Earth's country outlines dissolved into continents.
+countries = gpd.read_file("ne_50m_admin_0_countries.zip")
+continents = countries.dissolve(by="CONTINENT")
+
+by_cell = pe.assign_population_by_cell(
+    continents,
+    "landscan-global:2024",
+    grid=0.25,
+    longitude_range=pe.LongitudeRange.STARTS_AT_ZERO,
+    # Because Russia and Fiji cross the 180° line
+    # we will split them along the dateline
+    antimeridian="split",
+)
+
+by_cell.head()
+```
+
+The result has one row per continent and cell, indexed by continent.
+
+| CONTINENT | longitude | latitude | population | population_data_fraction | population_data_complete |
+| :--- | ---: | ---: | ---: | ---: | :--- |
+| Africa | 9.00 | 37.25 | 1,321 | 0.802 | False |
+| Africa | 9.25 | 37.25 | 13,781 | 0.946 | False |
+| Africa | 9.50 | 37.25 | 14,251 | 0.964 | False |
+| Africa | 9.75 | 37.25 | 109,181 | 0.998 | False |
+| Africa | 10.00 | 37.25 | 112,513 | 0.983 | False |
+
+The `grid` can also be your climate data itself. Pass the `footprints`
+`DataArray` from the xarray section above, numbered either 0 to 360 or -180 to
+180, and each row lines up with one of its cells.
+
+```python
+by_cell = pe.assign_population_by_cell(
+    continents,
+    "landscan-global:2024",
+    grid=footprints,
+    antimeridian="split",
+)
+```
+
+From there you can join each cell's UTCI, then group and count people by
+continent the same way as the worldwide table above.
+
 ### Longitude ranges
 
 The `longitude_range` option sets how the cells are numbered. Pick the one your
