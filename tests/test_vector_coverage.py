@@ -19,9 +19,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 FRACTION = "population_coverage_fraction"
-COMPLETE = "population_coverage_complete"
 DATA_FRACTION = "population_data_fraction"
-DATA_COMPLETE = "population_data_complete"
 GEODESIC_BAND_SHARE = 0.6510755654023153
 GEODESIC_HIGH_LATITUDE_SHARE = 0.7671702885835849
 GEODESIC_MULTIPOLYGON_SHARE = 0.4353464995068396
@@ -107,7 +105,6 @@ def test_feature_inside_the_raster_succeeds_by_default(tmp_path: Path) -> None:
 
     assert result["population"].item() == pytest.approx(5.625)
     assert FRACTION not in result.columns
-    assert COMPLETE not in result.columns
 
 
 @pytest.mark.parametrize(
@@ -160,7 +157,7 @@ def test_opting_in_returns_the_partial_total_and_its_coverage(
 
     assert result["population"].item() == pytest.approx(6.0)
     assert result[FRACTION].item() == pytest.approx(0.5)
-    assert bool(result[COMPLETE].item()) is False
+    assert result[FRACTION].item() < 1.0
     assert result.attrs["population_assignment"]["partial_coverage_allowed"] is True
 
 
@@ -187,7 +184,6 @@ def test_mixed_batch_reports_coverage_for_every_row(tmp_path: Path) -> None:
     assert result.index.equals(footprint.index)
     assert result["population"].tolist() == pytest.approx([1.0, 4.0, 0.2])
     assert result[FRACTION].tolist() == pytest.approx([1.0, 0.5, 0.02])
-    assert result[COMPLETE].tolist() == [True, False, False]
 
 
 def test_no_data_inside_the_footprint_stays_covered(tmp_path: Path) -> None:
@@ -232,9 +228,7 @@ def test_polygon_over_only_nodata_can_opt_in_to_missing(tmp_path: Path) -> None:
 
     assert np.isnan(result["population"].item())
     assert result[DATA_FRACTION].item() == pytest.approx(0.0)
-    assert bool(result[DATA_COMPLETE].item()) is False
     assert FRACTION not in result.columns
-    assert COMPLETE not in result.columns
 
 
 def test_partly_covered_nodata_polygon_reports_data_support(
@@ -261,9 +255,8 @@ def test_partly_covered_nodata_polygon_reports_data_support(
 
     assert np.isnan(result["population"].item())
     assert result[FRACTION].item() == pytest.approx(0.5)
-    assert bool(result[COMPLETE].item()) is False
+    assert result[FRACTION].item() < 1.0
     assert result[DATA_FRACTION].item() == pytest.approx(0.0)
-    assert bool(result[DATA_COMPLETE].item()) is False
 
 
 def test_coverage_fraction_uses_physical_surface_area(tmp_path: Path) -> None:
@@ -453,7 +446,6 @@ def test_complete_projected_feature_at_the_date_line_can_report_coverage(
     assert result.index.tolist() == [2, 7, 1]
     np.testing.assert_allclose(result["population"], [200.0, 1_600.0, np.nan])
     assert result[FRACTION].tolist() == pytest.approx([0.5, 1.0, 0.0])
-    assert result[COMPLETE].tolist() == [False, True, False]
 
 
 def test_longitudes_past_the_raster_edge_are_named_in_the_error(
@@ -479,7 +471,7 @@ def test_longitudes_past_the_raster_edge_are_named_in_the_error(
         GEODESIC_ANTIMERIDIAN_SHARE,
         abs=SURFACE_COVERAGE_TOLERANCE,
     )
-    assert bool(opted_in[COMPLETE].item()) is False
+    assert opted_in[FRACTION].item() < 1.0
 
 
 def test_coverage_is_measured_after_opted_in_reprojection(tmp_path: Path) -> None:

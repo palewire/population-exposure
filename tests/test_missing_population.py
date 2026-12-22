@@ -26,9 +26,7 @@ if TYPE_CHECKING:
 
 NODATA = -9999.0
 DATA_FRACTION = "population_data_fraction"
-DATA_COMPLETE = "population_data_complete"
 COVERAGE_FRACTION = "population_coverage_fraction"
-COVERAGE_COMPLETE = "population_coverage_complete"
 
 MIXED = np.array([[NODATA, 2.0], [3.0, 4.0]])
 TOP_ROW_MISSING = np.array([[NODATA, NODATA], [3.0, 4.0]])
@@ -146,7 +144,7 @@ class TestVectorSupport:
 
         assert result["population"].item() == pytest.approx(0.0)
         assert result[DATA_FRACTION].item() == pytest.approx(1.0)
-        assert bool(result[DATA_COMPLETE].item()) is True
+        assert result[DATA_FRACTION].item() == 1.0
 
     def test_no_population_data_is_refused_by_default(self, tmp_path: Path) -> None:
         population = write_population(tmp_path / "population.tif", TOP_ROW_MISSING)
@@ -174,7 +172,7 @@ class TestVectorSupport:
 
         assert np.isnan(result["population"].item())
         assert result[DATA_FRACTION].item() == pytest.approx(0.0)
-        assert bool(result[DATA_COMPLETE].item()) is False
+        assert result[DATA_FRACTION].item() < 1.0
 
     def test_some_population_data_reports_its_share(self, tmp_path: Path) -> None:
         population = write_population(tmp_path / "population.tif", MIXED)
@@ -183,7 +181,7 @@ class TestVectorSupport:
 
         assert result["population"].item() == pytest.approx(9.0)
         assert result[DATA_FRACTION].item() == pytest.approx(0.75)
-        assert bool(result[DATA_COMPLETE].item()) is False
+        assert result[DATA_FRACTION].item() < 1.0
 
     def test_reaching_past_the_raster_is_refused_by_default(
         self,
@@ -208,10 +206,10 @@ class TestVectorSupport:
 
         assert result["population"].item() == pytest.approx(6.0)
         assert result[COVERAGE_FRACTION].item() == pytest.approx(0.5)
-        assert bool(result[COVERAGE_COMPLETE].item()) is False
+        assert result[COVERAGE_FRACTION].item() < 1.0
         # Half the feature is off the raster; the covered half has data.
         assert result[DATA_FRACTION].item() == pytest.approx(0.5)
-        assert bool(result[DATA_COMPLETE].item()) is False
+        assert result[DATA_FRACTION].item() < 1.0
 
     @pytest.mark.parametrize(
         "options",
@@ -274,7 +272,6 @@ class TestVectorSupport:
 
         result = pe.assign_population(polygons(box(0, 0, 64, 64)), population)
 
-        assert bool(result[DATA_COMPLETE].item()) is False
         assert result[DATA_FRACTION].item() < 1.0
         assert result[DATA_FRACTION].item() == pytest.approx(1 - 1 / 4096)
 
@@ -314,7 +311,7 @@ class TestVectorSupport:
 
         assert result["population"].item() == pytest.approx(value * (1 - left))
         assert result[DATA_FRACTION].item() == pytest.approx(fraction)
-        assert bool(result[DATA_COMPLETE].item()) is False
+        assert result[DATA_FRACTION].item() < 1.0
 
     def test_a_sliver_over_no_data_is_never_called_complete(
         self,
@@ -335,7 +332,7 @@ class TestVectorSupport:
 
         assert np.isnan(result["population"].item())
         assert result[DATA_FRACTION].item() == pytest.approx(0.0)
-        assert bool(result[DATA_COMPLETE].item()) is False
+        assert result[DATA_FRACTION].item() < 1.0
 
     def test_data_columns_are_added_without_any_opt_in(self, tmp_path: Path) -> None:
         population = write_population(tmp_path / "population.tif", MIXED)
@@ -347,7 +344,6 @@ class TestVectorSupport:
             "geometry",
             "population",
             DATA_FRACTION,
-            DATA_COMPLETE,
         ]
 
     def test_the_data_support_columns_never_overwrite_footprint_columns(
@@ -365,9 +361,7 @@ class TestVectorSupport:
         ("name", "options"),
         [
             (DATA_FRACTION, {}),
-            (DATA_COMPLETE, {}),
             (COVERAGE_FRACTION, {"allow_partial_coverage": True}),
-            (COVERAGE_COMPLETE, {"allow_partial_coverage": True}),
         ],
     )
     def test_the_population_column_cannot_take_a_reported_name(
@@ -431,7 +425,6 @@ class TestVectorSupport:
         )
 
         assert result[COVERAGE_FRACTION].item() == 1.0
-        assert bool(result[COVERAGE_COMPLETE].item()) is True
 
     def test_the_coordinate_system_error_still_comes_first(
         self,
@@ -461,7 +454,7 @@ class TestRasterSupport:
         assert result.attrs["population_assignment"][
             "population_data_fraction"
         ] == pytest.approx(1.0)
-        assert result.attrs["population_assignment"]["population_data_complete"] is True
+        assert result.attrs["population_assignment"]["population_data_fraction"] == 1.0
         assert not np.ma.getmaskarray(aligned).any()
         assert float(aligned.sum()) == pytest.approx(0.0)
 
@@ -499,12 +492,9 @@ class TestRasterSupport:
         assert result.attrs["population_assignment"][
             "population_data_fraction"
         ] == pytest.approx(0.0)
+        assert result.attrs["population_assignment"]["population_data_fraction"] < 1.0
         assert (
-            result.attrs["population_assignment"]["population_data_complete"] is False
-        )
-        assert (
-            result.attrs["population_assignment"]["population_coverage_complete"]
-            is True
+            result.attrs["population_assignment"]["population_coverage_fraction"] == 1.0
         )
         assert np.ma.getmaskarray(aligned).all()
 
@@ -552,9 +542,7 @@ class TestRasterSupport:
         assert result.attrs["population_assignment"][
             "population_data_fraction"
         ] == pytest.approx(0.5)
-        assert (
-            result.attrs["population_assignment"]["population_data_complete"] is False
-        )
+        assert result.attrs["population_assignment"]["population_data_fraction"] < 1.0
 
     def test_a_coarse_footprint_grid_over_only_nodata_is_refused(
         self,
@@ -584,12 +572,9 @@ class TestRasterSupport:
         assert result.attrs["population_assignment"][
             "population_data_fraction"
         ] == pytest.approx(0.75)
+        assert result.attrs["population_assignment"]["population_data_fraction"] < 1.0
         assert (
-            result.attrs["population_assignment"]["population_data_complete"] is False
-        )
-        assert (
-            result.attrs["population_assignment"]["population_coverage_complete"]
-            is True
+            result.attrs["population_assignment"]["population_coverage_fraction"] == 1.0
         )
 
     def test_missing_data_is_refused_before_the_alignment_pass(
@@ -630,9 +615,7 @@ class TestRasterSupport:
 
         result = pe.assign_population(footprint, population)
 
-        assert (
-            result.attrs["population_assignment"]["population_data_complete"] is False
-        )
+        assert result.attrs["population_assignment"]["population_data_fraction"] < 1.0
         assert result.attrs["population_assignment"]["population_data_fraction"] < 1.0
         assert result.attrs["population_assignment"][
             "population_data_fraction"
@@ -743,15 +726,12 @@ class TestRasterSupport:
             "population_coverage_fraction"
         ] == pytest.approx(0.5)
         assert (
-            result.attrs["population_assignment"]["population_coverage_complete"]
-            is False
+            result.attrs["population_assignment"]["population_coverage_fraction"] < 1.0
         )
         assert result.attrs["population_assignment"][
             "population_data_fraction"
         ] == pytest.approx(0.5)
-        assert (
-            result.attrs["population_assignment"]["population_data_complete"] is False
-        )
+        assert result.attrs["population_assignment"]["population_data_fraction"] < 1.0
         assert result.attrs["population_assignment"]["partial_coverage_allowed"] is True
         assert (
             result.attrs["population_assignment"]["missing_population_data_allowed"]
@@ -819,12 +799,9 @@ class TestRasterSupport:
             "conservation_relative_difference"
         ] == (pytest.approx(0.0))
         assert (
-            result.attrs["population_assignment"]["population_coverage_complete"]
-            is False
+            result.attrs["population_assignment"]["population_coverage_fraction"] < 1.0
         )
-        assert (
-            result.attrs["population_assignment"]["population_data_complete"] is False
-        )
+        assert result.attrs["population_assignment"]["population_data_fraction"] < 1.0
 
 
 class TestOptionDispatch:

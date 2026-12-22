@@ -26,9 +26,7 @@ from population_exposure._geodesic import SurfaceCoverage
 from population_exposure._measurement import PopulationMeasurer
 from population_exposure._raster_checks import RasterChecks
 from population_exposure._vector_checks import (
-    COVERAGE_COMPLETE_COLUMN,
     COVERAGE_FRACTION_COLUMN,
-    DATA_COMPLETE_COLUMN,
     DATA_FRACTION_COLUMN,
     ROUNDING_STEPS,
     FeatureAudit,
@@ -40,7 +38,7 @@ from population_exposure.raster import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping
+    from collections.abc import Callable, Generator, Mapping
 
     import geopandas as gpd
     from rasterio.io import DatasetReader
@@ -54,8 +52,8 @@ _POLYGON_TYPES = frozenset({"Polygon", "MultiPolygon"})
 SHARED_RUN = 1000
 type AntimeridianMode = Literal["error", "split"]
 
-_COVERAGE_COLUMNS = (COVERAGE_FRACTION_COLUMN, COVERAGE_COMPLETE_COLUMN)
-_DATA_COLUMNS = (DATA_FRACTION_COLUMN, DATA_COMPLETE_COLUMN)
+_COVERAGE_COLUMNS = (COVERAGE_FRACTION_COLUMN,)
+_DATA_COLUMNS = (DATA_FRACTION_COLUMN,)
 
 # The largest number just below 1. It stops a share that is not complete from
 # rounding up to a complete-looking 1.0.
@@ -174,11 +172,9 @@ def assign_vector_population(
     result = prepared.source
     result[population_column] = totals
     result[DATA_FRACTION_COLUMN] = data
-    result[DATA_COMPLETE_COLUMN] = data == 1.0
     if allow_partial_coverage:
         assert surface_coverage is not None
         result[COVERAGE_FRACTION_COLUMN] = surface_coverage
-        result[COVERAGE_COMPLETE_COLUMN] = prepared.covered
     result.attrs = {
         **prepared.source.attrs,
         "population_assignment": details,
@@ -237,6 +233,7 @@ class _PreparedFootprints:
         allow_overlaps: bool,
         allow_reprojection: bool,
         allow_partial_coverage: bool,
+        raster_check: Callable[[DatasetReader], object] | None = None,
     ) -> Generator[Self]:
         """Check the footprint and the population, and keep the raster open.
 
@@ -252,6 +249,10 @@ class _PreparedFootprints:
                 raster's coordinate system.
             allow_partial_coverage: True to allow shapes that reach outside the
                 population raster.
+            raster_check: An extra check of the open population raster, run
+                right after the raster's own checks and before the shapes are
+                compared with it. It should raise an error if the raster
+                cannot be used. None for no extra check.
 
         Yields:
             _PreparedFootprints: The prepared shapes and the open raster.
@@ -299,6 +300,8 @@ class _PreparedFootprints:
             population_source, parameter="population"
         ) as population_reader:
             RasterChecks(population_reader).validate_grid(name="population")
+            if raster_check is not None:
+                raster_check(population_reader)
             reprojecting = require_matching_crs(
                 source.crs,
                 population_reader.crs,

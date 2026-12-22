@@ -9,6 +9,11 @@ Small public files used by `scripts/docs_charts.py`.
 - `ne_110m_coastline.zip`: Natural Earth 1:110m coastlines, from
   <https://naturalearth.s3.amazonaws.com/110m_physical/ne_110m_coastline.zip>.
   Public domain.
+- `ne_50m_admin_0_countries.zip`: Natural Earth 1:50m country outlines (about
+  0.8 MB), from
+  <https://naciscdn.org/naturalearth/50m/cultural/ne_50m_admin_0_countries.zip>.
+  Public domain. The homepage continent example and the GPW validation
+  notebook use it.
 
 The Census file also shapes the fictional Louisiana flood.
 

@@ -79,4 +79,4 @@ def test_no_data_is_never_reported_as_a_number(
     expected = sum(count for count, keep in zip(counts, present, strict=True) if keep)
     assert result["population"].item() == pytest.approx(expected, rel=1e-9, abs=1e-9)
     assert result["population_data_fraction"].item() == pytest.approx(sum(present) / 4)
-    assert bool(result["population_data_complete"].item()) is all(present)
+    assert (result["population_data_fraction"].item() == 1.0) is all(present)

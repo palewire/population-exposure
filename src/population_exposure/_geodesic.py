@@ -309,6 +309,7 @@ class SurfaceCoverage:
         *,
         covered: np.ndarray,
         outside: np.ndarray,
+        inside: BaseGeometry | None = None,
     ) -> np.ndarray:
         """Return the approximate share of each feature's real surface area that is covered.
 
@@ -336,6 +337,9 @@ class SurfaceCoverage:
                 inside the population raster.
             outside: True for each feature entirely outside the population
                 raster. These get a share of exactly 0.
+            inside: An area, such as a grid, that also limits what counts as
+                covered, in the population raster's coordinate system. None to
+                count all of the raster.
 
         Returns:
             numpy.ndarray: One share between 0 and 1 for each feature, measured on
@@ -363,6 +367,8 @@ class SurfaceCoverage:
 
         measurer = GeodesicMeasurer()
         footprint = RasterCoverage(population).outline()
+        if inside is not None:
+            footprint = footprint.intersection(inside)
         partial = [geometries[position] for position in measured]
         covered_geometries = [
             GeodesicMeasurer.polygonal_geometry(geometry.intersection(footprint))

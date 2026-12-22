@@ -71,7 +71,8 @@ with TemporaryDirectory() as directory:
 
     # Every result also says how much real population data it found.
     print("\nData support:")
-    print(exposed[["population_data_fraction", "population_data_complete"]])
+    # A share of 1 means no data is missing.
+    print(exposed[["population", "population_data_fraction"]])
 
     # A polygon that sits only on no-data cells stops the work too. No-data does
     # not mean zero people.

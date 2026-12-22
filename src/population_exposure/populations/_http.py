@@ -51,7 +51,7 @@ class _Response(Protocol):
 
 
 class _SafeRedirectHandler(HTTPRedirectHandler):
-    """Never send login details to a different website when a request is redirected."""
+    """Never send login details to another website, or over plain HTTP, on a redirect."""
 
     def redirect_request(
         self,
@@ -62,11 +62,43 @@ class _SafeRedirectHandler(HTTPRedirectHandler):
         headers: HTTPMessage,
         newurl: str,
     ) -> Request | None:
-        """Return the redirected request, with login details removed if the website changed."""
+        """Return the redirected request, without login details if the address changed.
+
+        The token stays only when the scheme, host and port are all unchanged,
+        so a redirect to plain HTTP on the same host does not send it unencrypted.
+
+        Args:
+            req: The request being redirected.
+            fp: The redirect response's body.
+            code: The redirect's HTTP status.
+            msg: The redirect's status message.
+            headers: The redirect response's headers.
+            newurl: The address the server redirected to.
+
+        Returns:
+            The request to send next, or None to stop.
+
+        Examples:
+            >>> from http.client import HTTPMessage
+            >>> from io import BytesIO
+            >>> request = Request("https://a.example/f", headers={"Authorization": "x"})
+            >>> handler = _SafeRedirectHandler()
+            >>> moved = handler.redirect_request(
+            ...     request,
+            ...     BytesIO(),
+            ...     302,
+            ...     "Found",
+            ...     HTTPMessage(),
+            ...     "http://a.example/f",
+            ... )
+            >>> moved.get_header("Authorization") is None
+            True
+        """
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
         if redirected is None:  # pragma: no cover - downloader uses GET and HEAD
             return None
-        if urlsplit(req.full_url).netloc != urlsplit(newurl).netloc:
+        before, after = urlsplit(req.full_url), urlsplit(newurl)
+        if (before.scheme, before.netloc) != (after.scheme, after.netloc):
             redirected.remove_header("Authorization")
         return redirected
 

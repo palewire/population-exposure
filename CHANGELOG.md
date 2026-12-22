@@ -6,12 +6,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Add `assign_population_by_cell`, which breaks each map-shape footprint's
+  population down by the cells of a longitude and latitude grid. The grid is
+  required: `grid=0.25` uses the quarter-degree cells and labels of
+  `sum_population_to_grid`, and `grid=` with an xarray `DataArray`, such as a
+  day of weather data, uses that data's own cells and labels, including grids
+  whose cell edges, not centers, sit on whole degrees. It returns one row per
+  footprint and cell. Each footprint is cut along the grid's cell edges, and
+  each piece is counted the way `assign_population` counts a footprint, so
+  each footprint's rows add up to its `assign_population` total, to within
+  about one millionth. Callers no longer
+  need to cut regions with grid cells themselves, which left lines and points
+  that had to be cleaned up (#258).
+
+### Removed
+
+- Drop the `population_data_complete` and `population_coverage_complete`
+  columns from `assign_population`, `assign_population_by_cell` and
+  `sum_population_to_grid` results, and the same two keys from raster
+  results' `attrs["population_assignment"]`. They only repeated whether
+  `population_data_fraction` or `population_coverage_fraction` equals 1. Check
+  `population_data_fraction == 1` instead.
+
 ### Fixed
 
 - Make the error for non-polygon footprint shapes give advice that works: lines
   and points have no area and can be dropped, so keep only the polygon parts,
   then dissolve. A bare `LineString` or `Point` now gets the same hint, and
   the advice no longer leaves a `GeometryCollection` behind.
+
+### Security
+
+- Downloads that sign in with a token, such as GPWv4 with an Earthdata token,
+  now drop the token when a redirect moves to plain HTTP, even on the same
+  website. Before, only a move to another website or port dropped it.
 
 ## [0.1.1] - 2026-12-21
 
