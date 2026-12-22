@@ -28,6 +28,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   then dissolve. A bare `LineString` or `Point` now gets the same hint, and
   the advice no longer leaves a `GeometryCollection` behind.
 
+### Security
+
+- Downloads that sign in with a token, such as GPWv4 with an Earthdata token,
+  now drop the token when a redirect moves to plain HTTP, even on the same
+  website. Before, only a move to another website or port dropped it.
+
 ## [0.1.1] - 2026-12-21
 
 ### Added
