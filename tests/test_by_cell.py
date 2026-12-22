@@ -175,7 +175,6 @@ def test_result_shape_and_attributes(issue_raster: Path) -> None:
         "latitude",
         "population",
         "population_data_fraction",
-        "population_data_complete",
     ]
     assert result.index.name == "region"
     assert set(result.index) == {"first"}
@@ -195,7 +194,7 @@ def test_result_shape_and_attributes(issue_raster: Path) -> None:
     assert result.attrs["population_assignment"]["method"] == (
         "exactextract_coverage_by_cell"
     )
-    assert result["population_data_complete"].all()
+    assert (result["population_data_fraction"] == 1.0).all()
 
 
 def test_population_column_is_renamed(issue_raster: Path) -> None:
@@ -393,7 +392,7 @@ def test_raster_stopping_short_of_the_pole(tmp_path: Path) -> None:
     )
     assert result["latitude"].max() <= 84.0 + 1e-9
     assert result["population_coverage_fraction"].iloc[0] < 1.0
-    assert not result["population_coverage_complete"].any()
+    assert (result["population_coverage_fraction"] < 1.0).all()
     assert result["population"].sum() == pytest.approx(60.0)
 
 
@@ -412,7 +411,7 @@ def test_missing_is_not_zero(tmp_path: Path) -> None:
     middle = by_place.loc[(1.0, 1.0)]
     assert middle["population"] == pytest.approx(5 / 4)
     assert middle["population_data_fraction"] == pytest.approx(0.5)
-    assert not middle["population_data_complete"]
+    assert middle["population_data_fraction"] < 1.0
     # The corner cell over the no-data pixel has no data at all.
     assert np.isnan(by_place.loc[(2.0, 2.0), "population"])
     assert by_place.loc[(2.0, 2.0), "population_data_fraction"] == 0.0
@@ -420,7 +419,7 @@ def test_missing_is_not_zero(tmp_path: Path) -> None:
     assert np.isnan(by_place.loc[(2.0, 0.0), "population"])
     # The corner cell over the real zero stays 0.
     assert by_place.loc[(0.0, 0.0), "population"] == 0.0
-    assert by_place.loc[(0.0, 0.0), "population_data_complete"]
+    assert by_place.loc[(0.0, 0.0), "population_data_fraction"] == 1.0
 
 
 def test_no_data_anywhere_is_refused_by_default(tmp_path: Path) -> None:

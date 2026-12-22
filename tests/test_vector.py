@@ -81,6 +81,16 @@ def polygon_frame() -> gpd.GeoDataFrame:
     )
 
 
+def test_vector_assignment_has_no_complete_flag_columns(tmp_path: Path) -> None:
+    """The fractions already say complete (exactly 1.0), so no flag columns exist."""
+    population = write_population(tmp_path / "population.tif")
+
+    result = assign_population(polygon_frame(), population)
+
+    assert "population_data_complete" not in result.columns
+    assert "population_coverage_complete" not in result.columns
+
+
 def test_vector_assignment_preserves_features_and_fractional_coverage(
     tmp_path: Path,
 ) -> None:
@@ -98,18 +108,15 @@ def test_vector_assignment_preserves_features_and_fractional_coverage(
         "geometry",
         "population",
         "population_data_fraction",
-        "population_data_complete",
     ]
     assert result["population"].tolist() == [7.0, 3.0]
     assert result["population_data_fraction"].tolist() == [1.0, 1.0]
-    assert result["population_data_complete"].tolist() == [True, True]
     assert result.crs == footprint.crs
     assert_geodataframe_equal(
         result.drop(
             columns=[
                 "population",
                 "population_data_fraction",
-                "population_data_complete",
             ]
         ),
         original,
@@ -272,7 +279,6 @@ def test_antimeridian_split_matches_explicit_geometry(
             columns=[
                 "population",
                 "population_data_fraction",
-                "population_data_complete",
             ]
         ),
         original,

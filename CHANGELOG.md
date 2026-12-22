@@ -21,6 +21,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   need to cut regions with grid cells themselves, which left lines and points
   that had to be cleaned up (#258).
 
+### Removed
+
+- Drop the `population_data_complete` and `population_coverage_complete`
+  columns from `assign_population`, `assign_population_by_cell` and
+  `sum_population_to_grid` results, and the same two keys from raster
+  results' `attrs["population_assignment"]`. They only repeated whether
+  `population_data_fraction` or `population_coverage_fraction` equals 1. Check
+  `population_data_fraction == 1` instead.
+
 ### Fixed
 
 - Make the error for non-polygon footprint shapes give advice that works: lines

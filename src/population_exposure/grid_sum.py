@@ -639,8 +639,7 @@ class GridSums:
         Returns:
             pd.DataFrame: One row per cell, from north to south and from the
             smallest longitude to the largest, with ``longitude``, ``latitude``,
-            ``population``, ``population_data_fraction`` and
-            ``population_data_complete``.
+            ``population`` and ``population_data_fraction``.
 
         Examples:
             >>> GridSums.frame.__name__
@@ -668,7 +667,6 @@ class GridSums:
         counted = np.zeros(total)
         summed = np.zeros(total)
         fraction = np.zeros(total)
-        complete = np.zeros(total, dtype=bool)
         # Only cells that share some area with the raster need any work. The
         # rest sit where the source has no data at all, so they stay NaN with
         # a data fraction of 0.
@@ -677,8 +675,6 @@ class GridSums:
             self._add_up(footprints, counted, summed, reached)
             coverage = RasterCoverage(self.raster)
             fraction[reached] = coverage.data_fractions(counted[reached], footprints)
-            # data_fractions is exactly 1 only for complete cells.
-            complete[reached] = fraction[reached] == 1.0
         # Whole cells with no data are NaN, never zero. Real zeros stay zero.
         people = np.where(counted > 0, summed, np.nan)
         return pd.DataFrame(
@@ -687,7 +683,6 @@ class GridSums:
                 "latitude": np.repeat(layout.latitudes.centers[list(rows)], count),
                 "population": people,
                 "population_data_fraction": fraction,
-                "population_data_complete": complete,
             }
         )
 
@@ -807,9 +802,8 @@ def sum_population_to_grid(
         * ``population_data_fraction``: the share, from 0 to 1, of the cell's
           area that has population data. Area the raster does not reach and
           no-data pixels both count as missing. It is 0 where ``population``
-          is NaN.
-        * ``population_data_complete``: True when the missing area is under
-          0.001 of both the output cell's area and one source pixel's area.
+          is NaN, and exactly 1 when the missing area is under 0.001 of both
+          the output cell's area and one source pixel's area.
 
         The table's ``attrs`` hold ``population_source`` (the same details the
         vector and raster paths record) and ``population_grid`` (the
@@ -823,7 +817,7 @@ def sum_population_to_grid(
     Examples:
         >>> cells = sum_population_to_grid("world.tif")  # doctest: +SKIP
         >>> cells.columns.tolist()  # doctest: +SKIP
-        ['longitude', 'latitude', 'population', 'population_data_fraction', 'population_data_complete']
+        ['longitude', 'latitude', 'population', 'population_data_fraction']
         >>> cells.population.sum()  # doctest: +SKIP
         8057445205.0
     """

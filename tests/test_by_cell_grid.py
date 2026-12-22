@@ -264,7 +264,7 @@ def test_regional_grid_reports_area_outside_it(issue_raster: Path) -> None:
     )
     assert set(result["longitude"]) == {1.5}
     assert result["population"].sum() == pytest.approx(60 + 100)
-    assert not result["population_coverage_complete"].any()
+    assert (result["population_coverage_fraction"] < 1.0).all()
     assert result["population_coverage_fraction"].iloc[0] == pytest.approx(
         0.5, abs=1e-3
     )
@@ -277,7 +277,7 @@ def test_footprint_wholly_outside_a_regional_grid(issue_raster: Path) -> None:
         regions, issue_raster, grid=grid, allow_partial_coverage=True
     )
     assert set(result.index) == {0}
-    assert result["population_coverage_complete"].all()
+    assert (result["population_coverage_fraction"] == 1.0).all()
 
 
 @pytest.mark.parametrize(

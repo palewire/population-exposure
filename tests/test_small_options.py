@@ -90,7 +90,6 @@ def test_only_the_rows_without_values_are_nan(tmp_path: Path) -> None:
     assert np.isnan(result["population"].iloc[1])
     assert result["population"].iloc[2] == 2.0
     assert result["population_data_fraction"].tolist() == [1.0, 0.0, 1.0]
-    assert result["population_data_complete"].tolist() == [True, False, True]
 
 
 def test_missing_rows_raise_without_the_option(tmp_path: Path) -> None:
@@ -109,9 +108,7 @@ def test_shape_outside_the_grid_gets_zero_coverage_and_nan(tmp_path: Path) -> No
 
     assert np.isnan(result["population"].iloc[0])
     assert result["population_coverage_fraction"].iloc[0] == 0.0
-    assert not result["population_coverage_complete"].iloc[0]
     assert result["population_data_fraction"].iloc[0] == 0.0
-    assert not result["population_data_complete"].iloc[0]
 
 
 def test_shape_outside_the_grid_still_raises_by_default(tmp_path: Path) -> None:
@@ -130,7 +127,6 @@ def test_mixed_batch_of_inside_partial_and_outside_rows(tmp_path: Path) -> None:
     assert result["population"].iloc[0] == 1.0
     assert result["population"].iloc[1] == 2.0
     assert np.isnan(result["population"].iloc[2])
-    assert result["population_coverage_complete"].tolist() == [True, False, False]
     fractions = result["population_coverage_fraction"].to_numpy()
     assert fractions[0] == 1.0
     assert 0.0 < fractions[1] < 1.0
@@ -167,7 +163,8 @@ def test_outside_and_no_data_rows_together_with_both_options(tmp_path: Path) -> 
 
     assert result["population"].iloc[0] == 3.0
     assert result["population"].iloc[1:].isna().all()
-    assert result["population_coverage_complete"].tolist() == [True, True, False]
+    assert (result["population_coverage_fraction"].iloc[:2] == 1.0).all()
+    assert result["population_coverage_fraction"].iloc[2] < 1.0
 
 
 def test_footprint_raster_outside_the_grid_with_partial_coverage(
@@ -191,11 +188,9 @@ def test_footprint_raster_outside_the_grid_with_partial_coverage(
     assert result.attrs["population_assignment"]["population_coverage_fraction"] == 0.0
     assert result.attrs["population_assignment"]["aligned_total"] == 0.0
     assert result.attrs["population_assignment"]["covered_total"] == 0.0
-    assert (
-        result.attrs["population_assignment"]["population_coverage_complete"] is False
-    )
+    assert result.attrs["population_assignment"]["population_coverage_fraction"] < 1.0
     assert result.attrs["population_assignment"]["population_data_fraction"] == 0.0
-    assert result.attrs["population_assignment"]["population_data_complete"] is False
+    assert result.attrs["population_assignment"]["population_data_fraction"] < 1.0
     _, aligned = raster_arrays(result)
     assert aligned.mask.all()
 

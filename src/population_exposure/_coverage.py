@@ -341,8 +341,8 @@ class RasterCoverage:
 
         Returns:
             numpy.ndarray: One share from 0 to 1 per shape. It is exactly 1
-            when ``population_data_complete`` says so, and just under 1 otherwise, so the
-            share and the "complete" flag can never disagree.
+            when ``data_complete`` says so, and just under 1 otherwise, so a
+            share of 1 always means no data is missing.
 
         Examples:
             >>> import numpy as np
@@ -446,7 +446,7 @@ class RasterCoverage:
             f"({population_bounds}). Use a population raster that reaches past the "
             "footprint grid, clip the footprint raster, or allow partial coverage with "
             "pe.assign_population(footprint, population, allow_partial_coverage=True). "
-            "That records 'population_coverage_fraction' and 'population_coverage_complete' in "
+            "That records 'population_coverage_fraction' in "
             "attrs['population_assignment'] of the result."
         )
 
