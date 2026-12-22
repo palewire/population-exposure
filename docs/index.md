@@ -294,75 +294,49 @@ Which could then be filtered to the highest category and plotted on the map.
 :width: 100%
 ```
 
-### People by continent and heat band
+### People by region
 
-The table above adds up every cell in the world. To split it by region, you
-need to know how many people in each cell belong to each region, and a
-region's border cuts through cells and through population pixels. Handing each
-cell to whichever continent it sits in goes wrong at coasts and straits such as
-the Bosporus, Suez and Panama. `assign_population_by_cell()` cuts each shape
-along the grid's cell edges and counts each piece the way `assign_population()`
-counts a shape, using the fine population pixels under it. So a shape that
-covers half a cell gets the people who live in its half, not half of the
-cell's people. You name the grid and it does the cutting.
-
-This example uses [Natural Earth](https://www.naturalearthdata.com/)'s 1:50
-million country outlines, which are public domain, joined into continents. The
-outline file is kept in `scripts/data/`.
+To split the cells by region, use `assign_population_by_cell()`. It cuts each
+shape along the grid's cell edges and counts the people in each piece.
 
 ```python
 import geopandas as gpd
-import pandas as pd
 
+# Natural Earth's country outlines, joined into continents.
 countries = gpd.read_file("ne_50m_admin_0_countries.zip")
-# WorldPop has no Antarctica, and "Seven seas (open ocean)" holds scattered
-# islands such as the Maldives, so leave both out.
-left_out = ["Antarctica", "Seven seas (open ocean)"]
-countries = countries[~countries["CONTINENT"].isin(left_out)]
+skip = ["Antarctica", "Seven seas (open ocean)"]
+countries = countries[~countries["CONTINENT"].isin(skip)]
 continents = countries.dissolve(by="CONTINENT").reset_index()
 
-# One row per continent and quarter-degree cell, with the people in that cell.
 by_cell = pe.assign_population_by_cell(
     continents,
     "worldpop-global-1km:2020",
     grid=0.25,
     longitude_range=pe.LongitudeRange.STARTS_AT_ZERO,
+    # Russia and Fiji cross the 180° line.
     antimeridian="split",
+    # A few outlines stick out past the edge of the WorldPop raster.
     allow_partial_coverage=True,
 )
 
-# Add the continent's name and the UTCI for each cell, then add up the people.
-by_cell = by_cell.join(continents["CONTINENT"])
-heat = by_cell.merge(footprints, on=["longitude", "latitude"], validate="many_to_one")
+# Add each cell's UTCI and count the people in each band.
+heat = by_cell.join(continents["CONTINENT"]).merge(
+    footprints, on=["longitude", "latitude"], validate="many_to_one"
+)
 bands = pd.cut(heat["utci_max_c"], [-100, 26, 32, 38, 46, 100], right=False)
 heat.groupby(["CONTINENT", bands], observed=True)["population"].sum().unstack()
 ```
 
-Here `footprints` is the table of UTCI cells read earlier, and the settings match it:
-`grid=0.25` with `STARTS_AT_ZERO` gives the same cell centers.
-`antimeridian="split"` is needed because Russia and Fiji cross the 180° line in
-the outlines. `allow_partial_coverage=True` lets through a few outlines that
-stick out a hair past the edge of the WorldPop raster. This run leaves out
-Antarctica and the open-ocean islands.
+People in millions:
 
-People in millions, by the highest UTCI on July 22, 2024:
-
-| continent | below 26 | 26-32 | 32-38 | 38-46 | 46 and above | total |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Africa | 76 | 417 | 626 | 191 | 39 | 1,348 |
-| Asia | 69 | 618 | 1,464 | 2,168 | 317 | 4,636 |
-| Europe | 229 | 242 | 225 | 58 | 0 | 754 |
-| North America | 16 | 156 | 353 | 74 | 12 | 610 |
-| Oceania | 27 | 7 | 2 | 0 | 0 | 36 |
-| South America | 118 | 175 | 125 | 28 | 0 | 446 |
-
-Two things to keep in mind:
-
-- Natural Earth counts all of Russia as Europe, so the people of Siberia are in
-  the Europe row.
-- Only people inside the outlines are counted. Pixels over the sea, and some
-  small islands, fall outside. The six continents add up to about 7.83 billion
-  people, about 138 million (1.7%) fewer than the worldwide table above.
+| continent | below 26 | 26-32 | 32-38 | 38-46 | 46 and above |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Africa | 76 | 417 | 626 | 191 | 39 |
+| Asia | 69 | 618 | 1,464 | 2,168 | 317 |
+| Europe | 229 | 242 | 225 | 58 | 0 |
+| North America | 16 | 156 | 353 | 74 | 12 |
+| Oceania | 27 | 7 | 2 | 0 | 0 |
+| South America | 118 | 175 | 125 | 28 | 0 |
 
 ### Longitude ranges
 
