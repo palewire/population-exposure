@@ -353,6 +353,10 @@ class CellGrid:
             CellGrid: The grid, with the date-line column split into its two
             stretches, one at each end of the raster.
 
+        Raises:
+            ValueError: If the cells are too small to lay out around the world
+                within the memory budget.
+
         Note:
             The grid layout raises ``ValueError`` for a raster that is not in
             longitude and latitude degrees with Greenwich as its prime
