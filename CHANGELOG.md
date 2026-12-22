@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0rc1] - 2026-12-22
+
 ### Added
 
 - Add `assign_population_by_cell`, which breaks each map-shape footprint's
@@ -561,7 +563,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Correct the catalogued grid bounds and nodata values for the official
   WorldPop 1 km mosaics by selected year.
 
-[Unreleased]: https://github.com/palewire/population-exposure/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/palewire/population-exposure/compare/v0.2.0rc1...HEAD
+[0.2.0rc1]: https://github.com/palewire/population-exposure/compare/v0.1.1...v0.2.0rc1
 [0.1.1]: https://github.com/palewire/population-exposure/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/palewire/population-exposure/compare/v0.1.0rc3...v0.1.0
 [0.1.0rc3]: https://github.com/palewire/population-exposure/compare/v0.1.0rc2...v0.1.0rc3
