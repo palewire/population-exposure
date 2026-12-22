@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Refuse, with an error that explains both readings, a shape drawn with
+  edges nearly or exactly 360 degrees long, such as a box from -179.9 to
+  179.9, when `antimeridian="split"`. It used to be read as a sliver less than
+  half a degree wide at the date line, giving a wrong population with no warning
+  (#265). Outlines that cross the date line, such as Fiji and Russia, and
+  ordinary boxes across it are not affected.
+
 ## [0.2.0] - 2026-12-22
 
 No changes since 0.2.0rc1. This release makes `assign_population_by_cell`

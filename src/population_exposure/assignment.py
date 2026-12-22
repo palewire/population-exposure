@@ -237,7 +237,11 @@ def assign_population(
             cross it without being split. ``"split"`` treats such an edge as
             taking the shorter way around the globe, and fixes the shapes
             for the calculation only. The geometry you get back is not
-            changed.
+            changed. A valid shape drawn on purpose with edges nearly
+            360 degrees long, such as a box from -179.9 to 179.9, would
+            shrink to a sliver under that rule, so ``"split"`` refuses it
+            with an error. Cut such a shape into a west half and an east
+            half instead. The geometry you get back is not changed.
         allow_overlaps: True to allow vector polygons that overlap each other.
             It applies only to vector footprints. With the default False,
             neighbors that only share an edge do not count as overlapping. With
