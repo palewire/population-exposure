@@ -330,8 +330,8 @@ The result has one row per continent and cell, indexed by continent.
 | Africa | 10.00 | 37.25 | 112,513 | 0.983 | False |
 
 The `grid` can also be your climate data itself. Pass the `footprints`
-`DataArray` from the xarray section above, with its longitudes renumbered to
--180 to 180, and each row lines up with one of its cells.
+`DataArray` from the xarray section above, numbered either 0 to 360 or -180 to
+180, and each row lines up with one of its cells.
 
 ```python
 by_cell = pe.assign_population_by_cell(
