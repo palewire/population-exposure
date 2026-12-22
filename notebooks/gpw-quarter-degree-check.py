@@ -94,14 +94,15 @@ QUARTER_DEGREE_FILE = "gpw_v4_population_count_rev11_2020_15_min.tif"
 
 
 class SameSiteLogin(HTTPRedirectHandler):
-    """Drop the Earthdata token if a redirect leads to a different website."""
+    """Drop the Earthdata token if a redirect changes the scheme, host or port."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        """Return the redirected request, without the token on another site."""
+        """Return the redirected request, without the token anywhere else."""
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if (
-            redirected is not None
-            and urlsplit(newurl).hostname != urlsplit(req.full_url).hostname
+        before, after = urlsplit(req.full_url), urlsplit(newurl)
+        if redirected is not None and (after.scheme, after.netloc) != (
+            before.scheme,
+            before.netloc,
         ):
             redirected.remove_header("Authorization")
         return redirected
