@@ -145,8 +145,8 @@ def assign_population(
     data, do not use this function. Build a population table with
     :func:`sum_population_to_grid` and merge it with pandas. The docs show how.
     To break each footprint down by grid cell, use
-    :func:`assign_population_by_cell`. The docs' "People by continent and heat
-    band" section shows an example.
+    :func:`assign_population_by_cell`. The docs' "People by region" section
+    shows an example.
 
     The result is an estimate. It is not a count of people actually seen, an
     exact count of households, or a count of who was there when the event
