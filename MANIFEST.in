@@ -34,6 +34,7 @@ include notebooks/data/utci-2024-07-22.csv.gz
 recursive-include scripts *.py *.json *.md
 include scripts/data/cb_2023_us_state_20m.zip
 include scripts/data/ne_110m_coastline.zip
+include scripts/data/ne_50m_admin_0_countries.zip
 recursive-include tests *.py
 recursive-include tests/data/gpwv4_r11_iceland_tabular *.csv *.json *.md *.tif
 recursive-include tests/data/release_population *.geojson *.json *.md

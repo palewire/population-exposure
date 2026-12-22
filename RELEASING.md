@@ -77,7 +77,7 @@ pull request. GitHub Actions runs the package and docs checks. The real-file
 check uses the local cache.
 
 The source archive includes the globe's HTML, JSON and binary data, the
-notebook's cached UTCI table, and the two boundary archives under
+notebook's cached UTCI table, and the three boundary archives under
 `scripts/data/`. You can unpack the candidate source archive and check those
 paths before publication. Install dependencies separately when following
 the reproduction steps from the unpacked archive.
