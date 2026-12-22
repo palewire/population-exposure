@@ -327,7 +327,7 @@ bands = pd.cut(heat["utci_max_c"], [-100, 26, 32, 38, 46, 100], right=False)
 heat.groupby(["CONTINENT", bands], observed=True)["population"].sum().unstack()
 ```
 
-People in millions:
+People in millions who live inside the outlines. Natural Earth puts all of Russia in Europe.
 
 | continent | below 26 | 26-32 | 32-38 | 38-46 | 46 and above |
 | --- | ---: | ---: | ---: | ---: | ---: |
