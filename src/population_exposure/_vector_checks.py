@@ -477,6 +477,7 @@ class FeatureAudit:
     def data_fractions(
         self,
         valid_cells: np.ndarray,
+        shapes: list[BaseGeometry] | None = None,
     ) -> np.ndarray:
         """Return the share of each feature's area that has real population values.
 
@@ -492,6 +493,9 @@ class FeatureAudit:
         Args:
             valid_cells: The count of cells with values for each feature, from exactextract,
                 measured in whole and partial cells.
+            shapes: The shapes ``valid_cells`` was measured from, when they
+                differ from the features, such as after rounding. None means
+                the features.
 
         Returns:
             numpy.ndarray: One share between 0 and 1 for each feature, in the
@@ -508,8 +512,10 @@ class FeatureAudit:
             ...     )
             array([1.])
         """
-        shapes = np.asarray(self.geometries, dtype=object)
-        return RasterCoverage(self.population).data_fractions(valid_cells, shapes)
+        measured = np.asarray(
+            self.geometries if shapes is None else shapes, dtype=object
+        )
+        return RasterCoverage(self.population).data_fractions(valid_cells, measured)
 
     def require_population_data(
         self,

@@ -29,6 +29,7 @@ import population_exposure as pe
 import population_exposure.vector as vector
 from population_exposure import assign_population
 from population_exposure._geodesic import GeodesicMeasurer
+from population_exposure._measurement import FineGrid
 from population_exposure._vector_checks import FeatureAudit
 
 if TYPE_CHECKING:
@@ -1055,6 +1056,214 @@ def test_geodesic_area_densification_rejects_nonpolygonal_segmentize_output(
 
     with pytest.raises(RuntimeError, match="did not produce a polygon shape"):
         GeodesicMeasurer().densify(box(0, 0, 0.1, 0.1))
+
+
+# A shape from merged weather-alert zones. Its second corner sits on the side
+# from (-81.94, 27.26) to (-81.98, 27.08), off by about 2e-15 degrees.
+NEAR_TOUCHING_OUTLINE = shapely.from_wkt(
+    "POLYGON ((-81.98 27.08, -81.96536585365854 27.14585365853657, -81.86 27.35, "
+    "-81.79 27.35, -81.89 27.14, -81.97 27.04, -82.02 27.04, -81.99935483870968 27.08, "
+    "-82.02 27.08, -82.01 27.26, -81.94 27.26, -81.98 27.08))"
+)
+
+
+def test_an_outline_that_nearly_touches_itself_keeps_every_inside_cell(
+    tmp_path: Path,
+) -> None:
+    """Count the cells exactextract alone marks as outside, issue #185.
+
+    On a raster of ones, the right total is the shape's area in cells. Without
+    rounding, exactextract 0.3.0 leaves out 5 or 6 whole cells inside the
+    shape, depending on the machine.
+    """
+    cell = 1 / 120
+    path = write_population(
+        tmp_path / "ones.tif",
+        values=np.ones((48, 48)),
+        crs="EPSG:4326",
+        transform=from_origin(-82.1, 27.4, cell, cell),
+    )
+    footprint = gpd.GeoDataFrame(geometry=[NEAR_TOUCHING_OUTLINE], crs="EPSG:4326")
+
+    result = assign_population(footprint, path)
+
+    expected = NEAR_TOUCHING_OUTLINE.area / cell**2
+    assert result["population"].iloc[0] == pytest.approx(expected, abs=1e-6)
+
+
+def test_the_near_touching_outline_still_fools_exactextract_alone(
+    tmp_path: Path,
+) -> None:
+    """Show the upstream bug is still there, so the rounding is still needed.
+
+    When this fails, a new exactextract has fixed
+    https://github.com/isciences/exactextract/issues/200, and the rounding in
+    ``FineGrid.repair`` in ``_measurement.py`` may no longer be needed.
+    """
+    cell = 1 / 120
+    path = write_population(
+        tmp_path / "ones.tif",
+        values=np.ones((48, 48)),
+        crs="EPSG:4326",
+        transform=from_origin(-82.1, 27.4, cell, cell),
+    )
+    frame = gpd.GeoDataFrame(geometry=[NEAR_TOUCHING_OUTLINE], crs="EPSG:4326")
+    with rasterio.open(path) as raster:
+        found = exact_extract(raster, frame, "sum", output="pandas")
+
+    # How many cells it drops depends on floating-point details: 5 on macOS
+    # arm64 and 6 on Linux x86-64. So check only that it drops at least one.
+    expected = NEAR_TOUCHING_OUTLINE.area / cell**2
+    assert float(found["sum"].iloc[0]) < expected - 0.5
+
+
+def test_only_outlines_that_rounding_repairs_are_rounded() -> None:
+    """Round the near-touching shape, and leave an ordinary box as drawn.
+
+    In the shape from issue #185, the outline runs out to (-81.98, 27.08) and
+    back along the same line. Rounding drops that spike, which covers no area.
+    The box keeps its points when rounded, so it is measured as drawn.
+    """
+    plain = box(10.123456789123, 0, 11, 1)
+
+    repaired = FineGrid.for_cell(1 / 120).repair([NEAR_TOUCHING_OUTLINE, plain])
+
+    assert len(repaired[0].exterior.coords) < len(NEAR_TOUCHING_OUTLINE.exterior.coords)
+    changed = shapely.symmetric_difference(NEAR_TOUCHING_OUTLINE, repaired[0]).area
+    assert changed <= NEAR_TOUCHING_OUTLINE.length * 1e-9
+    assert repaired[1] is plain
+
+
+def test_a_shape_that_only_just_reaches_data_is_not_cut_off_by_rounding(
+    tmp_path: Path,
+) -> None:
+    """Measure again, as drawn, a shape rounding would leave with no data.
+
+    The left cell has no data and the right cell has 5 people. The shape
+    reaches 1e-7 of a cell into the right one, which rounding to the 1e-6 grid
+    for unit cells would remove.
+    """
+    path = write_population(
+        tmp_path / "edge.tif",
+        values=np.array([[-9999.0, 5.0]]),
+        crs="EPSG:3857",
+        transform=from_origin(0, 1, 1, 1),
+    )
+    footprint = gpd.GeoDataFrame(geometry=[box(0.1, 0, 1.0000001, 1)], crs="EPSG:3857")
+
+    result = assign_population(footprint, path, allow_missing_population_data=True)
+
+    assert result["population"].iloc[0] == pytest.approx(5e-7, rel=1e-3)
+    assert result["population_data_fraction"].iloc[0] > 0
+
+
+def test_rounding_a_long_thin_shape_keeps_its_data_complete(tmp_path: Path) -> None:
+    """The share with data compares counts and area of the same, rounded, shapes.
+
+    Rounding the top edge from 1.0000004 to 1 takes 0.004 cells off a shape
+    10,000 cells long, more than the 0.001-cell allowance, so comparing the
+    rounded count with the original area would call the data incomplete.
+    """
+    path = write_population(
+        tmp_path / "strip.tif",
+        values=np.ones((2, 10_000)),
+        crs="EPSG:3857",
+        transform=from_origin(0, 2, 1, 1),
+    )
+    footprint = gpd.GeoDataFrame(
+        geometry=[box(0, 0, 10_000, 1.0000004)], crs="EPSG:3857"
+    )
+
+    result = assign_population(footprint, path)
+
+    assert result["population_data_fraction"].iloc[0] == 1.0
+    assert result["population_data_fraction"].iloc[0] == 1.0
+
+
+def test_a_no_data_shape_does_not_gain_a_rounding_sliver_of_data(
+    tmp_path: Path,
+) -> None:
+    """A shape on a cell edge that is off the grid stays without data.
+
+    The cells start at x = 0.3333336667, which is not on the 1e-6 grid. The
+    shape covers exactly the no-data cell, and rounding its right edge up to
+    1.333334 would reach 3.3e-7 of a cell into the 5-person cell.
+    """
+    x0 = 0.3333336667
+    path = write_population(
+        tmp_path / "offset.tif",
+        values=np.array([[-9999.0, 5.0]]),
+        crs="EPSG:3857",
+        transform=from_origin(x0, 1, 1, 1),
+    )
+    footprint = gpd.GeoDataFrame(geometry=[box(x0, 0, x0 + 1, 1)], crs="EPSG:3857")
+
+    result = assign_population(footprint, path, allow_missing_population_data=True)
+    with rasterio.open(path) as raster:
+        as_drawn = exact_extract(raster, footprint, "sum", output="pandas")
+
+    # Floating-point noise in x0 + 1 leaves a speck of about 1e-15 people even
+    # for the shape as drawn. Rounding would have added about 1.7e-6.
+    assert result["population"].iloc[0] == pytest.approx(
+        float(as_drawn["sum"].iloc[0]), abs=1e-12
+    )
+    assert result["population_data_fraction"].iloc[0] < 1e-12
+
+
+def test_a_tiny_shape_on_a_data_edge_gains_no_data_from_rounding(
+    tmp_path: Path,
+) -> None:
+    """A tiny box next to a cell with data stays over no-data only.
+
+    The cell edge sits at 2**-21 + 2**-25, off the 1e-6 grid for unit cells.
+    """
+    edge = 2**-21 + 2**-25
+    path = write_population(
+        tmp_path / "edge.tif",
+        values=np.array([[-9999.0, 5.0]]),
+        crs="EPSG:3857",
+        transform=from_origin(edge - 1, 1, 1, 1),
+    )
+    footprint = gpd.GeoDataFrame(
+        geometry=[box(edge - 1e-8, 0.49e-6, edge, 0.51e-6)], crs="EPSG:3857"
+    )
+
+    result = assign_population(footprint, path, allow_missing_population_data=True)
+
+    assert np.isnan(result["population"].iloc[0])
+
+
+def test_a_complete_shape_on_an_offset_grid_stays_complete(tmp_path: Path) -> None:
+    """A shape that exactly covers a row of full cells is complete.
+
+    The rows start at y = 0.3333336667, off the 1e-6 grid, so rounding would
+    move the shape 0.003 cells into the no-data row above it.
+    """
+    y0 = 0.3333336667
+    path = write_population(
+        tmp_path / "rows.tif",
+        values=np.vstack([np.full(10_000, -9999.0), np.ones(10_000)]),
+        crs="EPSG:3857",
+        transform=from_origin(0, y0 + 2, 1, 1),
+    )
+    footprint = gpd.GeoDataFrame(geometry=[box(0, y0, 10_000, y0 + 1)], crs="EPSG:3857")
+
+    result = assign_population(footprint, path)
+
+    assert result["population_data_fraction"].iloc[0] == 1.0
+    assert result["population"].iloc[0] == pytest.approx(10_000)
+
+
+def test_a_shape_geos_cannot_round_is_measured_as_drawn() -> None:
+    """One outline GEOS refuses to round must not stop the others."""
+    folded = Polygon([(0, 0), (2, 0), (2, 1), (1, 1), (1, 3), (1, 1), (0, 1)])
+    plain = box(0, 0, 1, 1)
+
+    repaired = FineGrid(1e-9).repair([folded, NEAR_TOUCHING_OUTLINE, plain])
+
+    assert repaired[0] is folded
+    assert len(repaired[1].exterior.coords) < len(NEAR_TOUCHING_OUTLINE.exterior.coords)
+    assert repaired[2] is plain
 
 
 def test_vector_assignment_honors_an_external_population_mask(tmp_path: Path) -> None:

@@ -111,6 +111,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Update the docs and the hottest-day notebook to merge the grid into a table of
   climate cells with `pandas.merge`, and to check that every row found a match.
 
+### Fixed
+
+- `assign_population()` no longer misses whole cells inside a vector footprint
+  whose outline nearly touches itself, such as a corner left by merging shapes
+  that sits on another side to within floating-point noise. exactextract
+  marked such cells as outside (isciences/exactextract#200). Such shapes are
+  now rounded to a grid a million times finer than a population cell, which
+  removes the near-touch, before they are measured. Shapes that rounding would
+  not change in structure are measured as drawn, so other totals do not change:
+  all 21,209 National Weather Service zones on LandScan 2024 come out
+  identical.
+
 ### Removed
 
 - Remove table inputs from `assign_population()`, and with them the
