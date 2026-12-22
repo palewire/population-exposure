@@ -688,3 +688,39 @@ def test_edges_mark_gaps_and_join_near_edges() -> None:
     )
     assert edges.edges.tolist() == [0.0, 1.0 + 1e-12, 2.0, 3.0, 3.5]
     assert edges.cell.tolist() == [0, 1, -1, 2]
+
+
+def test_grid_outline_joins_touching_columns_and_keeps_gaps() -> None:
+    # A whole world of 15-arcsecond columns is one rectangle, not 86,400.
+    edges = np.arange(86401) / 240 - 180.0
+    rows = np.array([10.0, 0.0])
+    grid = by_cell.CellGrid(
+        x_name="longitude",
+        y_name="latitude",
+        x_labels=edges[:-1] + 1 / 480,
+        y_labels=np.array([5.0]),
+        x_low=edges[:-1],
+        x_high=edges[1:],
+        x_cell=np.arange(86400),
+        y_low=rows[1:],
+        y_high=rows[:-1],
+        details={},
+    )
+    outline = grid.outline()
+    assert outline.geom_type == "Polygon"
+    assert outline.bounds == pytest.approx((-180.0, 0.0, 180.0, 10.0))
+    # Two stretches with a real gap between them stay apart.
+    apart = by_cell.CellGrid(
+        x_name="longitude",
+        y_name="latitude",
+        x_labels=np.array([0.5, 1.5, 5.5]),
+        y_labels=np.array([5.0]),
+        x_low=np.array([0.0, 1.0, 5.0]),
+        x_high=np.array([1.0, 2.0, 6.0]),
+        x_cell=np.arange(3),
+        y_low=rows[1:],
+        y_high=rows[:-1],
+        details={},
+    )
+    assert apart.outline().area == pytest.approx(30.0)
+    assert apart.outline().geom_type == "MultiPolygon"
