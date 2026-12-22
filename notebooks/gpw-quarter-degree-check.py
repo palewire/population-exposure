@@ -15,19 +15,17 @@
 # %% [markdown]
 # # Checking `assign_population_by_cell` against CIESIN's own grid
 #
-# **This notebook has not been run yet. It needs two files that must be
-# downloaded first, and the download needs a NASA Earthdata login.**
+# **Downloads.** The notebook uses two CIESIN files. The first run downloads
+# them from NASA Earthdata, which needs your Earthdata token in the
+# `EARTHDATA_TOKEN` environment variable. Set it in your terminal, never in a
+# notebook. Later runs read the saved copies and need no token.
 #
-# 1. **GPWv4 Revision 11 population count, 2020, 30 arc-second.** The package's
-#    own copy, saved by `pe.populations.download("gpwv4-r11-count:2020")`. That
-#    call reads your Earthdata token from the `EARTHDATA_TOKEN` environment
-#    variable. Set it in your terminal, never in a notebook. The file is about
-#    405 MB. This notebook only reads the saved copy and never downloads.
-# 2. **GPWv4 Revision 11 population count, 2020, 15 arc-minute (quarter-degree)
-#    GeoTIFF**, from the same CIESIN data set on the
-#    [SEDAC page](https://sedac.ciesin.columbia.edu/data/set/gpw-v4-population-count-rev11).
-#    Download it, unzip it, and set the environment variable
-#    `GPW_15_MIN_TIFF` to the path of the `.tif` file.
+# 1. **GPWv4 Revision 11 population count, 2020, 30 arc-second**, saved by
+#    `pe.populations.download("gpwv4-r11-count:2020")`. About 405 MB.
+# 2. **The same count added up to 15 arc-minute (quarter-degree) cells**, from
+#    the same [CIESIN data set](https://sedac.ciesin.columbia.edu/data/set/gpw-v4-population-count-rev11).
+#    It is saved next to the package's own downloads. If you already have the
+#    `.tif`, set `GPW_15_MIN_TIFF` to its path instead.
 #
 # **The question.** Every other test of `assign_population_by_cell` compares the
 # function with itself. Here we compare it with numbers somebody else
@@ -55,7 +53,12 @@
 
 # %%
 import os
+import shutil
+import tempfile
+import zipfile
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import altair as alt
 import geopandas as gpd
@@ -65,28 +68,73 @@ import rasterio
 import shapely
 import style
 import xarray as xr
+from platformdirs import user_cache_path
 
 import population_exposure as pe
 
 style.apply()
 
 # %% [markdown]
-# ## Find the files
+# ## Get the files
 #
-# The 30 arc-second raster comes from the package's cache. The quarter-degree
-# file comes from the path in `GPW_15_MIN_TIFF`.
+# The 30 arc-second raster comes from the package's cache, downloaded on the
+# first run. The quarter-degree file comes from `GPW_15_MIN_TIFF` if it is set.
+# Otherwise it is downloaded once into the package's cache folder.
 
 # %%
 POPULATION = "gpwv4-r11-count:2020"
-population_path = pe.populations.download(POPULATION, offline=True)
+population_path = pe.populations.download(POPULATION)
 
-quarter_degree_path = os.environ.get("GPW_15_MIN_TIFF")
-if not quarter_degree_path or not Path(quarter_degree_path).is_file():
-    raise FileNotFoundError(
-        "Set GPW_15_MIN_TIFF to the path of CIESIN's 15 arc-minute 2020 "
-        "population count GeoTIFF. See the first cell of this notebook."
+QUARTER_DEGREE_URL = (
+    "https://data.earthdata.nasa.gov/nasa-earth/human-dimensions/"
+    "sedac-root/downloads/data/gpw-v4/gpw-v4-population-count-rev11/"
+    "gpw-v4-population-count-rev11_2020_15_min_tif.zip"
+)
+QUARTER_DEGREE_FILE = "gpw_v4_population_count_rev11_2020_15_min.tif"
+
+
+class SameSiteLogin(HTTPRedirectHandler):
+    """Drop the Earthdata token if a redirect leads to a different website."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        """Return the redirected request, without the token on another site."""
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if (
+            redirected is not None
+            and urlsplit(newurl).hostname != urlsplit(req.full_url).hostname
+        ):
+            redirected.remove_header("Authorization")
+        return redirected
+
+
+def quarter_degree_file() -> Path:
+    """Return CIESIN's quarter-degree GeoTIFF, downloading it the first time."""
+    if os.environ.get("GPW_15_MIN_TIFF"):
+        return Path(os.environ["GPW_15_MIN_TIFF"])
+    target = (
+        user_cache_path("population-exposure")
+        / "gpw-15-min-check"
+        / QUARTER_DEGREE_FILE
     )
+    if target.is_file():
+        return target
+    token = os.environ.get("EARTHDATA_TOKEN", "").strip()
+    if not token:
+        raise RuntimeError("Set EARTHDATA_TOKEN in your terminal for the first run.")
+    request = Request(QUARTER_DEGREE_URL, headers={"Authorization": f"Bearer {token}"})
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+        archive = Path(folder) / "download.zip"
+        with build_opener(SameSiteLogin).open(request, timeout=120) as response:
+            with archive.open("wb") as out:
+                shutil.copyfileobj(response, out)
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extract(QUARTER_DEGREE_FILE, folder)
+        Path(folder, QUARTER_DEGREE_FILE).replace(target)
+    return target
 
+
+quarter_degree_path = quarter_degree_file()
 print(population_path)
 print(quarter_degree_path)
 
