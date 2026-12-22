@@ -564,8 +564,17 @@ class CellGrid:
             >>> grid.outline().bounds  # doctest: +SKIP
             (-180.0, -90.0, 180.0, 90.0)
         """
+        # Join columns that touch into one stretch first, so a fine grid gives
+        # one or two rectangles, not one per column.
+        order = np.argsort(self.x_low, kind="stable")
+        lows, highs = self.x_low[order], self.x_high[order]
+        reach = np.maximum.accumulate(highs)
+        starts = np.flatnonzero(np.r_[True, lows[1:] > reach[:-1] + 1e-9])
         boxes = shapely.box(
-            self.x_low, self.y_low.min(), self.x_high, self.y_high.max()
+            lows[starts],
+            self.y_low.min(),
+            np.maximum.reduceat(highs, starts),
+            self.y_high.max(),
         )
         outline: BaseGeometry = shapely.union_all(boxes)
         return outline
