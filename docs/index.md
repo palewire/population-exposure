@@ -300,9 +300,12 @@ The table above adds up every cell in the world. To split it by region, you
 need to know how many people in each cell belong to each region, and a
 region's border cuts through cells and through population pixels. Handing each
 cell to whichever continent it sits in goes wrong at coasts and straits such as
-the Bosporus, Suez and Panama. `assign_population_by_cell()` shares each cell
-between the shapes by the area each one covers. You name the grid and it does
-the cutting.
+the Bosporus, Suez and Panama. `assign_population_by_cell()` works pixel by
+pixel. Each fine population pixel gives a shape the share of its people that
+matches the share of the pixel the shape covers, and those people are then
+added to the grid cell the pixel sits in. So a shape that covers half a cell
+gets the people in its half, not half of the cell's people. You name the grid
+and it does the cutting.
 
 This example uses [Natural Earth](https://www.naturalearthdata.com/)'s 1:50
 million country outlines, which are public domain, joined into continents. The
