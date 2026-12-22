@@ -724,3 +724,13 @@ def test_grid_outline_joins_touching_columns_and_keeps_gaps() -> None:
     )
     assert apart.outline().area == pytest.approx(30.0)
     assert apart.outline().geom_type == "MultiPolygon"
+
+
+def test_repeated_footprint_labels_are_refused(issue_raster: Path) -> None:
+    # Two regions labeled 0 could not be told apart in the result, and joining
+    # their details back would count each row twice.
+    regions = gpd.GeoDataFrame(
+        geometry=[box(0, 0, 1, 1), box(2, 2, 3, 3)], index=[0, 0], crs="EPSG:4326"
+    )
+    with pytest.raises(ValueError, match="reset_index"):
+        pe.assign_population_by_cell(regions, issue_raster, grid=1.0)
