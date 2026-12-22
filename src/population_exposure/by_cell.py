@@ -51,7 +51,12 @@ from population_exposure._vector_checks import (
     DATA_FRACTION_COLUMN,
     FeatureAudit,
 )
-from population_exposure.grid_sum import GridOptions, LongitudeRange, _CellLayout
+from population_exposure.grid_sum import (
+    _GRID_MEMORY_BUDGET,
+    GridOptions,
+    LongitudeRange,
+    _CellLayout,
+)
 from population_exposure.vector import _PreparedFootprints
 
 if TYPE_CHECKING:
@@ -70,6 +75,9 @@ _SELF_CHECK_TOLERANCE = 1e-6
 # block. With many small pieces this is several times quicker than reading
 # the raster again for each piece.
 _STRATEGY = "raster-sequential"
+# About how many bytes laying out one column or row of cells takes, counting
+# the working copies made along the way.
+_BYTES_PER_AXIS_CELL = 64
 
 
 class _PieceFeature(Feature):
@@ -355,6 +363,16 @@ class CellGrid:
             >>> with rasterio.open("population.tif") as raster:  # doctest: +SKIP
             ...     CellGrid.from_cell_size(raster, GridOptions(cell_size=0.25))
         """
+        # The layout covers every column and row around the world, however
+        # small the footprints, so very small cells would run out of memory.
+        cells_around = 360.0 / options.cell_size + 180.0 / options.cell_size
+        if cells_around * _BYTES_PER_AXIS_CELL > _GRID_MEMORY_BUDGET:
+            raise ValueError(
+                f"A grid of {options.cell_size:g}-degree cells is too fine to lay "
+                "out around the whole world within the 1 GiB memory budget. Use a "
+                "larger number, or pass a DataArray grid that covers only the "
+                "area you need."
+            )
         layout = _CellLayout.for_raster(raster, options)
         west, _, east, _ = layout.raster_bounds
         lows, highs, cells = cls._wrap(layout.longitudes.edges, west=west, east=east)
@@ -452,7 +470,9 @@ class CellGrid:
         # wider or narrower than 360 degrees. Within the spacing check's own
         # allowance, it is one full turn, so end it exactly one turn after it
         # starts. Otherwise a narrow one would leave a sliver at the seam.
-        allowance = _SPACING_TOLERANCE * abs(x_step)
+        # Centers rounded in storage can also shift the worked-out span by
+        # about one storage step at each end, as the spacing check allows.
+        allowance = _SPACING_TOLERANCE * abs(x_step) + 2 * x_axis.rounding
         overshoot = x_edges[-1] - x_edges[0] - 360.0
         if overshoot > allowance:
             raise ValueError(

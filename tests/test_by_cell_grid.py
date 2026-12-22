@@ -177,6 +177,29 @@ def test_a_float32_whole_world_grid_is_one_turn(
     np.testing.assert_allclose(totals, direct["population"], rtol=1e-6)
 
 
+def test_a_float32_fine_whole_world_grid_without_transform(
+    world_raster: Path,
+) -> None:
+    # 15-arcsecond centers stored as float32 with no GeoTransform. The span
+    # worked out from rounded centers is a few millionths of a degree over
+    # 360, within the rounding the spacing check already accepts.
+    x = ((np.arange(86400) + 0.5) / 240).astype("float32")
+    y = (1 / 60 - (np.arange(4) + 0.5) / 240).astype("float32")
+    regions = frame([box(10, 0.001, 10.01, 0.015)])
+    result = pe.assign_population_by_cell(regions, world_raster, grid=grid_array(x, y))
+    direct = pe.assign_population(regions, world_raster)
+    assert result["population"].sum() == pytest.approx(
+        direct["population"].iloc[0], rel=1e-6
+    )
+
+
+def test_a_cell_size_too_fine_for_the_world_is_refused(world_raster: Path) -> None:
+    with pytest.raises(ValueError, match="too fine"):
+        pe.assign_population_by_cell(
+            frame([box(1, 1, 1.001, 1.001)]), world_raster, grid=1e-5
+        )
+
+
 def test_a_grid_wider_than_one_turn_is_refused(world_raster: Path) -> None:
     x = np.arange(0.5, 361.5, 1.0)
     y = np.arange(89.5, -90, -1.0)
