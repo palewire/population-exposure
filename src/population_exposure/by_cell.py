@@ -985,8 +985,8 @@ def assign_population_by_cell(
               ``DataArray``: two dimensions, such as ``longitude`` and
               ``latitude``, evenly spaced, with longitude growing and latitude
               shrinking, and a ``spatial_ref`` coordinate in the population
-              raster's map system. Renumber longitudes from 0 to 360 to run
-              from -180 to 180 first.
+              raster's map system. Its longitudes may run from -180 to 180 or
+              from 0 to 360, and the rows keep the grid's own labels.
         longitude_range: Only for a number ``grid``. Which range of numbers
             the longitudes run through, as a ``LongitudeRange`` choice or its
             text value. See ``sum_population_to_grid``. Leave it out for
