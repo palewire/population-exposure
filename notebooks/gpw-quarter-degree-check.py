@@ -164,7 +164,9 @@ print(len(pieces), "pieces")
 #
 # `antimeridian="split"` is needed because Russia and Fiji cross the 180 degree
 # line. `allow_missing_population_data=True` lets through Antarctica and a few
-# tiny islands with no GPW values, which have no rows. We do not turn on
+# tiny islands with no GPW values. Their cells still get rows, with a
+# population of `NaN` (unknown), not 0; only pieces entirely off the raster get
+# no rows. The sums below skip the `NaN` values. We do not turn on
 # `allow_overlaps`, because that would count some people twice and the totals
 # below would no longer add up. If the call stops because two countries
 # overlap, write that down and trim the overlap.
