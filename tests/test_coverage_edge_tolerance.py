@@ -24,7 +24,6 @@ CELL = 10.0
 EAST_GAP = 1.4e-8  # what the LandScan file stops short of +180 degrees
 SOUTH_GAP = 7e-10  # what the LandScan file stops short of -90 degrees
 FRACTION = "population_coverage_fraction"
-COMPLETE = "population_coverage_complete"
 
 
 def write_world(
@@ -105,9 +104,8 @@ def test_vector_at_the_world_edge_is_covered(tmp_path: Path) -> None:
     allowed = pe.assign_population(footprint, population, allow_partial_coverage=True)
 
     assert result["population"].iloc[0] == pytest.approx(allowed["population"].iloc[0])
-    assert allowed[COMPLETE].iloc[0]
     assert allowed[FRACTION].iloc[0] == 1.0
-    assert allowed["population_data_complete"].iloc[0]
+    assert allowed["population_data_fraction"].iloc[0] == 1.0
 
 
 def test_raster_at_the_world_edge_is_covered(tmp_path: Path) -> None:
@@ -116,9 +114,8 @@ def test_raster_at_the_world_edge_is_covered(tmp_path: Path) -> None:
 
     result = pe.assign_population(footprint, population)
 
-    assert result.attrs["population_assignment"]["population_coverage_complete"]
     assert result.attrs["population_assignment"]["population_coverage_fraction"] == 1.0
-    assert result.attrs["population_assignment"]["population_data_complete"]
+    assert result.attrs["population_assignment"]["population_data_fraction"] == 1.0
 
 
 def test_vector_past_the_edge_by_a_real_amount_is_refused(tmp_path: Path) -> None:
@@ -133,7 +130,6 @@ def test_vector_past_the_edge_by_a_real_amount_is_refused(tmp_path: Path) -> Non
     assert "past the east edge" in str(error.value)
 
     allowed = pe.assign_population(footprint, population, allow_partial_coverage=True)
-    assert not allowed[COMPLETE].iloc[0]
     assert allowed[FRACTION].iloc[0] < 1.0
 
 
@@ -168,7 +164,6 @@ def test_raster_past_the_edge_by_a_real_amount_is_refused(tmp_path: Path) -> Non
         population,
         allow_partial_coverage=True,
     )
-    assert not allowed.attrs["population_assignment"]["population_coverage_complete"]
     assert allowed.attrs["population_assignment"]["population_coverage_fraction"] < 1.0
 
 
@@ -301,7 +296,6 @@ def test_vector_missing_area_is_judged_in_source_pixels(
 
     result = pe.assign_population(shape, path)
 
-    assert result["population_data_complete"].tolist() == [complete]
     fraction = result["population_data_fraction"].iloc[0]
     assert bool(fraction == 1.0) is complete
     assert fraction >= 1 / (1 + sliver) - 1e-12

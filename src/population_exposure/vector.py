@@ -29,9 +29,7 @@ from population_exposure._geodesic import SurfaceCoverage
 from population_exposure._raster_checks import RasterChecks
 from population_exposure._vector_checks import (
     _ROW_ID,
-    COVERAGE_COMPLETE_COLUMN,
     COVERAGE_FRACTION_COLUMN,
-    DATA_COMPLETE_COLUMN,
     DATA_FRACTION_COLUMN,
     ROUNDING_STEPS,
     FeatureAudit,
@@ -57,8 +55,8 @@ _POLYGON_TYPES = frozenset({"Polygon", "MultiPolygon"})
 SHARED_RUN = 1000
 type AntimeridianMode = Literal["error", "split"]
 
-_COVERAGE_COLUMNS = (COVERAGE_FRACTION_COLUMN, COVERAGE_COMPLETE_COLUMN)
-_DATA_COLUMNS = (DATA_FRACTION_COLUMN, DATA_COMPLETE_COLUMN)
+_COVERAGE_COLUMNS = (COVERAGE_FRACTION_COLUMN,)
+_DATA_COLUMNS = (DATA_FRACTION_COLUMN,)
 
 # The largest number just below 1. It stops a share that is not complete from
 # rounding up to a complete-looking 1.0.
@@ -184,11 +182,9 @@ def assign_vector_population(
     result = prepared.source
     result[population_column] = totals
     result[DATA_FRACTION_COLUMN] = data
-    result[DATA_COMPLETE_COLUMN] = data == 1.0
     if allow_partial_coverage:
         assert surface_coverage is not None
         result[COVERAGE_FRACTION_COLUMN] = surface_coverage
-        result[COVERAGE_COMPLETE_COLUMN] = prepared.covered
     result.attrs = {
         **prepared.source.attrs,
         "population_assignment": details,

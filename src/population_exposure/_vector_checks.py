@@ -17,9 +17,7 @@ if TYPE_CHECKING:
     from shapely.geometry.base import BaseGeometry
 
 COVERAGE_FRACTION_COLUMN = "population_coverage_fraction"
-COVERAGE_COMPLETE_COLUMN = "population_coverage_complete"
 DATA_FRACTION_COLUMN = "population_data_fraction"
-DATA_COMPLETE_COLUMN = "population_data_complete"
 _ROW_ID = "__population_exposure_row__"
 _REPORTED_ROWS = 5
 # A 64-bit float keeps about 16 digits. A shared piece thinner than this many
@@ -365,8 +363,7 @@ class FeatureAudit:
             "Clip or fix the geometry so it fits inside the raster, or allow "
             "partial coverage with pe.assign_population(footprint, population, "
             "allow_partial_coverage=True). That returns the partial total plus "
-            f"the {COVERAGE_FRACTION_COLUMN!r} and {COVERAGE_COMPLETE_COLUMN!r} "
-            "columns."
+            f"the {COVERAGE_FRACTION_COLUMN!r} column."
         )
 
     def describe_rows(
@@ -567,8 +564,7 @@ class FeatureAudit:
             "population raster that has values there, or allow missing data with "
             "pe.assign_population(footprint, population, "
             "allow_missing_population_data=True). That returns NaN for those "
-            f"features, along with the {DATA_FRACTION_COLUMN!r} and "
-            f"{DATA_COMPLETE_COLUMN!r} columns."
+            f"features, along with the {DATA_FRACTION_COLUMN!r} column."
         )
 
     @staticmethod

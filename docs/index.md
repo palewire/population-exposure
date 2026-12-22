@@ -321,13 +321,13 @@ by_cell.head()
 
 The result has one row per continent and cell, indexed by continent.
 
-| CONTINENT | longitude | latitude | population | population_data_fraction | population_data_complete |
-| :--- | ---: | ---: | ---: | ---: | :--- |
-| Africa | 9.00 | 37.25 | 1,321 | 0.802 | False |
-| Africa | 9.25 | 37.25 | 13,781 | 0.946 | False |
-| Africa | 9.50 | 37.25 | 14,251 | 0.964 | False |
-| Africa | 9.75 | 37.25 | 109,181 | 0.998 | False |
-| Africa | 10.00 | 37.25 | 112,513 | 0.983 | False |
+| CONTINENT | longitude | latitude | population | population_data_fraction |
+| :--- | ---: | ---: | ---: | ---: |
+| Africa | 9.00 | 37.25 | 1,321 | 0.802 |
+| Africa | 9.25 | 37.25 | 13,781 | 0.946 |
+| Africa | 9.50 | 37.25 | 14,251 | 0.964 |
+| Africa | 9.75 | 37.25 | 109,181 | 0.998 |
+| Africa | 10.00 | 37.25 | 112,513 | 0.983 |
 
 The `grid` can also be your climate data itself. Pass the `footprints`
 `DataArray` from the xarray section above, with its longitudes renumbered to

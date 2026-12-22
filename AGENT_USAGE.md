@@ -36,8 +36,8 @@ instructions, see `AGENTS.md`. For examples and details, see the
 ## Handle gaps
 
 - Missing data is not zero. For map shapes, check `population_data_fraction`
-  and `population_data_complete` and the corresponding coverage fields. For
-  rasters, check `population_data_fraction`, `population_data_complete`, and the coverage fields in
+  and `population_coverage_fraction`; a value of 1 means nothing is missing.
+  For rasters, check the same two fractions in
   `attrs["population_assignment"]`. Do not silently fill missing values with
   zero.
 - Raster results are xarray datasets with `footprint` and `population` layers.

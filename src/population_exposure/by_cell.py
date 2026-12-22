@@ -45,9 +45,7 @@ from population_exposure._errors import PartialCoverageError
 from population_exposure._geodesic import SurfaceCoverage
 from population_exposure._vector_checks import (
     _ROW_ID,
-    COVERAGE_COMPLETE_COLUMN,
     COVERAGE_FRACTION_COLUMN,
-    DATA_COMPLETE_COLUMN,
     DATA_FRACTION_COLUMN,
     FeatureAudit,
 )
@@ -1021,12 +1019,11 @@ def assign_population_by_cell(
           the footprint inside that cell. ``NaN`` when that part has no
           population data at all, because missing is never zero.
         * ``population_data_fraction``: the share, from 0 to 1, of that part's
-          area on the population raster that has population data.
-        * ``population_data_complete``: True when that share is 1.
-        * ``population_coverage_fraction`` and ``population_coverage_complete``:
-          only with ``allow_partial_coverage=True``. They describe the whole
-          footprint, as in ``assign_population``, and are repeated on each of
-          its rows.
+          area on the population raster that has population data. It is 1
+          when no data is missing.
+        * ``population_coverage_fraction``: only with
+          ``allow_partial_coverage=True``. It describes the whole footprint,
+          as in ``assign_population``, and is repeated on each of its rows.
 
         The table's ``attrs`` hold ``population_source``, ``population_grid``
         (the ``cell_size`` and ``longitude_range`` used, or for a DataArray
@@ -1141,8 +1138,7 @@ def assign_population_by_cell(
                     "the footprint, clip the shapes to the grid, or allow partial "
                     "coverage with allow_partial_coverage=True. That leaves out "
                     "the area outside the grid and adds the "
-                    f"{COVERAGE_FRACTION_COLUMN!r} and "
-                    f"{COVERAGE_COMPLETE_COLUMN!r} columns."
+                    f"{COVERAGE_FRACTION_COLUMN!r} column."
                 )
         # The area of each footprint on both the grid and the raster. A
         # footprint with none has nothing to count.
@@ -1183,11 +1179,9 @@ def assign_population_by_cell(
         cells.y_name: cells.y_labels[pieces.row],
         options.population_column: people,
         DATA_FRACTION_COLUMN: data,
-        DATA_COMPLETE_COLUMN: data == 1.0,
     }
     if surface is not None:
         columns[COVERAGE_FRACTION_COLUMN] = surface[owner]
-        columns[COVERAGE_COMPLETE_COLUMN] = covered[owner]
     result = pd.DataFrame(columns, index=prepared.source.index[owner])
     result.attrs = {
         "population_assignment": details,

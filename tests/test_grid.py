@@ -114,15 +114,13 @@ def test_no_data_cells_are_nan_and_real_zeros_stay_zero(tmp_path: Path) -> None:
     empty = cell(frame, -30.0, 30.0)
     assert np.isnan(empty.population)
     assert empty.population_data_fraction == 0.0
-    assert not empty.population_data_complete
     partial = cell(frame, 30.0, -30.0)
     assert partial.population == 10 * 3
     assert partial.population_data_fraction == pytest.approx(3 / 4)
-    assert not partial.population_data_complete
+    assert partial.population_data_fraction < 1.0
     zero = cell(frame, -150.0, 60.0)
     assert zero.population == 0.0
     assert zero.population_data_fraction == 1.0
-    assert zero.population_data_complete
 
 
 def test_fill_value_is_gone(one_degree) -> None:
@@ -179,10 +177,9 @@ def test_a_partial_raster_still_gives_the_whole_globe(tmp_path: Path) -> None:
     ]
     assert outside.population.isna().all()
     assert (outside.population_data_fraction == 0.0).all()
-    assert not outside.population_data_complete.any()
     inside = cell(frame, 16.0, 44.0)  # covers 15 to 17 east, 43 to 45 north
     assert inside.population == values[5:7, 5:7].sum()
-    assert inside.population_data_complete
+    assert inside.population_data_fraction == 1.0
 
 
 def test_a_cell_at_the_edge_of_the_raster_is_not_complete(tmp_path: Path) -> None:
@@ -191,13 +188,13 @@ def test_a_cell_at_the_edge_of_the_raster_is_not_complete(tmp_path: Path) -> Non
     path = write_patch(tmp_path / "patch.tif", values, west=0.0, north=10.0, pixel=1.0)
     frame = sum_population_to_grid(path, cell_size=4.0)
     edge = cell(frame, 8.0, 8.0)  # covers 6 to 10 by 6 to 10, all on the raster
-    assert edge.population_data_complete
+    assert edge.population_data_fraction == 1.0
     sticking_out = cell(frame, 12.0, 8.0)  # covers 10 to 14: not reached at all
     assert np.isnan(sticking_out.population)
     half = cell(frame, 0.0, 8.0)  # covers -2 to 2: half on the raster
     assert half.population == 7 * 2 * 4
     assert half.population_data_fraction == pytest.approx(0.5)
-    assert not half.population_data_complete
+    assert half.population_data_fraction < 1.0
 
 
 def test_cells_off_by_a_hair_from_the_pixels_are_still_complete(tmp_path: Path) -> None:
@@ -214,7 +211,6 @@ def test_cells_off_by_a_hair_from_the_pixels_are_still_complete(tmp_path: Path) 
     frame = sum_population_to_grid(path, cell_size=4.0)
     middle = frame[frame.longitude.between(-12, 12) & frame.latitude.between(-12, 12)]
     assert len(middle) == 7 * 7
-    assert middle.population_data_complete.all()
     assert (middle.population_data_fraction == 1.0).all()
 
 
@@ -235,7 +231,6 @@ def test_the_grid_records_its_source_and_its_layout(one_degree) -> None:
         "latitude",
         "population",
         "population_data_fraction",
-        "population_data_complete",
     ]
 
 
@@ -1068,7 +1063,6 @@ def test_grid_output_merges_straight_into_a_table_of_climate_cells(
     assert exposed.population.sum() == values.sum()
     assert exposed.population.isna().sum() == people.population.isna().sum()
     assert (exposed.population_data_fraction == people.population_data_fraction).all()
-    assert (exposed.population_data_complete == people.population_data_complete).all()
 
 
 def test_a_footprint_on_land_only_has_no_missing_rows(tmp_path: Path) -> None:

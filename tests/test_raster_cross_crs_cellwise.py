@@ -76,8 +76,8 @@ def test_mercator_split_uses_source_latitude_area(
     result = pe.assign_population(footprint, population, allow_reprojection=True)
     record = result.attrs["population_assignment"]
     assert record["reprojected"] is True
-    assert record["population_coverage_complete"] is True
-    assert record["population_data_complete"] is True
+    assert record["population_coverage_fraction"] == 1.0
+    assert record["population_data_fraction"] == 1.0
     assert record["method"] == "raster_source_cell_overlap"
     np.testing.assert_array_equal(result["footprint"], values)
     np.testing.assert_allclose(
@@ -154,9 +154,7 @@ def test_curved_non_aligned_cells_match_source_grid_intersections(
     np.testing.assert_allclose(
         batched["population"], result["population"], rtol=0, atol=1e-12
     )
-    assert (
-        result.attrs["population_assignment"]["population_coverage_complete"] is False
-    )
+    assert result.attrs["population_assignment"]["population_coverage_fraction"] < 1.0
     assert result["population"].sum().item() == pytest.approx(100, rel=0, abs=5e-6)
 
 
@@ -221,7 +219,7 @@ def test_fine_high_latitude_grid_preserves_zero_and_missing_data(
     np.testing.assert_allclose(result["population"], expected, rtol=0, atol=1e-6)
     np.testing.assert_array_equal(result["population"][:, 2], [0.0, 0.0])
     assert np.isnan(result["population"][:, 3]).all()
-    assert result.attrs["population_assignment"]["population_data_complete"] is False
+    assert result.attrs["population_assignment"]["population_data_fraction"] < 1.0
     assert result["population"].sum().item() == pytest.approx(
         np.nansum(expected), rel=0, abs=2e-6
     )
