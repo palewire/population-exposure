@@ -28,6 +28,8 @@ if TYPE_CHECKING:
 
     from shapely.geometry.base import BaseGeometry
 
+pytestmark = pytest.mark.component
+
 TWO_WAYS = "can be read two ways"
 
 
