@@ -520,6 +520,30 @@ def test_redirect_handler_removes_cross_host_authorization() -> None:
     assert authorization_is_preserved
 
 
+@pytest.mark.parametrize(
+    ("new_url", "keeps_token"),
+    [
+        ("https://data.earthdata.nasa.gov/other", True),
+        ("http://data.earthdata.nasa.gov/other", False),
+        ("https://data.earthdata.nasa.gov:8443/other", False),
+        ("https://urs.earthdata.nasa.gov/login", False),
+    ],
+)
+def test_redirect_handler_keeps_token_only_on_the_same_scheme_host_and_port(
+    new_url: str, keeps_token: bool
+) -> None:
+    # A redirect to plain HTTP on the same host would send the token unencrypted.
+    request = Request(
+        "https://data.earthdata.nasa.gov/file",
+        headers={"Authorization": "Bearer redirect-test-token"},
+    )
+    redirected = _http._SafeRedirectHandler().redirect_request(
+        request, BytesIO(), 302, "Found", Message(), new_url
+    )
+    assert redirected is not None
+    assert (redirected.get_header("Authorization") is not None) is keeps_token
+
+
 def test_short_exact_download_keeps_partial_for_retry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
