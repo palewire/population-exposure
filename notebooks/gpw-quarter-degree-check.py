@@ -261,7 +261,10 @@ else:
         )
         .properties(width=640, height=320)
     )
-    chart.display()
+    # Altair refuses tables over 5,000 rows by default. Lift that limit for
+    # this one chart, since a bad run could have more failing cells than that.
+    with alt.data_transformers.disable_max_rows():
+        chart.display()
 
 # %% [markdown]
 # ## What to write down after running it
