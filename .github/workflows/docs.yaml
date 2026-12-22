@@ -5,11 +5,16 @@ permissions:
 
 on:
   push:
+    branches: [main]
   pull_request:
   schedule:
     - cron: "0 6 * * 1"
   workflow_dispatch:
     inputs:
+      deploy_main:
+        description: Build the current main branch and deploy it to production documentation, without a package release
+        type: boolean
+        default: false
       release_run_id:
         description: Run that published the package
         type: string
@@ -21,8 +26,8 @@ on:
         type: string
 
 concurrency:
-  group: documentation-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.release_run_id }}
-  cancel-in-progress: ${{ !inputs.release_run_id }}
+  group: documentation-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.release_run_id }}-${{ inputs.deploy_main }}
+  cancel-in-progress: ${{ !inputs.release_run_id && !inputs.deploy_main }}
 
 jobs:
   build:
@@ -120,6 +125,53 @@ jobs:
           path: docs-site
           github-token: ${{ github.token }}
           run-id: ${{ inputs.release_run_id }}
+
+      - id: configure-aws
+        name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.DOCS_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.DOCS_AWS_REGION }}
+
+      - id: upload-to-s3
+        name: Upload documentation to Amazon S3
+        env:
+          DOCS_AWS_BUCKET: ${{ secrets.DOCS_AWS_BUCKET }}
+          DOCS_AWS_BASE_PATH: ${{ secrets.DOCS_AWS_BASE_PATH }}
+        run: |
+          aws s3 sync ./docs-site/ \
+            "s3://${DOCS_AWS_BUCKET}/${DOCS_AWS_BASE_PATH}/" \
+            --acl public-read \
+            --no-progress \
+            --delete \
+            --exact-timestamps
+
+  deploy-main:
+    name: Deploy documentation from main
+    runs-on: ubuntu-latest
+    needs: build
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      inputs.deploy_main &&
+      !inputs.release_run_id &&
+      vars.DOCS_DEPLOY_ENABLED == 'true'
+    environment: docs-production
+    permissions:
+      actions: read
+      id-token: write
+    concurrency:
+      group: docs-deploy
+      cancel-in-progress: false
+    steps:
+      - name: Download documentation built from main
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          merge-multiple: true
+          path: docs-site
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
 
       - id: configure-aws
         name: Configure AWS Credentials

@@ -24,6 +24,8 @@ from population_exposure._blocks import (
     AlignedPopulation,
     BlockGrid,
     CellwisePopulation,
+    ShiftedPopulation,
+    grids_are_aligned,
 )
 from population_exposure._coverage import (
     RasterCoverage,
@@ -388,6 +390,10 @@ def assign_raster_population(
             [MaskFlags.all_valid],
             [MaskFlags.nodata],
         )
+        # The warp also gives wrong counts for some cells when the footprint
+        # grid is shifted from the population grid or has much finer cells.
+        # Those grids split each population cell by width and height instead.
+        shifted = not grids_are_aligned(population_reader.transform, layout.transform)
         if coverage_fraction == 0.0:
             # Nothing overlaps the population grid, so there is nothing to move
             # and no reason to warp every block just to fill it with no-data.
@@ -396,6 +402,10 @@ def assign_raster_population(
             population_values = cellwise.read_grid(
                 layout.shape, reprojecting=reprojecting
             )
+        elif shifted:
+            population_values = ShiftedPopulation(
+                population_reader, layout.transform
+            ).read_grid(layout.shape)
         else:
             population_values = AlignedPopulation(
                 population_reader, footprint_crs, layout.transform
@@ -430,7 +440,7 @@ def assign_raster_population(
     attrs: dict[str, object] = {
         "population_assignment": {
             "method": "raster_source_cell_overlap"
-            if use_cellwise_overlap
+            if use_cellwise_overlap or shifted
             else "raster_sum_resampling",
             "population_crs": population_crs.to_string(),
             "population_band": 1,

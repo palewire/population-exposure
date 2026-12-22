@@ -22,3 +22,6 @@ listed on TestPyPI and follow the [candidate installation steps](RELEASING.md#te
 
 Read the [full documentation](https://palewi.re/docs/population-exposure/) for
 examples.
+
+If an AI coding agent is writing code that uses this package, point it to
+[AGENT_USAGE.md](AGENT_USAGE.md). The guide is also in the documentation.

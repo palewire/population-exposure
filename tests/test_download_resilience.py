@@ -630,7 +630,7 @@ def test_a_busy_answer_to_the_resume_check_keeps_the_partial_file(
             headers=None,
             max_bytes=10,
             exact_bytes=None,
-            publisher_checksum=None,
+            publisher_checksum="sha256:" + "0" * 64,
         )
 
     assert error.value.retryable

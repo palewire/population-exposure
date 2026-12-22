@@ -145,6 +145,223 @@ def test_a_fill_value_matches_a_geotiff_nodata(
 
 
 @pytest.mark.component
+def test_cf_packing_matches_decoded_values_and_hazard_selection(
+    tmp_path: Path,
+) -> None:
+    """Raw values, a decoded DataArray, and GeoTIFF select the same people."""
+    values = np.array([[300, -9999], [400, 200]], dtype="int16")
+    array = footprint_array(values)
+    array.attrs.update(scale_factor=0.1, add_offset=5.0, _FillValue=-9999)
+    decoded = xr.decode_cf(array.to_dataset(name="hazard"))["hazard"]
+    population = write_tif(
+        tmp_path / "population.tif", np.array([[3, 7], [11, 13]], dtype="int16")
+    )
+    tif = write_tif(tmp_path / "footprint.tif", values, nodata=-9999)
+    with rasterio.open(tif, "r+") as dataset:
+        dataset.scales = (0.1,)
+        dataset.offsets = (5.0,)
+
+    result = assign_population(array, population)
+
+    np.testing.assert_array_equal(result["footprint"], [[35.0, np.nan], [45.0, 25.0]])
+    assert result["population"].where(result["footprint"] > 40).sum().item() == 11
+    xr.testing.assert_identical(result, assign_population(decoded, population))
+    xr.testing.assert_identical(result, assign_population(tif, population))
+    np.testing.assert_array_equal(array, [[300, -9999], [400, 200]])
+
+
+@pytest.mark.component
+def test_float32_cf_packing_matches_the_decoded_threshold(tmp_path: Path) -> None:
+    """Keep the rounding xarray uses before a strict hazard comparison."""
+    array = footprint_array(np.array([[300, -9999], [400, 200]], dtype="int16"))
+    array.attrs.update(
+        scale_factor=np.float32(0.1), add_offset=np.float32(5), _FillValue=-9999
+    )
+    decoded = xr.decode_cf(array.to_dataset(name="hazard"))["hazard"]
+    population = write_tif(
+        tmp_path / "population.tif", np.array([[3, 7], [11, 13]], dtype="int16")
+    )
+
+    result = assign_population(array, population)
+
+    assert result["population"].where(result["footprint"] > 35).sum().item() == 11
+    assert result["footprint"].dtype == np.dtype("float32")
+    xr.testing.assert_identical(result, assign_population(decoded, population))
+
+
+@pytest.mark.component
+@pytest.mark.parametrize("dtype", ["float16", "float32"])
+def test_cf_packing_with_nan_fill_matches_the_decoded_threshold(
+    tmp_path: Path, dtype: str
+) -> None:
+    """A declared NaN fill retains xarray's rounding at the threshold."""
+    array = footprint_array(np.array([[14, np.nan], [15, 10]], dtype=dtype))
+    array.attrs.update(scale_factor=0.1, add_offset=0.0, _FillValue=np.nan)
+    decoded = xr.decode_cf(array.to_dataset(name="hazard"))["hazard"]
+    population = write_tif(
+        tmp_path / "population.tif", np.array([[3, 7], [11, 13]], dtype="int16")
+    )
+
+    result = assign_population(array, population)
+    control = assign_population(decoded, population)
+
+    selected = result["population"].where(result["footprint"] > 1.4).sum().item()
+    assert (
+        selected == control["population"].where(control["footprint"] > 1.4).sum().item()
+    )
+    if dtype == "float32":
+        assert selected == 11
+    assert result["footprint"].dtype == np.dtype("float32")
+    xr.testing.assert_identical(result, control)
+
+
+@pytest.mark.component
+def test_integer_scale_preserves_promotion_with_nan_fill(population: Path) -> None:
+    """Keep xarray's arithmetic when NaN fill already ensures a floating dtype."""
+    array = footprint_array(np.array([[1.5, np.nan], [1, 0]], dtype="float32"))
+    array.attrs.update(scale_factor=np.int64(2**24 + 1), _FillValue=np.nan)
+    decoded = xr.decode_cf(array.to_dataset(name="hazard"))["hazard"]
+
+    xr.testing.assert_identical(
+        assign_population(array, population), assign_population(decoded, population)
+    )
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    ("dtype", "kept", "fill", "packing", "expected", "decoded_dtype"),
+    [
+        (
+            "int64",
+            2**53,
+            2**53 + 1,
+            {"scale_factor": 1.0, "add_offset": 0.0},
+            2**53,
+            "float64",
+        ),
+        ("uint64", 2**53, 2**53 + 1, {"add_offset": 0.0}, 2**53, "float64"),
+        ("int64", -(2**53), -(2**53 + 1), {"add_offset": 0.0}, -(2**53), "float64"),
+        (
+            "int32",
+            2**24 + 1,
+            2**24,
+            {"scale_factor": np.float32(0.5)},
+            2**23,
+            "float32",
+        ),
+    ],
+)
+@pytest.mark.parametrize("has_fill", [True, False], ids=["present", "unused"])
+def test_packed_fill_is_matched_before_float_conversion(
+    tmp_path: Path,
+    dtype: str,
+    kept: int,
+    fill: int,
+    packing: dict[str, float],
+    expected: int,
+    decoded_dtype: str,
+    has_fill: bool,
+) -> None:
+    """Retain a valid cell even if its float equals the converted fill value."""
+    array = footprint_array(
+        np.array([[kept, fill if has_fill else 0], [0, 0]], dtype=dtype)
+    )
+    array.attrs.update(packing, _FillValue=fill)
+    population = write_tif(
+        tmp_path / "population.tif", np.array([[3, 7], [11, 13]], dtype="int16")
+    )
+
+    result = assign_population(array, population)
+
+    assert result["footprint"].dtype == np.dtype(decoded_dtype)
+    np.testing.assert_array_equal(
+        result["footprint"], [[expected, np.nan if has_fill else 0], [0, 0]]
+    )
+    assert result["population"].where(result["footprint"] == expected).sum().item() == 3
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    ("dtype", "unsafe"),
+    [("int64", 2**53 + 1), ("int64", -(2**53 + 1)), ("uint64", 2**53 + 1)],
+)
+@pytest.mark.parametrize("with_fill", [False, True], ids=["no-fill", "unused-fill"])
+def test_packed_long_integers_outside_exact_range_are_refused(
+    population: Path, dtype: str, unsafe: int, with_fill: bool
+) -> None:
+    """Check valid stored integers before CF scaling can round them."""
+    array = footprint_array(np.array([[unsafe, 0], [0, 0]], dtype=dtype))
+    array.attrs.update(scale_factor=1.0, add_offset=0.0)
+    if with_fill:
+        array.attrs["_FillValue"] = abs(unsafe) - 1
+
+    with pytest.raises(ValueError, match="too large to keep exactly"):
+        assign_population(array, population)
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    ("name", "value", "expected"),
+    [
+        ("scale_factor", np.float32(0.5), 150.0),
+        ("scale_factor", 2, 600.0),
+        ("add_offset", 5, 305.0),
+    ],
+)
+def test_cf_packing_accepts_one_coefficient(
+    population: Path, name: str, value: float, expected: float
+) -> None:
+    """Use the default scale or offset when that coefficient is absent."""
+    array = footprint_array(np.array([[300, -9999], [300, 300]], dtype="int16"))
+    array.attrs[name] = value
+    array.attrs["_FillValue"] = -9999
+
+    result = assign_population(array, population)
+
+    np.testing.assert_array_equal(
+        result["footprint"], [[expected, np.nan], [expected, expected]]
+    )
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    ("name", "invalid"),
+    [("scale_factor", [1, 2]), ("scale_factor", "0.1"), ("add_offset", np.nan)],
+)
+def test_unusable_cf_packing_coefficients_are_refused(
+    population: Path, name: str, invalid: object
+) -> None:
+    """Raise instead of using a coefficient that cannot decode the values."""
+    array = footprint_array(FLOAT_VALUES)
+    array.attrs[name] = invalid
+
+    with pytest.raises(ValueError, match=f"{name} must be one finite real number"):
+        assign_population(array, population)
+
+
+@pytest.mark.component
+@pytest.mark.parametrize(
+    ("name", "value"), [("missing_value", -9999), ("_Unsigned", "true")]
+)
+@pytest.mark.parametrize("packed", [True, False], ids=["packed", "raw"])
+def test_other_cf_packing_metadata_requires_xarray_decoding(
+    population: Path, name: str, value: int | str, packed: bool
+) -> None:
+    """Direct the caller to xarray for metadata we cannot decode.
+
+    Without scale or offset, a raw missing_value such as 32767 would
+    otherwise be read as a real hazard value.
+    """
+    array = footprint_array(np.full((2, 2), 300, dtype="int16"))
+    if packed:
+        array.attrs.update(scale_factor=0.1)
+    array.attrs[name] = value
+
+    with pytest.raises(ValueError, match=rf"{name}.*xarray\.decode_cf"):
+        assign_population(array, population)
+
+
+@pytest.mark.component
 def test_a_fill_value_leaves_the_callers_array_alone(population: Path) -> None:
     values = FLOAT_VALUES.copy()
     values[2, 2] = -9999.0

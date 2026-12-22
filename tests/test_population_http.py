@@ -69,12 +69,43 @@ def response_sequence(
     monkeypatch.setattr(_http, "_open_url", open_url)
 
 
+def test_unverified_partial_restarts_after_a_same_size_replacement(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Download the full replacement when the original bytes cannot be verified."""
+    partial = tmp_path / "file.partial"
+    partial.write_bytes(b"old")
+    requests = []
+
+    def open_url(request: Request) -> FakeResponse:
+        requests.append(request.get_method())
+        if request.get_method() == "HEAD":
+            return FakeResponse(headers={"Accept-Ranges": "bytes"})
+        if request.get_header("Range"):
+            return FakeResponse(
+                b"two", status=206, headers={"Content-Range": "bytes 3-5/6"}
+            )
+        return FakeResponse(b"newtwo", headers={"Content-Length": "6"})
+
+    monkeypatch.setattr(_http, "_open_url", open_url)
+
+    _http.Downloader(max_bytes=10).download("https://example.test/file", partial)
+
+    assert partial.read_bytes() == b"newtwo"
+    assert requests == ["GET"]
+
+
 def test_interrupted_download_resumes_only_after_range_advertisement(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     data = b"a" * (1024 * 1024) + b"b" * 25
     partial = tmp_path / "file.partial"
+    downloader = _http.Downloader(
+        max_bytes=len(data) + 1,
+        publisher_checksum=f"sha256:{hashlib.sha256(data).hexdigest()}",
+    )
     requests: list[object] = []
     first = FakeResponse(
         data,
@@ -83,15 +114,8 @@ def test_interrupted_download_resumes_only_after_range_advertisement(
     )
     response_sequence(monkeypatch, [first], requests)
 
-    with pytest.raises(ValueError, match="kept so the download can resume"):
-        _http.download_file(
-            "https://example.test/file",
-            partial,
-            headers=None,
-            max_bytes=len(data) + 1,
-            exact_bytes=None,
-            publisher_checksum=None,
-        )
+    with pytest.raises(ValueError, match="partial file was kept"):
+        downloader.download("https://example.test/file", partial)
 
     assert partial.stat().st_size == 1024 * 1024
     remaining = data[partial.stat().st_size :]
@@ -107,14 +131,7 @@ def test_interrupted_download_resumes_only_after_range_advertisement(
     ]
     response_sequence(monkeypatch, responses, requests)
 
-    result = _http.download_file(
-        "https://example.test/file",
-        partial,
-        headers=None,
-        max_bytes=len(data) + 1,
-        exact_bytes=None,
-        publisher_checksum=None,
-    )
+    result = downloader.download("https://example.test/file", partial)
 
     assert partial.read_bytes() == data
     assert result.size == len(data)
@@ -146,7 +163,7 @@ def test_bad_range_response_restarts_safely(
         headers=None,
         max_bytes=100,
         exact_bytes=None,
-        publisher_checksum=None,
+        publisher_checksum=f"sha256:{hashlib.sha256(replacement).hexdigest()}",
     )
 
     assert bad_range.closed
@@ -176,7 +193,7 @@ def test_server_without_range_support_restarts_partial(
         headers=None,
         max_bytes=10,
         exact_bytes=None,
-        publisher_checksum=None,
+        publisher_checksum=f"sha256:{hashlib.sha256(b'new').hexdigest()}",
     )
 
     assert partial.read_bytes() == b"new"
@@ -325,7 +342,7 @@ def test_oversized_stale_partial_is_removed_before_network(
     assert not partial.exists()
 
 
-def test_short_body_keeps_partial_for_resume(
+def test_short_body_keeps_partial_for_retry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -336,7 +353,7 @@ def test_short_body_keeps_partial_for_resume(
         [],
     )
 
-    with pytest.raises(ValueError, match="kept so the download can resume"):
+    with pytest.raises(ValueError, match="partial file was kept"):
         _http.download_file(
             "https://example.test/file",
             partial,
@@ -393,7 +410,7 @@ def test_resume_rejects_wrong_total_and_download_connection_errors(
             headers=None,
             max_bytes=10,
             exact_bytes=None,
-            publisher_checksum=None,
+            publisher_checksum=f"sha256:{hashlib.sha256(b'abc').hexdigest()}",
         )
     assert not partial.exists()
 
@@ -463,7 +480,7 @@ def test_head_failure_disables_resume_and_restarts(
         headers=None,
         max_bytes=10,
         exact_bytes=None,
-        publisher_checksum=None,
+        publisher_checksum=f"sha256:{hashlib.sha256(b'new').hexdigest()}",
     )
     assert calls == 2
     assert partial.read_bytes() == b"new"
@@ -503,7 +520,7 @@ def test_redirect_handler_removes_cross_host_authorization() -> None:
     assert authorization_is_preserved
 
 
-def test_short_exact_download_is_retained_for_resume(
+def test_short_exact_download_keeps_partial_for_retry(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -544,6 +561,6 @@ def test_bad_advertised_size_removes_an_existing_partial(
             headers=None,
             max_bytes=10,
             exact_bytes=None,
-            publisher_checksum=None,
+            publisher_checksum=f"sha256:{hashlib.sha256(b'old').hexdigest()}",
         )
     assert not partial.exists()

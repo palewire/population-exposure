@@ -1284,3 +1284,54 @@ def test_vector_assignment_honors_an_external_population_mask(tmp_path: Path) ->
 
     np.testing.assert_array_equal(result["population"], [30, np.nan, 0])
     np.testing.assert_array_equal(result["population_data_fraction"], [1, 0, 1])
+
+
+def _write_four_by_four(path: Path) -> Path:
+    """Write a 4 by 4 raster of one-degree cells with 10 people in each."""
+    return write_population(
+        path,
+        values=np.full((4, 4), 10.0),
+        crs="EPSG:4326",
+        transform=from_origin(0, 4, 1, 1),
+        nodata=-1,
+    )
+
+
+def test_non_polygon_message_advice_gives_an_accepted_footprint(
+    tmp_path: Path,
+) -> None:
+    mixed = GeometryCollection(
+        [box(0.5, 0.5, 1.5, 1.5), LineString([(1.5, 1.5), (3, 3)])]
+    )
+    footprint = gpd.GeoDataFrame({"id": ["a"]}, geometry=[mixed], crs="EPSG:4326")
+    population = _write_four_by_four(tmp_path / "pop.tif")
+
+    with pytest.raises(ValueError, match="no area") as error:
+        assign_population(footprint, population)
+    assert "keep_geom_type" not in str(error.value)
+
+    # Run the advice from the message.
+    parts = footprint.explode(index_parts=False)
+    parts = parts[parts.geom_type.isin(["Polygon", "MultiPolygon"])]
+    fixed = parts.dissolve(by="id").reset_index()
+
+    assert assign_population(fixed, population)["population"].tolist() == [10.0]
+
+
+@pytest.mark.parametrize(
+    ("geometry", "found"),
+    [
+        (LineString([(0.5, 0.5), (1.5, 1.5)]), "LineString"),
+        (shapely.Point(1, 1), "Point"),
+    ],
+)
+def test_bare_line_or_point_footprint_gets_the_same_hint(
+    tmp_path: Path, geometry, found: str
+) -> None:
+    footprint = gpd.GeoDataFrame({"id": ["a"]}, geometry=[geometry], crs="EPSG:4326")
+    population = _write_four_by_four(tmp_path / "pop.tif")
+
+    with pytest.raises(
+        ValueError, match=rf"Found {found}\..*no area.*explode.*dissolve"
+    ):
+        assign_population(footprint, population)

@@ -6,6 +6,47 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Make the error for non-polygon footprint shapes give advice that works: lines
+  and points have no area and can be dropped, so keep only the polygon parts,
+  then dissolve. A bare `LineString` or `Point` now gets the same hint, and
+  the advice no longer leaves a `GeometryCollection` behind.
+
+## [0.1.1] - 2026-12-21
+
+### Added
+
+- Publish the guide for AI coding agents that write code using the package
+  as a documentation page, and point to it from the README.
+
+### Changed
+
+- Describe the package on PyPI as estimating how many people are in any
+  given area, mark it as production-ready, and list its keywords, audience,
+  subject, typing and changelog link.
+
+## [0.1.0] - 2026-12-21
+
+### Fixed
+
+- Label clipped grid cells at the date line and poles by their midpoints
+  when their nominal centers fall outside the cells.
+
+- Restart interrupted population downloads when a publisher checksum is
+  unavailable, so a retry cannot join bytes from different file revisions.
+
+- Compare the cached July 22 UTCI grid with the notebook when rebuilding the
+  documentation globe.
+
+- Bound source reads when one shifted raster footprint cell spans many
+  population cells.
+
+- Report full coverage for projected vector footprints near the date line
+  when partial coverage is allowed.
+
+## [0.1.0rc3] - 2026-12-20
+
 ### Changed
 
 - When a raster footprint reaches past the date line of a population raster
@@ -274,8 +315,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Decode CF scale and offset on xarray footprints before applying hazard
+  thresholds. A lone integer scale uses floating-point arithmetic to avoid
+  integer overflow and truncation.
 - Reject explicit density labels with a leading year or product name, and
   density units such as people per 100 square meters.
+- Check density labels on the whole GeoTIFF as well as on its band. A
+  single-band file labeled "people per km²" at the file level used to pass as
+  counts of people.
+- Give a raster footprint whose grid is shifted from the population grid, or
+  finer than it, exact per-cell counts. Each population cell is now split by
+  the share of its width and height inside each footprint cell, instead of
+  using GDAL's sum resampling, which could refuse a correct footprint or,
+  rarely, put a few percent too many people in some cells. It is as fast as
+  before. Grids that line up with the population grid, such as a quarter-degree
+  climate grid over 30-arc-second population, are unchanged.
+- Refuse an xarray footprint that still carries `missing_value` or `_Unsigned`
+  in its attributes, with or without scale and offset. Those values were read
+  as real hazard values, so a missing-data marker such as 32767 could count as
+  extreme heat. Decode the array with `xarray.decode_cf` first.
+- Population rasters in the catalog must now be single GeoTIFFs. Registering a
+  file with a mask or other companion file beside it is refused, stale
+  companion files are removed when a file is installed, and a cached file that
+  GDAL reads together with other files is refused. Before, such a file could
+  change the population without changing the checksum.
+- Credit LandScan Global 2020, not WorldPop, for the state maps in the docs.
 - Honor explicit population raster masks in vector, raster and global grid
   assignment. Count mask-valid cells even when their value equals the
   band's no-data value, and preserve missing cells as missing.
@@ -479,6 +543,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Correct the catalogued grid bounds and nodata values for the official
   WorldPop 1 km mosaics by selected year.
 
-[Unreleased]: https://github.com/palewire/population-exposure/compare/v0.1.0rc2...HEAD
+[Unreleased]: https://github.com/palewire/population-exposure/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/palewire/population-exposure/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/palewire/population-exposure/compare/v0.1.0rc3...v0.1.0
+[0.1.0rc3]: https://github.com/palewire/population-exposure/compare/v0.1.0rc2...v0.1.0rc3
 [0.1.0rc2]: https://github.com/palewire/population-exposure/compare/v0.1.0rc1...v0.1.0rc2
 [0.1.0rc1]: https://github.com/palewire/population-exposure/tree/v0.1.0rc1

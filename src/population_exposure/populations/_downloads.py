@@ -20,6 +20,7 @@ from population_exposure.populations._landscan import (
     LandScanPrimaryUse,
     LandScanSector,
 )
+from population_exposure.populations._raster import require_self_contained_file
 from population_exposure.populations._selection import parse_selection
 
 if TYPE_CHECKING:
@@ -186,6 +187,7 @@ class CatalogDownload:
         if receipt is None:
             return None
         self._require_known_fingerprint(receipt)
+        require_self_contained_file(self.entry.raster)
         _logger.info("Reusing cached population data for %s.", self.selection)
         return self.entry.raster
 

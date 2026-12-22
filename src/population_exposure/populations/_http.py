@@ -235,8 +235,8 @@ class Downloader:
         Args:
             url: The web address of the file to download.
             partial_path: Where to save the file while the download is in
-                progress. If a partly downloaded file is already there, the
-                download picks up where it stopped, when the server allows it.
+                progress. Resume only with a publisher checksum and server
+                support for byte ranges.
 
         Returns:
             The final size and SHA-256 fingerprint of the downloaded file.
@@ -244,10 +244,9 @@ class Downloader:
         Raises:
             ValueError: If the network or server fails, or the download stops
                 short (as a ``DownloadError``, whose ``retryable`` says whether
-                trying again may help, and the partial file is kept so a later
-                try can resume). Also raised if the file grows past the size
-                limit, has an unexpected size, or does not match the publisher
-                fingerprint.
+                trying again may help). Partial files are kept for a retry.
+                Also raised if the file exceeds the size limit, has an unexpected
+                size, or does not match the publisher fingerprint.
 
         Examples:
             >>> Downloader(max_bytes=1_000_000).download(
@@ -263,7 +262,11 @@ class Downloader:
                 "so the partial file was removed."
             )
 
-        if offset > 0 and self._server_supports_resume(url):
+        if (
+            offset > 0
+            and self.publisher_checksum is not None
+            and self._server_supports_resume(url)
+        ):
             promised = self._resume(url, partial_path, offset)
         else:
             promised = self._start_over(url, partial_path)
@@ -458,7 +461,7 @@ class Downloader:
 
         Raises:
             DownloadError: If reading from the server is interrupted. The file
-                is kept so the download can resume.
+                is kept for a retry.
             ValueError: If the file grows past the size limit.
 
         Examples:
@@ -477,8 +480,7 @@ class Downloader:
                     # disk, are not retried and pass through unchanged.
                     raise DownloadError(
                         response_url(response),
-                        "the download was interrupted; the partial file was kept "
-                        "so the download can resume",
+                        "the download was interrupted and the partial file was kept",
                     ) from error
                 if not chunk:
                     break
@@ -504,7 +506,7 @@ class Downloader:
 
         Raises:
             DownloadError: If the download stopped short. The partial file is
-                kept so a later try can resume.
+                kept for a retry.
             ValueError: If the file is larger than the exact size expected.
                 The file is removed.
 
@@ -524,15 +526,13 @@ class Downloader:
             raise DownloadError(
                 url,
                 f"the download is {size} bytes, but expected exactly "
-                f"{self.exact_bytes} bytes; the partial file was kept so the "
-                "download can resume",
+                f"{self.exact_bytes} bytes. The partial file was kept",
             )
         if promised is not None and size != promised:
             raise DownloadError(
                 url,
                 f"the download stopped at {size} bytes, but the server said the "
-                f"file is {promised} bytes; the partial file was kept so the "
-                "download can resume",
+                f"file is {promised} bytes. The partial file was kept",
             )
 
     def _check_fingerprint(self, partial_path: Path) -> DownloadResult:
@@ -587,8 +587,8 @@ def download_file(
     Args:
         url: The web address of the file to download.
         partial_path: Where to save the file while the download is in
-            progress. A partly downloaded file there is resumed when the
-            server allows it.
+            progress. Resume only with a publisher checksum and server
+            support for byte ranges.
         headers: Extra request headers, such as login details, or None.
         max_bytes: The largest file size, in bytes, that the download may
             reach.

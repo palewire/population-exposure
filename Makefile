@@ -18,7 +18,7 @@ ENV_FILE_ESCAPED := $(subst $(SPACE),\$(SPACE),$(ENV_FILE))
 RUN = $(if $(UV_PYTHON),UV_PYTHON=$(UV_PYTHON)) $(UV) run $(if $(wildcard $(ENV_FILE_ESCAPED)),,--no-env-file)
 RUN_DOCS = $(RUN) --group docs
 
-.PHONY: all help bootstrap link-skills prune-worktrees run install install-all install-dev install-test install-docs notebooks check verify diff-check lint format-check format fix type-check dependency-check workflow-check suppression-check manifest-check test test-serial release-check minimum-dependency-check coverage build package-check package-verify docs docs-check linkcheck build-docs serve-docs hooks clean
+.PHONY: all help bootstrap link-skills prune-worktrees run install install-all install-dev install-test install-docs notebooks check verify diff-check lint format-check format fix type-check dependency-check workflow-check suppression-check manifest-check test test-serial release-check release-check-all minimum-dependency-check coverage build package-check package-verify docs docs-check linkcheck build-docs serve-docs hooks clean
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z0-9_-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -103,9 +103,13 @@ test: ## Run tests serially
 
 test-serial: test ## Run tests without parallel workers
 
-release-check: ## Check world and US population totals in real files (CACHE=folder of downloads)
+release-check: ## Check world and US population totals in the seven release files (CACHE=folder of downloads)
 	@test -n "$(CACHE)" || { echo "Set CACHE to a cache folder of downloaded files, for example make release-check CACHE=~/population-cache" >&2; exit 1; }
 	POPULATION_EXPOSURE_RELEASE_CACHE="$(CACHE)" $(RUN) pytest -m "not live" tests/test_release_population.py --timeout=1800
+
+release-check-all: ## Check every recorded file, for example after recording new years (CACHE=folder of downloads)
+	@test -n "$(CACHE)" || { echo "Set CACHE to a cache folder of downloaded files, for example make release-check-all CACHE=~/population-cache" >&2; exit 1; }
+	POPULATION_EXPOSURE_RELEASE_ALL=1 POPULATION_EXPOSURE_RELEASE_CACHE="$(CACHE)" $(RUN) pytest -m "not live" tests/test_release_population.py --timeout=1800
 
 minimum-dependency-check: ## Run tests with the lowest compatible direct dependencies
 	@set -eu; \

@@ -7,7 +7,15 @@ Estimate how many people are in any given area
 This open-source Python library calculates the population of vector shapes, raster bands and gridded cells using established scientific techniques.
 
 ```{raw} html
-<div style="width: 100%; height: 780px;">
+<style>
+  /* Where the bars stack under the globe, fit the frame to a round globe plus
+     the bars, so there is no empty band above it. */
+  .globe-frame { height: 780px; width: 100%; }
+  @media (max-width: 900px) {
+    .globe-frame { height: min(780px, calc(100vw + 200px)); }
+  }
+</style>
+<div class="globe-frame">
   <iframe
     src="heat-columns.html"
     title="A rotating globe of columns showing where people live, colored by peak heat stress each day from July 19 to 25, 2024, with the share of people at each level"
@@ -301,6 +309,7 @@ table uses. The people counted do not change. With quarter-degree cells:
 :hidden:
 
 api
+agents
 ```
 
 ## Input options
@@ -321,6 +330,7 @@ api
 ## Links
 
 - [API reference](api.md)
+- [Guide for AI coding agents](agents.md)
 - {ref}`Data credits <data-credits>`
 - [Source code](https://github.com/palewire/population-exposure)
 - [Issue tracker](https://github.com/palewire/population-exposure/issues)

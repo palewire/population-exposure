@@ -1,5 +1,8 @@
 """Tests for the home page globe's weather helpers. They never touch ERA5."""
 
+import sys
+from unittest.mock import Mock
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -72,3 +75,40 @@ def test_different_missing_values_stop_the_check(notebook):
     peak = np.array([[30.0, np.nan], [32.0, 33.0]])
     with pytest.raises(ValueError, match="missing values"):
         check_against_notebook(peak, LATITUDE, LONGITUDE)
+
+
+@pytest.mark.component
+@pytest.mark.parametrize("last_temperature", [33.0, 33.1], ids=["match", "mismatch"])
+def test_cached_july_22_grid_is_checked_before_reuse(
+    monkeypatch, tmp_path, notebook, last_temperature
+):
+    """Validate saved temperatures without opening the ERA5 archive."""
+    path = tmp_path / "utci-2024-07-22.npz"
+    np.savez_compressed(
+        path,
+        utci=np.array([[30.0, 31.0], [32.0, last_temperature]], dtype="float32"),
+        latitude=LATITUDE,
+        longitude=LONGITUDE,
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "docs_globe_weather.py",
+            str(tmp_path),
+            "--start",
+            "2024-07-22",
+            "--end",
+            "2024-07-22",
+        ],
+    )
+    open_era5 = Mock()
+    monkeypatch.setattr(docs_globe_weather.xr, "open_zarr", open_era5)
+
+    if last_temperature == 33.0:
+        docs_globe_weather.main()
+    else:
+        with pytest.raises(ValueError, match="does not match the notebook"):
+            docs_globe_weather.main()
+
+    open_era5.assert_not_called()
