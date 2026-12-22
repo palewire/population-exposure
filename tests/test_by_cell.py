@@ -20,7 +20,7 @@ from shapely.geometry import Polygon, box
 
 import population_exposure as pe
 from population_exposure import by_cell
-from population_exposure.by_cell import _AxisShares, _CellBreakdown
+from population_exposure.by_cell import _Edges, _Pieces
 
 NODATA = -1.0
 # The function without its type hints, to check what happens with wrong types.
@@ -363,9 +363,7 @@ def test_parts_sharing_a_pixel_match_assign_population(tmp_path: Path) -> None:
     assert_conserved(result, direct)
 
 
-def test_big_footprints_are_cut_without_splitting_pixels(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_parts_far_apart_match_assign_population(tmp_path: Path) -> None:
     rng = np.random.default_rng(11)
     values = rng.random((60, 120)) * 100
     path = write_raster(tmp_path / "wide.tif", values, west=0, north=6, size=0.1)
@@ -378,7 +376,6 @@ def test_big_footprints_are_cut_without_splitting_pixels(
         ]
     )
     regions = frame([islands])
-    monkeypatch.setattr(_CellBreakdown, "pixels_per_piece", 300)
     result = pe.assign_population_by_cell(regions, path, grid=0.25)
     direct = pe.assign_population(regions, path)
     assert_conserved(result, direct)
@@ -546,74 +543,6 @@ def test_lines_and_points_are_still_refused(issue_raster: Path) -> None:
         pe.assign_population_by_cell(regions, issue_raster, grid=0.25)
 
 
-def test_bands_give_the_same_answer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    rng = np.random.default_rng(7)
-    values = rng.random((96, 96)) * 50
-    path = write_raster(
-        tmp_path / "bands.tif",
-        values,
-        west=10 + WORLDPOP_SHIFT,
-        north=10.8 + WORLDPOP_SHIFT,
-        size=PIXEL,
-    )
-    shape = (
-        shapely.Point(10.4, 10.4)
-        .buffer(0.35)
-        .difference(shapely.Point(10.45, 10.35).buffer(0.1))
-    )
-    regions = frame([shape, box(10.05, 10.05, 10.2, 10.75)], allow=[0, 1])
-    whole = pe.assign_population_by_cell(regions, path, grid=0.1, allow_overlaps=True)
-    monkeypatch.setattr(_CellBreakdown, "pixels_per_piece", 500)
-    banded = pe.assign_population_by_cell(regions, path, grid=0.1, allow_overlaps=True)
-    # exactextract stores each pixel's covered share with about seven
-    # significant digits, so a pixel cut by a tile edge can differ by that
-    # much.
-    pd.testing.assert_frame_equal(whole, banded, rtol=1e-6, atol=1e-6)
-    pd.testing.assert_series_equal(row_sums(whole), row_sums(banded), rtol=1e-6)
-    assert_conserved(banded, pe.assign_population(regions, path, allow_overlaps=True))
-
-
-def test_rows_that_do_not_add_up_raise(
-    issue_raster: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    original = _CellBreakdown._measure_batch
-
-    def lose_people(self: _CellBreakdown, owner: Any, shapes: np.ndarray) -> tuple:
-        rows, summed, count = original(self, owner, shapes)
-        return rows, summed + 1.0, count
-
-    monkeypatch.setattr(_CellBreakdown, "_measure_batch", lose_people)
-    with pytest.raises(RuntimeError, match="do not add up"):
-        pe.assign_population_by_cell(frame([box(1, 1, 3, 3)]), issue_raster, grid=0.25)
-
-
-def test_axis_shares_splits_pixels_across_cells() -> None:
-    shares = _AxisShares.build(
-        np.array([0.0, 1.0, 2.0]),
-        np.array([0.0, 0.25, 1.5]),
-        np.array([0.25, 1.5, 2.0]),
-        np.array([0, 1, 2]),
-    )
-    assert shares.cell.tolist() == [0, 1, 1, 2]
-    assert shares.share.tolist() == pytest.approx([0.25, 0.75, 0.5, 0.5])
-    assert shares.start.tolist() == [0, 2, 4]
-
-
-def test_axis_shares_treats_near_edges_as_the_same() -> None:
-    # LandScan's pixel edges drift a little from the cell edges they sit on.
-    shares = _AxisShares.build(
-        np.array([0.0, 1.0 + 1e-7, 2.0]),
-        np.array([0.0, 1.0]),
-        np.array([1.0, 2.0]),
-        np.array([0, 1]),
-    )
-    # Each pixel falls in one cell, and the sliver past the edge is dropped.
-    assert shares.start.tolist() == [0, 1, 2]
-    assert shares.cell.tolist() == [0, 1]
-
-
 @st.composite
 def footprint_on_raster(draw: st.DrawFn) -> tuple[float, float, list[Polygon]]:
     """Draw a raster origin, a cell size and a few polygons inside the raster."""
@@ -725,3 +654,37 @@ def test_tiles_add_up_to_the_grid(
 
 def test_module_reexports_the_function() -> None:
     assert pe.assign_population_by_cell is by_cell.assign_population_by_cell
+
+
+def test_a_footprint_in_a_pixel_sliver_keeps_that_cell(tmp_path: Path) -> None:
+    # The pixel reaches 9e-6 of its width past the cell edge at 1.5. This
+    # footprint lies wholly in that sliver, so its people belong to the cell
+    # east of the edge, labeled 2, not to the cell it does not touch.
+    path = write_raster(
+        tmp_path / "one.tif", np.array([[100.0]]), west=0.500009, north=0.5, size=1
+    )
+    sliver = frame([box(1.5, -0.5, 1.500009, 0.5)])
+    result = pe.assign_population_by_cell(sliver, path, grid=1.0)
+    assert result["longitude"].tolist() == [2.0]
+    assert_conserved(result, pe.assign_population(sliver, path))
+
+
+def test_pieces_that_do_not_add_up_raise() -> None:
+    pieces = _Pieces._tidy(
+        np.array([0]), np.array([0]), np.array([0]), np.array([box(0, 0, 1, 1)])
+    )
+    with pytest.raises(RuntimeError, match="do not add up"):
+        pieces.check_area(np.array([2.0]), 1.0)
+
+
+def test_edges_mark_gaps_and_join_near_edges() -> None:
+    # Two stretches meet give or take rounding, and a third leaves a gap.
+    edges = _Edges.build(
+        np.array([0.0, 1.0 + 1e-12, 3.0]),
+        np.array([1.0, 2.0, 4.0]),
+        np.array([0, 1, 2]),
+        start=-1.0,
+        stop=3.5,
+    )
+    assert edges.edges.tolist() == [0.0, 1.0 + 1e-12, 2.0, 3.0, 3.5]
+    assert edges.cell.tolist() == [0, 1, -1, 2]

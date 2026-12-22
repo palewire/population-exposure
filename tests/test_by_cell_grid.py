@@ -169,7 +169,7 @@ def test_a_float32_whole_world_grid_is_one_turn(
     y = (90 - (np.arange(round(180 / step)) + 0.5) * step).astype("float32")
     assert (float(x[-1]) - float(x[0]) + step > 360.0) == wider
     regions = frame(
-        [box(-100, 10, -60, 50), box(179.0, -10, 180, 10), box(-180, -10, -179, 10)]
+        [box(-100, 10, -90, 20), box(179.0, -10, 180, 10), box(-180, -10, -179, 10)]
     )
     result = pe.assign_population_by_cell(regions, world_raster, grid=grid_array(x, y))
     direct = pe.assign_population(regions, world_raster)
@@ -408,6 +408,41 @@ def test_a_pixel_reaching_the_grid_by_a_sliver_keeps_its_people(
     )
     clipped = frame([box(0, 0, 1.5, 2)])
     direct = pe.assign_population(clipped, path)
+    # exactextract stores each pixel's covered share with about seven
+    # significant digits, and the cut pieces share pixels.
     assert result["population"].sum() == pytest.approx(
-        direct["population"].iloc[0], rel=1e-9
+        direct["population"].iloc[0], rel=1e-6
     )
+
+
+def test_small_footprints_in_a_big_pixel_stay_in_their_cells(tmp_path: Path) -> None:
+    # One one-degree pixel holds 10,000 grid cells. Each footprint sits inside
+    # one cell, so it gets one row, and the work does not grow with the
+    # number of cells in the pixel.
+    path = write_raster(
+        tmp_path / "one.tif", np.full((1, 1), 100.0), west=0, north=1, size=1
+    )
+    centers = np.arange(0.005, 1, 0.01)
+    grid = grid_array(centers, centers[::-1])
+    regions = frame([box(c - 0.002, c - 0.002, c + 0.002, c + 0.002) for c in centers])
+    result = pe.assign_population_by_cell(regions, path, grid=grid)
+    assert len(result) == 100
+    np.testing.assert_allclose(result["population"], 100 * 0.004**2, rtol=1e-6)
+
+
+def test_float32_centers_use_the_stored_origin(tmp_path: Path) -> None:
+    # The float32 centers put the west edge at 100.0000031, a little more
+    # than the allowance at the edge of a 1/120 degree raster. The stored
+    # GeoTransform puts it exactly on 100, as assign_population reads it.
+    path = write_raster(
+        tmp_path / "fine.tif", np.ones((24, 24)), west=100, north=0.2, size=1 / 120
+    )
+    grid = grid_array(
+        np.array([100.05, 100.15], dtype="float32"),
+        np.array([0.15, 0.05], dtype="float32"),
+    )
+    grid.coords["spatial_ref"].attrs["GeoTransform"] = "100 0.1 0 0.2 0 -0.1"
+    regions = frame([box(100, 0, 100.2, 0.2)])
+    result = pe.assign_population_by_cell(regions, path, grid=grid)
+    assert len(result) == 4
+    assert result["population"].sum() == pytest.approx(576.0, rel=1e-6)

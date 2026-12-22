@@ -19,7 +19,9 @@ instructions, see `AGENTS.md`. For examples and details, see the
   `latitude` labels that merge exactly with `sum_population_to_grid()` output
   for the same cell size and `longitude_range`; an xarray `DataArray`, such as
   one day of the weather data, uses its own cells and labels. It returns one
-  row per region and cell, indexed by the region's own label. Each region's
+  row per region and cell, indexed by the region's own label. Each region is
+  cut along the grid's cell edges, and each piece is counted the way
+  `assign_population` counts a footprint. Each region's
   rows add up to its `assign_population` total, to within about one
   millionth. The docs' "People by continent and heat band" section has a
   worked example, with Natural Earth continents and a day of UTCI heat data.
