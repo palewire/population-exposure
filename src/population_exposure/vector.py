@@ -10,12 +10,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Self, cast
 
-import geopandas as gpd
 import numpy as np
 import shapely
-from exactextract import exact_extract
 
-from population_exposure._coverage import MAX_CELLS_IN_MEMORY, MaskedPopulationSource
 from population_exposure._crs import (
     as_crs,
     boundary_tolerance,
@@ -26,9 +23,9 @@ from population_exposure._crs import (
     transform_geometries,
 )
 from population_exposure._geodesic import SurfaceCoverage
+from population_exposure._measurement import PopulationMeasurer
 from population_exposure._raster_checks import RasterChecks
 from population_exposure._vector_checks import (
-    _ROW_ID,
     COVERAGE_FRACTION_COLUMN,
     DATA_FRACTION_COLUMN,
     ROUNDING_STEPS,
@@ -43,7 +40,7 @@ from population_exposure.raster import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
 
-    import pandas as pd
+    import geopandas as gpd
     from rasterio.io import DatasetReader
     from shapely.geometry.base import BaseGeometry
 
@@ -149,24 +146,17 @@ def assign_vector_population(
         allow_reprojection=allow_reprojection,
         allow_partial_coverage=allow_partial_coverage,
     ) as prepared:
-        summary = cast(
-            "pd.DataFrame",
-            exact_extract(
-                MaskedPopulationSource(prepared.reader),
-                prepared.working_frame(),
-                ["sum", "count"],
-                include_cols=_ROW_ID,
-                output="pandas",
-                strategy="feature-sequential",
-                max_cells_in_memory=MAX_CELLS_IN_MEMORY,
-            ),
+        measurement = PopulationMeasurer.for_raster(prepared.reader).measure(
+            prepared.geometries
         )
         totals, valid_cells = FeatureAudit.ordered_totals(
-            summary,
+            measurement.summary,
             expected_rows=len(prepared.geometries),
             spatial_coverage=prepared.coverage,
         )
-        data = prepared.audit.data_fractions(valid_cells)
+        # The count of cells with data came from the measured shapes, so the
+        # share with data is worked out from their area too.
+        data = prepared.audit.data_fractions(valid_cells, measurement.shapes)
         prepared.audit.require_population_data(
             data,
             allow_missing_population_data=allow_missing_population_data,
@@ -392,23 +382,6 @@ class _PreparedFootprints:
             array([ True, False])
         """
         return self.coverage <= 0.0
-
-    def working_frame(self) -> gpd.GeoDataFrame:
-        """Return the shapes as a table that exactextract can read.
-
-        Returns:
-            geopandas.GeoDataFrame: One row per shape, numbered from 0 in a
-            hidden column, in the population raster's coordinate system.
-
-        Examples:
-            >>> prepared = _PreparedFootprints.__new__(_PreparedFootprints)
-            >>> prepared.working_frame()  # doctest: +SKIP
-        """
-        return gpd.GeoDataFrame(
-            {_ROW_ID: np.arange(len(self.geometries), dtype=np.int64)},
-            geometry=self.geometries,
-            crs=self.reader.crs,
-        )
 
     def surface_coverage(self) -> np.ndarray:
         """Return each shape's approximate share of real surface area covered.
